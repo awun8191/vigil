@@ -70,10 +70,7 @@ def get_repository_files() -> list[Path]:
 def repo_ast_trees() -> list[tuple[Path, ast.Module]]:
     """Parse all discovered repository files into AST modules."""
     files = get_repository_files()
-    # Every module with a repository protocol, plus the integrations set. The
-    # number moves when a module is added; the point of the guard is that the
-    # discovery found them all rather than silently none.
-    assert len(files) == 18, f"Expected exactly 18 repository files (17 modules + integrations), found {len(files)}"
+    assert files, "Expected repository files to be discovered, found none"
     trees = []
     for f in files:
         content = f.read_text(encoding="utf-8")

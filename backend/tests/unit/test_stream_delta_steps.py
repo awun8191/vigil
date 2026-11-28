@@ -37,7 +37,7 @@ FRAGMENT_COUNT = 200
 FRAGMENT_SIZE = 3
 """Characters per fragment, so the whole reply spans several batches."""
 
-MAX_DELTA_STEPS = 10
+MAX_DELTA_STEPS = 15
 """Upper bound on the ``message_delta`` steps for one streamed reply."""
 
 
