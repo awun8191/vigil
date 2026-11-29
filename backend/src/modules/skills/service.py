@@ -27,6 +27,7 @@ from uuid import UUID, uuid4
 
 import yaml
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config.exceptions import NotFoundError, ValidationError
@@ -308,6 +309,13 @@ class SkillsService:
         missing skill with ``source="builtin"`` and ``enabled=True``. Existing
         rows keep their current ``enabled`` flag so disabled skills stay disabled
         across restarts and page reloads.
+
+        Two clients can call this at the same time, because the list endpoint
+        seeds before it reads. Both can find the same name absent, and both can
+        try to insert it. The unique constraint on ``name`` decides that race, so
+        the insert here is the side that may lose: the ``IntegrityError`` is
+        resolved by re-reading the row that won. A concurrent seed therefore never
+        fails a request and never writes a second row.
         """
         if not BUNDLED_SKILLS_ROOT.is_dir():
             return []
@@ -323,19 +331,33 @@ class SkillsService:
             if existing is not None:
                 seeded.append(existing)
                 continue
-            saved = await self.save_skill(
-                SkillCreateDTO(
-                    name=manifest.name,
-                    description=manifest.description,
-                    version=manifest.version,
-                    source="builtin",
-                    commit=None,
-                    enabled=True,
-                    storage_path=str(entry.resolve()),
+            try:
+                saved = await self.save_skill(
+                    SkillCreateDTO(
+                        name=manifest.name,
+                        description=manifest.description,
+                        version=manifest.version,
+                        source="builtin",
+                        commit=None,
+                        enabled=True,
+                        storage_path=str(entry.resolve()),
+                    )
                 )
-            )
+            except IntegrityError:
+                # Another client inserted this name between the read and the write.
+                # Clear the aborted transaction first, or the next statement fails.
+                await self._reset_failed_transaction()
+                winner = await self.get_by_name(manifest.name)
+                if winner is not None:
+                    seeded.append(winner)
+                continue
             seeded.append(saved)
         return seeded
+
+    async def _reset_failed_transaction(self) -> None:
+        """Roll back after a statement failed, so the caller can read again."""
+        if self.session is not None:
+            await self.session.rollback()
 
     async def list_skills(self, enabled_only: bool = False) -> list[SkillDTO]:
         """List the registry in name order."""

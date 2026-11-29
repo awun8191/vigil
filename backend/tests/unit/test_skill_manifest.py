@@ -280,3 +280,47 @@ async def test_sync_bundled_skills_seeds_and_preserves_disabled_state(tmp_path: 
     assert after is not None and after.enabled is False
     enabled_names = {s.name for s in await service.list_skills(enabled_only=True)}
     assert "brainstorming" not in enabled_names
+
+
+@pytest.mark.asyncio
+async def test_sync_bundled_skills_survives_a_lost_insert_race(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A name another client inserts between the read and the write must not fail the sync.
+
+    The list endpoint seeds before it reads, so two clients can both find one name
+    absent and both insert it. This test plays the side that loses: ``save_skill``
+    raises the unique-name ``IntegrityError`` the database would raise, while the
+    winning row stays visible to a later read. The sync must adopt that row, raise
+    nothing, and report the name once.
+    """
+    from sqlalchemy.exc import IntegrityError
+
+    from src.modules.runs.core_context import DEFAULT_BUNDLED_SKILLS
+
+    settings = Settings(APP_ENV="test", SKILLS_ROOT=str(tmp_path / "skills"))
+    service = SkillsService(session=None, settings=settings)
+    await service.sync_bundled_skills()
+
+    winner = await service.get_by_name("brainstorming")
+    assert winner is not None
+
+    # The registry starts empty, so the sync must try to insert every name. The stub
+    # below publishes the winner's row at the moment the losing insert fails, exactly
+    # as a concurrent client would leave it.
+    service._memory = {}
+    real_save = SkillsService.save_skill
+
+    async def losing_save(self, data):  # type: ignore[no-untyped-def]
+        if data.name == "brainstorming":
+            self._memory[winner.id] = winner
+            raise IntegrityError("insert into skills", {}, Exception("duplicate key"))
+        return await real_save(self, data)
+
+    monkeypatch.setattr(SkillsService, "save_skill", losing_save)
+
+    seeded = await service.sync_bundled_skills()
+    names = [s.name for s in seeded]
+    assert set(names) == set(DEFAULT_BUNDLED_SKILLS)
+    assert names.count("brainstorming") == 1
+    assert {s.name for s in await service.list_skills()} == set(DEFAULT_BUNDLED_SKILLS)
