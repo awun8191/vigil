@@ -36,7 +36,16 @@ class CardsService:
         return isinstance(self.session, AsyncSession)
 
     @staticmethod
-    def _to_dto(model: CardModel) -> CardDTO:
+    def _to_dto(model: CardModel, actions: list[CardActionModel] | None = None) -> CardDTO:
+        """Map a card row to its DTO.
+
+        ``actions`` overrides the model's collection. Pass it when the caller holds the
+        child rows already: reading ``model.actions`` after a flush re-loads an expired
+        collection, and that implicit lazy load raises ``MissingGreenlet`` under the
+        async session because it runs outside the greenlet. This method must never
+        trigger IO.
+        """
+        children = model.actions if actions is None else actions
         return CardDTO(
             id=model.id,
             user_id=model.user_id,
@@ -56,7 +65,7 @@ class CardsService:
                     verb=a.verb,
                     payload=dict(a.payload or {}),
                 )
-                for a in sorted(model.actions, key=lambda x: x.sequence)
+                for a in sorted(children, key=lambda x: x.sequence)
             ],
             feedback=model.feedback,
             created_at=model.created_at,
@@ -128,23 +137,24 @@ class CardsService:
                 created_at=now,
                 updated_at=now,
             )
+            children: list[CardActionModel] = []
             for seq, act in enumerate(data.actions):
-                model.actions.append(
-                    CardActionModel(
-                        id=uuid4(),
-                        card_id=card_id,
-                        action_key=act.id,
-                        label=act.label,
-                        action_type=act.action_type,
-                        verb=act.verb,
-                        payload=dict(act.payload),
-                        sequence=seq,
-                        created_at=now,
-                    )
+                child = CardActionModel(
+                    id=uuid4(),
+                    card_id=card_id,
+                    action_key=act.id,
+                    label=act.label,
+                    action_type=act.action_type,
+                    verb=act.verb,
+                    payload=dict(act.payload),
+                    sequence=seq,
+                    created_at=now,
                 )
+                model.actions.append(child)
+                children.append(child)
             self.session.add(model)
             await self.session.flush()
-            return self._to_dto(model)
+            return self._to_dto(model, actions=children)
 
         card = CardDTO(
             id=card_id,

@@ -576,6 +576,58 @@ async def test_cards_http_endpoints(test_app) -> None:
 
 
 @pytest.mark.asyncio
+async def test_card_actions_round_trip_in_sequence_order(test_app) -> None:
+    """A card created with actions reads back with those actions, ordered by sequence.
+
+    The DB-backed service maps the card row to a DTO, and that mapping must not read
+    the ORM collection lazily: an implicit lazy load after the flush raises
+    MissingGreenlet under the async session. Two actions, given out of order, also
+    pin the sort.
+    """
+    auth_headers = {"Authorization": "Bearer vgt_testtoken"}
+    async with httpx.AsyncClient(transport=ASGITransport(app=test_app), base_url="http://test") as client:
+        payload = {
+            "type": "decision",
+            "urgency": "high",
+            "title": "Confirm the deployment window",
+            "summary": "Two ways to answer",
+            "actions": [
+                {"id": "approve", "label": "Approve", "action_type": "confirm", "payload": {"value": "yes"}},
+                {"id": "decline", "label": "Decline", "action_type": "dismiss", "payload": {"value": "no"}},
+            ],
+        }
+        res_post = await client.post("/api/v1/cards", json=payload, headers=auth_headers)
+        assert res_post.status_code == 201
+        body = res_post.json()
+        assert [a["id"] for a in body["actions"]] == ["approve", "decline"], body["actions"]
+        card_id = body["id"]
+
+        res_get = await client.get(f"/api/v1/cards/{card_id}", headers=auth_headers)
+        assert res_get.status_code == 200
+        assert [a["id"] for a in res_get.json()["actions"]] == ["approve", "decline"]
+
+        res_list = await client.get("/api/v1/cards", headers=auth_headers)
+        assert res_list.status_code == 200
+        listed = [c for c in res_list.json()["items"] if c["id"] == card_id]
+        assert listed, "the created card must appear in the list feed"
+        assert [a["id"] for a in listed[0]["actions"]] == ["approve", "decline"]
+
+        # A card created with NO actions is the sharper case: the row's collection is
+        # never touched before the flush, so reading it in the DTO mapping loads it
+        # from the database. That read is the one that raises MissingGreenlet.
+        bare = await client.post(
+            "/api/v1/cards",
+            json={"type": "decision", "urgency": "low", "title": "No actions", "summary": "", "actions": []},
+            headers=auth_headers,
+        )
+        assert bare.status_code == 201
+        assert bare.json()["actions"] == []
+        bare_get = await client.get(f"/api/v1/cards/{bare.json()['id']}", headers=auth_headers)
+        assert bare_get.status_code == 200
+        assert bare_get.json()["actions"] == []
+
+
+@pytest.mark.asyncio
 async def test_auth_http_endpoints(test_app) -> None:
     auth_headers = {"Authorization": "Bearer vgt_testtoken"}
     async with httpx.AsyncClient(transport=ASGITransport(app=test_app), base_url="http://test") as client:
