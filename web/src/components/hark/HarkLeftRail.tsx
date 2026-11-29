@@ -1,24 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
-import {
-  ArrowUpRight,
-  CalendarDays,
-  Check,
-  Clock3,
-  Gauge,
-  LayoutGrid,
-  MessageSquarePlus,
-  Plus,
-  ShieldCheck,
-  Sparkles,
-  X,
-} from 'lucide-react';
+import { Check, LayoutGrid, MessageSquarePlus, Plus, Sparkles, X } from 'lucide-react';
 
 import { WidgetView } from '@/components/widgets/registry';
 import { compareCards, relativeTime } from '@/lib/format';
 import { useCards } from '@/queries/cards';
-import { useConnectors, useLimits } from '@/queries/settings';
+import { useConnectors, useLimits, useUserSettings } from '@/queries/settings';
 import { useDeleteWidget, useWidgets, useWidgetsStream } from '@/queries/widgets';
+import { useSession } from '@/store/useSession';
 import type { Card } from '@/types';
 
 interface Props {
@@ -31,11 +20,11 @@ const PANEL_KEY = 'vigil.rail.panels';
 const DEFAULT_PANELS: PanelId[] = ['today', 'usage', 'agenda'];
 const ALL_PANELS: PanelId[] = ['today', 'usage', 'agenda', 'waiting'];
 
-const PANEL_META: Record<PanelId, { label: string; icon: typeof Clock3 }> = {
-  today: { label: 'Today', icon: Clock3 },
-  usage: { label: 'Usage', icon: Gauge },
-  agenda: { label: 'Calendar', icon: CalendarDays },
-  waiting: { label: 'Needs you', icon: ShieldCheck },
+const PANEL_META: Record<PanelId, { label: string }> = {
+  today: { label: 'Today' },
+  usage: { label: 'Usage' },
+  agenda: { label: 'Calendar' },
+  waiting: { label: 'Needs you' },
 };
 
 function readPanels(): PanelId[] {
@@ -63,55 +52,28 @@ function useMinuteClock(): Date {
 }
 
 function PanelHeader({
-  icon,
   title,
   trailing,
+  dot = false,
 }: {
-  icon: ReactNode;
   title: string;
   trailing?: ReactNode;
+  dot?: boolean;
 }) {
   return (
     <div className="flex items-center justify-between gap-2">
-      <div className="flex min-w-0 items-center gap-2 text-[13px] font-semibold text-[var(--text)]">
-        <span className="text-[var(--text-muted)]">{icon}</span>
-        <span className="truncate">{title}</span>
-      </div>
-      {trailing}
-    </div>
-  );
-}
-
-function RailButton({
-  children,
-  onClick,
-}: {
-  children: ReactNode;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="mt-3 inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-full bg-[var(--btn-primary-bg)] px-4 text-[12.5px] font-semibold text-[var(--btn-primary-ink)] transition-transform duration-200 hover:scale-[1.02] active:scale-[0.98]"
-    >
-      {children}
-    </button>
-  );
-}
-
-function Metric({ label, value }: { label: string; value: ReactNode }) {
-  return (
-    <div className="min-w-0 rounded-[13px] bg-[var(--panel-inset)] px-2.5 py-2">
-      <div className="truncate text-[10.5px] text-[var(--text-muted)]">{label}</div>
-      <div className="mt-0.5 truncate text-[17px] font-semibold tracking-[-0.02em] tabular text-[var(--text)]">
-        {value}
+      <span className="truncate text-[13.5px] font-semibold tracking-[-0.01em] text-[var(--text)]">
+        {title}
+      </span>
+      <div className="flex shrink-0 items-center gap-2">
+        {trailing}
+        {dot ? <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--text)]" /> : null}
       </div>
     </div>
   );
 }
 
-/** A compact version of Hark's proactivity observation pill, sized for the rail. */
+/** A compact proactivity observation row sized for the rail. */
 function ProactivityRow({ card, onClick }: { card: Card; onClick: () => void }) {
   const verb =
     card.verb?.trim() ||
@@ -126,19 +88,13 @@ function ProactivityRow({ card, onClick }: { card: Card; onClick: () => void }) 
     <button
       type="button"
       onClick={onClick}
-      className="group flex w-full items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--panel-inset)] p-[5px] pr-3 text-left transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--panel-inset-strong)]"
+      className="group flex w-full items-center justify-between gap-2 rounded-full border border-[var(--border)] bg-[var(--panel-inset-strong)] py-1.5 pl-3 pr-1.5 text-left transition-colors hover:border-[var(--border-strong)]"
     >
-      <span className="inline-flex h-7 shrink-0 items-center rounded-full bg-[var(--verb-pill-bg)] px-3 text-[11px] font-semibold text-[var(--verb-pill-text)]">
-        {verb}
-      </span>
-      <span className="min-w-0 flex-1 truncate text-[12px] leading-snug text-[var(--text-secondary)] group-hover:text-[var(--text)]">
+      <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-[var(--text-secondary)] group-hover:text-[var(--text)]">
         {card.title}
       </span>
-      <span
-        aria-hidden="true"
-        className="shrink-0 font-mono text-[13px] font-light text-[var(--text-muted)]"
-      >
-        ⌝
+      <span className="inline-flex h-6 shrink-0 items-center rounded-full bg-[var(--chrome-active-bg)] px-2.5 text-[11px] font-semibold text-[var(--chrome-active-ink)]">
+        {verb}
       </span>
     </button>
   );
@@ -147,8 +103,10 @@ function ProactivityRow({ card, onClick }: { card: Card; onClick: () => void }) 
 export function HarkLeftRail({ mode }: Props) {
   const navigate = useNavigate();
   const now = useMinuteClock();
+  const device = useSession((state) => state.device);
   const connectors = useConnectors();
   const limits = useLimits();
+  const settings = useUserSettings();
   const cardsQuery = useCards();
   const widgetsQuery = useWidgets();
   useWidgetsStream();
@@ -212,12 +170,6 @@ export function HarkLeftRail({ mode }: Props) {
     [activeCards],
   );
 
-  const dueSoon = activeCards.filter((card) => {
-    if (!card.due_at) return false;
-    const due = new Date(card.due_at).getTime();
-    return due >= now.getTime() && due <= now.getTime() + 24 * 60 * 60 * 1000;
-  }).length;
-
   const waitingCount = activeCards.filter(
     (card) => card.status === 'awaiting_approval' || card.status === 'new',
   ).length;
@@ -253,158 +205,116 @@ export function HarkLeftRail({ mode }: Props) {
     );
   };
 
-  const revealWaiting = () => {
-    setPanels((current) => (current.includes('waiting') ? current : [...current, 'waiting']));
-  };
-
   const openCard = (card: Card) => {
     navigate('/agent/chat', {
       state: { seed: `Tell me about: ${card.title}`, cardId: card.id },
     });
   };
 
+  const dailyCap = limits.data?.max_cost_usd_per_run ?? 0.5;
+  const monthlyCap = settings.data?.spending_cap_usd_monthly ?? 15;
+  const capPct = Math.min(100, Math.max(10, Math.round((dailyCap / Math.max(1, monthlyCap)) * 100 * 6)));
+
   return (
     <aside
       aria-label="Vigil panels"
       className="scroll-soft fixed left-4 top-[76px] z-30 flex max-h-[calc(100dvh-11rem)] w-[300px] max-w-[calc(100vw-2rem)] flex-col gap-3 overflow-y-auto pb-2 pr-1 md:left-6 md:top-24 md:max-h-[calc(100dvh-8rem)]"
     >
+      <div className="flex items-center justify-between px-1.5">
+        <span className="text-[11px] font-semibold uppercase tracking-[0.09em] text-[var(--text-muted)]">
+          Your Panels
+        </span>
+        <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--text)]" />
+      </div>
+
       {panels.includes('today') ? (
-        <section className="rail-card p-4">
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <p className="truncate text-[11.5px] font-medium uppercase tracking-[0.09em] text-[var(--text-muted)]">
-                {now.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}
-              </p>
-              <p className="mt-1.5 text-[30px] font-medium leading-none tracking-[-0.035em] tabular text-[var(--text)]">
-                {now.toLocaleTimeString(undefined, {
-                  hour: 'numeric',
-                  minute: '2-digit',
-                  hour12: true,
-                })}
-              </p>
-            </div>
-            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[var(--panel-inset)] text-[var(--text-muted)]">
-              <Clock3 size={16} strokeWidth={1.5} />
+        <section
+          onClick={() => navigate('/agent')}
+          className="hark-card cursor-pointer rounded-[26px] p-4 transition-transform hover:scale-[1.005]"
+        >
+          <PanelHeader
+            title={now.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}
+            dot
+          />
+          <div className="mt-2.5 flex items-baseline justify-between rounded-[16px] bg-[var(--panel-inset-strong)] px-3.5 py-3">
+            <span className="text-[22px] font-semibold leading-none tracking-[-0.03em] tabular text-[var(--text)]">
+              {now.toLocaleTimeString(undefined, {
+                hour: 'numeric',
+                minute: '2-digit',
+                hour12: true,
+              })}
+            </span>
+            <span className="text-[12px] font-medium text-[var(--text-muted)]">
+              {waitingCount > 0 ? `${waitingCount} waiting` : `${accountCount} synced`}
             </span>
           </div>
-
-          <div className="mt-3.5 grid grid-cols-3 gap-1.5">
-            <Metric label="Waiting" value={waitingCount} />
-            <Metric label="Due soon" value={dueSoon} />
-            <Metric label="Watching" value={accountCount} />
-          </div>
-
-          <p className="mt-2.5 text-[11px] leading-relaxed text-[var(--text-muted)]">
-            Based on this device&apos;s local time.
-          </p>
-
-          <RailButton onClick={waitingCount > 0 ? revealWaiting : () => navigate('/agent/chat')}>
-            {waitingCount > 0 ? 'Review what needs you' : 'Ask Vigil'}
-            <ArrowUpRight size={13} strokeWidth={1.75} />
-          </RailButton>
         </section>
       ) : null}
 
       {panels.includes('usage') ? (
-        <section className="rail-card p-4">
-          <PanelHeader
-            icon={<Gauge size={15} strokeWidth={1.6} />}
-            title="Vigil usage"
-            trailing={
-              <span className="rounded-full bg-[var(--panel-inset)] px-2 py-0.5 text-[10px] font-medium text-[var(--text-muted)]">
-                Self-hosted
-              </span>
-            }
-          />
-
-          <div className="rail-inset mt-3 rounded-[14px] p-3">
-            <p className="text-[12px] leading-relaxed text-[var(--text-secondary)]">
-              No plan limit. The backend enforces the run budget below.
-            </p>
-            <dl className="mt-2.5 space-y-1.5">
-              {[
-                ['Steps / run', limits.data ? String(limits.data.max_steps_per_run) : '—'],
-                [
-                  'Cost / run',
-                  limits.data ? `$${limits.data.max_cost_usd_per_run.toFixed(2)}` : '—',
-                ],
-                [
-                  'Timeout',
-                  limits.data ? `${Math.round(limits.data.run_timeout_seconds / 60)} min` : '—',
-                ],
-              ].map(([label, value]) => (
-                <div key={label} className="flex items-center justify-between gap-3 text-[11.5px]">
-                  <dt className="text-[var(--text-muted)]">{label}</dt>
-                  <dd className="font-medium tabular text-[var(--text)]">{value}</dd>
-                </div>
-              ))}
-            </dl>
+        <section
+          onClick={() => navigate('/agent/settings/usage')}
+          className="hark-card cursor-pointer rounded-[26px] p-4 transition-transform hover:scale-[1.005]"
+        >
+          <div className="flex items-center justify-between gap-2 text-[12.5px]">
+            <span className="truncate font-semibold text-[var(--text)]">
+              {device?.device_name || 'vigil-host'}
+            </span>
+            <span className="shrink-0 font-semibold tabular text-[var(--signal-vermilion)]">
+              ${dailyCap.toFixed(2)} / ${monthlyCap.toFixed(2)}
+            </span>
           </div>
-
-          <RailButton onClick={() => navigate('/agent/settings/usage')}>Manage limits</RailButton>
-        </section>
-      ) : null}
-
-      {panels.includes('agenda') ? (
-        <section className="rail-card p-4">
-          <PanelHeader
-            icon={<CalendarDays size={15} strokeWidth={1.6} />}
-            title="Calendar"
-          />
-
-          {agendaCards.length > 0 ? (
-            <ul className="mt-3 space-y-1.5">
-              {agendaCards.map((card) => (
-                <li key={card.id}>
-                  <button
-                    type="button"
-                    onClick={() => openCard(card)}
-                    className="flex w-full items-center gap-2.5 rounded-[12px] px-2 py-2 text-left transition-colors hover:bg-[var(--panel-inset)]"
-                  >
-                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--text)]" />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[12.5px] font-medium text-[var(--text)]">
-                        {card.title}
-                      </span>
-                      <span className="block truncate text-[11px] text-[var(--text-muted)]">
-                        {relativeTime(card.due_at, now.getTime())}
-                      </span>
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <div className="rail-inset mt-3 rounded-[14px] px-3 py-4 text-center">
-              <CalendarDays
-                size={16}
-                strokeWidth={1.5}
-                className="mx-auto text-[var(--text-muted)]"
-              />
-              <p className="mt-2 text-[12px] leading-relaxed text-[var(--text-secondary)]">
-                Nothing on the calendar. Vigil will surface what matters.
-              </p>
+          <div className="mt-2.5 h-[5px] w-full overflow-hidden rounded-full bg-[color-mix(in_srgb,var(--text)_10%,transparent)]">
+            <div
+              className="h-full rounded-full transition-all duration-300"
+              style={{ width: `${capPct}%`, background: 'var(--signal-vermilion)' }}
+            />
+          </div>
+          {limits.data ? (
+            <div className="mt-2.5 flex items-center justify-between text-[11px] font-medium text-[var(--text-muted)]">
+              <span>{limits.data.max_steps_per_run} steps / run</span>
+              <span>{limits.data.docker_memory_limit}</span>
             </div>
-          )}
-
-          <RailButton onClick={() => navigate('/agent/settings/connectors')}>
-            {accountCount > 0 ? 'Manage calendar' : 'Connect calendar'}
-          </RailButton>
+          ) : null}
         </section>
       ) : null}
 
-      { waitingCards.length > 0 && panels.includes('waiting') ? (
-        <section className="rail-card p-4">
+      {panels.includes('agenda') && agendaCards.length > 0 ? (
+        <section className="hark-card rounded-[26px] p-4">
+          <PanelHeader title="Calendar" dot />
+          <ul className="mt-2.5 space-y-1.5">
+            {agendaCards.map((card) => (
+              <li key={card.id}>
+                <button
+                  type="button"
+                  onClick={() => openCard(card)}
+                  className="flex w-full items-center justify-between gap-2 rounded-[14px] bg-[var(--panel-inset-strong)] px-3 py-2 text-left transition-colors hover:bg-[var(--card-hover)]"
+                >
+                  <span className="truncate text-[12px] font-medium text-[var(--text)]">
+                    {card.title}
+                  </span>
+                  <span className="shrink-0 text-[11px] text-[var(--text-muted)]">
+                    {relativeTime(card.due_at, now.getTime())}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
+      {waitingCards.length > 0 && panels.includes('waiting') ? (
+        <section className="hark-card rounded-[26px] p-4">
           <PanelHeader
-            icon={<ShieldCheck size={15} strokeWidth={1.6} />}
             title="Needs you"
             trailing={
-              <span className="rounded-full bg-[var(--panel-inset)] px-2 py-0.5 text-[10px] font-semibold tabular text-[var(--text)]">
+              <span className="text-[11px] font-semibold tabular text-[var(--text-muted)]">
                 {waitingCards.length}
               </span>
             }
+            dot
           />
-          <div className="mt-3 space-y-1.5">
+          <div className="mt-2.5 space-y-1.5">
             {waitingCards.map((card) => (
               <ProactivityRow key={card.id} card={card} onClick={() => openCard(card)} />
             ))}
@@ -413,9 +323,10 @@ export function HarkLeftRail({ mode }: Props) {
       ) : null}
 
       {customWidgets.map((panel) => (
-        <section key={panel.id} className="rail-card p-4">
+        <section key={panel.id} className="hark-card rounded-[26px] p-4">
           <WidgetView
             widget={panel}
+            hideIcon
             trailing={
               <>
                 <button
@@ -464,17 +375,17 @@ export function HarkLeftRail({ mode }: Props) {
           onClick={() => setMenuOpen((open) => !open)}
           aria-expanded={menuOpen}
           aria-haspopup="menu"
-          className="rail-card flex h-11 w-full items-center justify-center gap-2 rounded-full px-4 text-[13px] font-medium text-[var(--text)] transition-transform duration-200 hover:scale-[1.01] active:scale-[0.99]"
+          className="chrome-pill flex h-11 w-full items-center justify-center gap-2 rounded-full px-4 text-[13px] font-medium text-[var(--text)] transition-transform duration-200 hover:scale-[1.01] active:scale-[0.99]"
         >
-          <Plus size={15} strokeWidth={1.75} />
-          Create a new panel
+          <Plus size={14} strokeWidth={1.75} />
+          New panel
         </button>
 
         {menuOpen ? (
           <div
             role="menu"
             aria-label="Choose side panels"
-            className="chrome-pill absolute bottom-full left-0 right-0 z-40 mb-2 overflow-hidden rounded-[18px] p-1.5"
+            className="hark-card absolute bottom-full left-0 right-0 z-40 mb-2 overflow-hidden rounded-[22px] p-1.5"
           >
             <button
               type="button"
@@ -485,17 +396,14 @@ export function HarkLeftRail({ mode }: Props) {
                   state: { seed: 'I want to add a new panel to my dashboard. Ask me what I want to track.' },
                 });
               }}
-              className="flex w-full items-center gap-2.5 rounded-[13px] px-3 py-2 text-left text-[12.5px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--panel-inset)] hover:text-[var(--text)]"
+              className="flex w-full items-center gap-2.5 rounded-[14px] px-3 py-2 text-left text-[12.5px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--panel-inset)] hover:text-[var(--text)]"
             >
-              <span className="flex items-center gap-2.5">
-                <Sparkles size={14} strokeWidth={1.6} className="text-[var(--text-muted)]" />
-                Track something new
-              </span>
+              <Sparkles size={14} strokeWidth={1.6} className="text-[var(--text-muted)]" />
+              Track something new
             </button>
             <div aria-hidden="true" className="mx-2 my-1 border-t border-[var(--border)]" />
             {ALL_PANELS.map((panel) => {
               const meta = PANEL_META[panel];
-              const Icon = meta.icon;
               const selected = panels.includes(panel);
               return (
                 <button
@@ -504,12 +412,9 @@ export function HarkLeftRail({ mode }: Props) {
                   role="menuitemcheckbox"
                   aria-checked={selected}
                   onClick={() => togglePanel(panel)}
-                  className="flex w-full items-center justify-between gap-2 rounded-[13px] px-3 py-2 text-left text-[12.5px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--panel-inset)] hover:text-[var(--text)]"
+                  className="flex w-full items-center justify-between gap-2 rounded-[14px] px-3 py-2 text-left text-[12.5px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--panel-inset)] hover:text-[var(--text)]"
                 >
-                  <span className="flex items-center gap-2.5">
-                    <Icon size={14} strokeWidth={1.6} className="text-[var(--text-muted)]" />
-                    {meta.label}
-                  </span>
+                  <span>{meta.label}</span>
                   {selected ? (
                     <Check size={13} strokeWidth={2} className="text-[var(--text)]" />
                   ) : (
@@ -521,7 +426,7 @@ export function HarkLeftRail({ mode }: Props) {
             <div className="mt-1 flex items-center justify-between border-t border-[var(--border)] px-3 py-1.5 text-[10.5px] text-[var(--text-muted)]">
               <span className="inline-flex items-center gap-1.5">
                 <LayoutGrid size={11} strokeWidth={1.6} />
-                Panels save on this device
+                Saved locally
               </span>
               <button
                 type="button"

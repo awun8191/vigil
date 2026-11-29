@@ -335,13 +335,13 @@ function FormatIcon({ format }: { format: DeliverableItem['format'] }) {
   switch (format) {
     case 'xlsx':
     case 'csv':
-      return <FileSpreadsheet size={15} strokeWidth={1.65} className="shrink-0 text-emerald-400" />;
+      return <FileSpreadsheet size={15} strokeWidth={1.65} className="shrink-0 text-[var(--text-muted)]" />;
     case 'image':
-      return <ImageIcon size={15} strokeWidth={1.65} className="shrink-0 text-amber-400" />;
+      return <ImageIcon size={15} strokeWidth={1.65} className="shrink-0 text-[var(--text-muted)]" />;
     case 'html':
       return <FileCode2 size={15} strokeWidth={1.65} className="shrink-0 text-[var(--text-muted)]" />;
     case 'pdf':
-      return <FileText size={15} strokeWidth={1.65} className="shrink-0 text-rose-400" />;
+      return <FileText size={15} strokeWidth={1.65} className="shrink-0 text-[var(--text-muted)]" />;
     case 'docx':
       return <FileText size={15} strokeWidth={1.65} className="shrink-0 text-[var(--text-muted)]" />;
     default:
@@ -624,10 +624,10 @@ export function ArtifactCard({ item }: { item: DeliverableItem }) {
                 type="button"
                 onClick={openViewer}
                 aria-label={`Open ${item.name} in full viewer`}
-                className="inline-flex cursor-pointer items-center gap-1 rounded-[7px] border border-transparent px-2 py-1 text-[11px] font-medium text-[var(--text-muted)] transition-colors hover:border-[var(--border)] hover:bg-[color-mix(in_srgb,var(--text)_7%,transparent)] hover:text-[var(--text)]"
+                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-[var(--btn-primary-bg)] px-3.5 text-[11.5px] font-medium text-[var(--btn-primary-ink)] transition-transform hover:scale-[1.02] active:scale-95"
               >
-                <Expand size={12} strokeWidth={1.75} />
-                <span>Full view</span>
+                <Expand size={11} strokeWidth={1.75} />
+                <span>Open</span>
               </button>
 
               <button
@@ -635,13 +635,13 @@ export function ArtifactCard({ item }: { item: DeliverableItem }) {
                 onClick={handleTogglePin}
                 aria-label={pinned ? `Unpin ${item.name} from dashboard` : `Pin ${item.name} to dashboard`}
                 title={pinned ? 'Unpin from dashboard' : 'Pin to dashboard'}
-                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-[7px] border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3 text-[11px] font-medium transition-colors ${
                   pinned
-                    ? 'border-[var(--hark-card-border)] bg-[var(--hark-control-bg)] text-[var(--hark-control-fg)]'
-                    : 'border-[var(--border)] bg-[color-mix(in_srgb,var(--text)_6%,transparent)] text-[var(--text-muted)] hover:text-[var(--text)]'
+                    ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-ink)]'
+                    : 'bg-[var(--panel-inset-strong)] text-[var(--text-muted)] hover:text-[var(--text)]'
                 }`}
               >
-                <Pin size={12} strokeWidth={1.75} className={pinned ? 'fill-current' : ''} />
+                <Pin size={11} strokeWidth={1.75} className={pinned ? 'fill-current' : ''} />
                 <span>{pinned ? 'Pinned' : 'Pin'}</span>
               </button>
 
@@ -649,9 +649,9 @@ export function ArtifactCard({ item }: { item: DeliverableItem }) {
                 type="button"
                 onClick={handleDownload}
                 aria-label={`Download ${item.name}`}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-[7px] border border-[var(--border)] bg-[color-mix(in_srgb,var(--text)_6%,transparent)] px-2.5 py-1 text-[11px] font-medium text-[var(--text)] transition-colors hover:bg-[color-mix(in_srgb,var(--text)_12%,transparent)] active:scale-95"
+                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-[var(--panel-inset-strong)] px-3 text-[11px] font-medium text-[var(--text)] transition-colors hover:bg-[var(--card-hover)] active:scale-95"
               >
-                <Download size={12} strokeWidth={1.75} />
+                <Download size={11} strokeWidth={1.75} />
                 <span>Download</span>
               </button>
             </div>

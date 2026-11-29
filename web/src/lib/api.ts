@@ -10,6 +10,7 @@ import type {
   ChatMessage,
   ChatSession,
   ConnectorAccount,
+  ContextUsageResponse,
   HealthStatus,
   MCPDiscoveryResponse,
   MCPServerResponse,
@@ -76,11 +77,10 @@ export function getBearerToken(): string | null {
 }
 
 /**
- * The token a request actually carries. In dev the backend accepts a deterministic
- * token, so a raw fetch (voice upload) must use the same fallback as `request()`.
+ * The active bearer token for requests (in-memory session token, persisted in IndexedDB).
  */
 export function getEffectiveBearerToken(): string | null {
-  return bearerToken ?? (import.meta.env.DEV ? 'vgt_testtoken' : null);
+  return bearerToken;
 }
 
 export function setAuthFailureHandler(handler: (() => void) | null): void {
@@ -239,6 +239,7 @@ const liveApi: VigilApi = {
       url: buildUrl('/widgets/stream'),
       token: bearerToken,
       onEvent: handlers.onEvent,
+      onUnauthorized: notifyAuthFailure,
       ...(handlers.onStateChange ? { onStateChange: handlers.onStateChange } : {}),
     });
   },
@@ -300,6 +301,12 @@ const liveApi: VigilApi = {
       if (cause instanceof ApiError && cause.status === 404) return null;
       throw cause;
     }
+  },
+
+  getContextUsage(sessionId) {
+    return request<ContextUsageResponse>('/runs/context', {
+      query: sessionId ? { session_id: sessionId } : undefined,
+    });
   },
 
   getRunSteps(runId, sinceStep) {
@@ -382,6 +389,7 @@ const liveApi: VigilApi = {
       url: buildUrl(`/runs/${runId}/events`, sinceStep && sinceStep > 0 ? { since_step: sinceStep } : undefined),
       token: bearerToken,
       onEvent: handlers.onEvent,
+      onUnauthorized: notifyAuthFailure,
       ...(handlers.onStateChange ? { onStateChange: handlers.onStateChange } : {}),
     });
   },

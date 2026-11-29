@@ -59,26 +59,27 @@ export function HarkSearchModal({ open, onClose, onSearch }: Props) {
             transition={{ type: 'spring', stiffness: 500, damping: 35 }}
             className="relative z-10 w-full max-w-lg"
           >
-            <div className="flex h-12 items-center gap-3 rounded-full bg-[var(--surface-solid)] border border-[var(--border-strong)] px-4 shadow-2xl">
-              <Search size={18} className="text-[var(--text-muted)]" />
+            <div className="hark-card flex h-12 items-center gap-3 rounded-full px-4">
+              <Search size={17} className="text-[var(--text-muted)]" />
               <input
                 ref={inputRef}
                 type="text"
-                placeholder="Search"
+                placeholder="Search conversations, memory, or commands..."
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
                     onSearch?.(e.currentTarget.value);
                     onClose();
                   }
                 }}
-                className="w-full bg-transparent text-[15px] font-normal text-[var(--text)] placeholder-[var(--text-muted)] outline-none"
+                className="w-full bg-transparent text-[14.5px] font-normal text-[var(--text)] placeholder-[var(--text-muted)] outline-none"
               />
               <button
                 type="button"
                 onClick={onClose}
+                aria-label="Close"
                 className="rounded-full p-1 text-[var(--text-muted)] hover:text-[var(--text)]"
               >
-                <X size={16} />
+                <X size={15} />
               </button>
             </div>
           </motion.div>

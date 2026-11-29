@@ -9,7 +9,6 @@ import {
   Lock,
   Plus,
   RefreshCw,
-  Server,
   ShieldCheck,
   Smartphone,
   Terminal,
@@ -65,16 +64,36 @@ const TONE_LABEL: Record<Tone, string> = {
   down: 'Offline',
 };
 
-/** One black-and-white status line: the label carries the meaning, the dot just marks it. */
+function SectionHeading({
+  title,
+  action,
+}: {
+  title: string;
+  action?: React.ReactNode;
+}) {
+  return (
+    <div className="mb-5 flex flex-wrap items-center justify-between gap-4">
+      <h2
+        className="text-[32px] font-normal leading-[1.12] tracking-[-0.02em] text-[var(--text)]"
+        style={{ fontFamily: 'var(--font-serif)' }}
+      >
+        {title}
+      </h2>
+      {action}
+    </div>
+  );
+}
+
+/** One status line: the label carries the meaning, the 6px dot just marks it. */
 function StatusLine({ name, tone, detail }: { name: string; tone: Tone; detail?: string }) {
   return (
-    <li className="flex items-center justify-between rounded-lg bg-[color-mix(in_srgb,var(--text)_5%,transparent)] px-4 py-3">
-      <span className="text-sm font-medium">{name}</span>
-      <span className="flex items-center gap-2.5 text-xs text-[var(--text-muted)]">
+    <li className="flex items-center justify-between rounded-[16px] bg-[var(--panel-inset-strong)] px-4 py-3">
+      <span className="text-[13.5px] font-medium text-[var(--text)]">{name}</span>
+      <span className="flex items-center gap-2.5 text-[12px] text-[var(--text-muted)]">
         {detail ? <span className="tabular">{detail}</span> : null}
         <span
-          className="inline-flex h-2 w-2 rounded-full"
-          style={{ background: TONE_COLOR[tone] }}
+          className="inline-flex h-1.5 w-1.5 rounded-full"
+          style={{ background: tone === 'down' ? 'var(--signal-vermilion)' : TONE_COLOR[tone] }}
         />
         {TONE_LABEL[tone]}
       </span>
@@ -85,21 +104,21 @@ function StatusLine({ name, tone, detail }: { name: string; tone: Tone; detail?:
 /** A read-only fact row, the default for values the backend owns. */
 function Row({ label, value }: { label: string; value: string }) {
   return (
-    <div className="flex items-baseline justify-between gap-4 px-4 py-2 text-[14px] first:pt-3 last:pb-3">
+    <div className="flex items-baseline justify-between gap-4 py-3 text-[13.5px] first:pt-1 last:pb-1">
       <dt className="text-[var(--text-muted)]">{label}</dt>
-      <dd className="min-w-0 truncate text-right tabular">{value}</dd>
+      <dd className="min-w-0 truncate text-right font-medium tabular text-[var(--text)]">{value}</dd>
     </div>
   );
 }
 
 function FieldList({ children }: { children: React.ReactNode }) {
   return (
-    <dl className="rounded-lg bg-[color-mix(in_srgb,var(--text)_4%,transparent)]">{children}</dl>
+    <dl className="hark-card divide-y divide-[var(--border)] rounded-[24px] px-5 py-3">{children}</dl>
   );
 }
 
 function Blurb({ children }: { children: React.ReactNode }) {
-  return <p className="mb-6 mt-2 max-w-xl text-[14px] leading-relaxed text-[var(--text-muted)]">{children}</p>;
+  return <p className="mb-6 max-w-2xl text-[13.5px] leading-relaxed text-[var(--text-muted)]">{children}</p>;
 }
 
 /* ------------------------------------------------------------------ Appearance ---------- */
@@ -107,44 +126,78 @@ function Blurb({ children }: { children: React.ReactNode }) {
 export function AppearanceSection() {
   const theme = useTheme((state) => state.theme);
   const setTheme = useTheme((state) => state.setTheme);
+  const showReasoningDetails = useTheme((state) => state.showReasoningDetails);
+  const setShowReasoningDetails = useTheme((state) => state.setShowReasoningDetails);
 
   return (
     <div>
-      <h2 className="text-[22px] font-semibold tracking-[-0.015em]">Appearance</h2>
-      <Blurb>Pick the surface colour. The choice is saved on this device only.</Blurb>
+      <SectionHeading title="System Preferences" />
+      <Blurb>Pick the surface polarity and core identity preferences saved for this device.</Blurb>
 
-      <fieldset className="max-w-md">
-        <legend className="mb-2 text-[13px] font-medium">Theme</legend>
-        <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Theme">
-          {(
-            [
-              ['light', 'Light'],
-              ['dark', 'Dark'],
-            ] as const
-          ).map(([id, label]) => {
-            const active = theme === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                role="radio"
-                aria-checked={active}
-                onClick={() => setTheme(id)}
-                className="flex h-11 items-center justify-center rounded-[10px] border text-[14px] font-medium transition-colors"
-                style={{
-                  borderColor: active ? 'var(--text)' : 'var(--border)',
-                  background: active
-                    ? 'color-mix(in srgb, var(--text) 8%, transparent)'
-                    : 'transparent',
-                  color: active ? 'var(--text)' : 'var(--text-muted)',
-                }}
-              >
-                {label}
-              </button>
-            );
-          })}
+      <div className="hark-card max-w-xl space-y-5 rounded-[26px] p-5 sm:p-6">
+        <fieldset>
+          <legend className="mb-3 text-[13px] font-semibold text-[var(--text)]">Surface Polarity</legend>
+          <div className="grid grid-cols-2 gap-2.5" role="radiogroup" aria-label="Theme">
+            {(
+              [
+                ['light', 'Light · Day Sky'],
+                ['dark', 'Dark · Dusk Slate'],
+              ] as const
+            ).map(([id, label]) => {
+              const active = theme === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  onClick={() => setTheme(id)}
+                  className={`flex h-11 items-center justify-center rounded-[14px] text-[13px] font-medium transition-all ${
+                    active
+                      ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-ink)] shadow-sm'
+                      : 'bg-[var(--panel-inset-strong)] text-[var(--text-muted)] hover:text-[var(--text)]'
+                  }`}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+        </fieldset>
+
+        <div className="border-t border-[var(--border)] pt-5">
+          <div className="flex items-center justify-between gap-4">
+            <div className="min-w-0">
+              <div id="reasoning-details-label" className="text-[13px] font-semibold text-[var(--text)]">
+                Show reasoning details
+              </div>
+              <p className="mt-0.5 text-[12px] leading-[1.45] text-[var(--text-muted)]">
+                Expand the live thought process and tool steps in chat. When off, only the status heading updates live.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={showReasoningDetails}
+              aria-labelledby="reasoning-details-label"
+              onClick={() => setShowReasoningDetails(!showReasoningDetails)}
+              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors ${
+                showReasoningDetails
+                  ? 'border-transparent bg-[var(--btn-primary-bg)]'
+                  : 'border-[var(--border)] bg-[var(--panel-inset-strong)]'
+              }`}
+            >
+              <span
+                className={`inline-block h-4.5 w-4.5 rounded-full transition-transform ${
+                  showReasoningDetails
+                    ? 'translate-x-5.5 bg-[var(--btn-primary-ink)]'
+                    : 'translate-x-0.5 bg-[var(--text-muted)]'
+                }`}
+              />
+            </button>
+          </div>
         </div>
-      </fieldset>
+      </div>
     </div>
   );
 }
@@ -169,30 +222,38 @@ export function NotificationsSection() {
 
   return (
     <div>
-      <h2 className="text-[22px] font-semibold tracking-[-0.015em]">Notifications</h2>
+      <h3 className="mb-2 text-[16px] font-semibold tracking-[-0.01em] text-[var(--text)]">
+        Notifications &amp; Polling
+      </h3>
       <Blurb>
         Vigil checks the backend on a fixed cadence for anything that needs your attention. Every
         pass can raise a card: a task worth doing, a gentle reminder, or something urgent.
       </Blurb>
 
-      <FieldList>
-        <Row
-          label="Check interval"
-          value={
-            settings.data
-              ? `Every ${settings.data.polling_interval_seconds} seconds`
-              : settings.isLoading
-                ? 'Checking...'
-                : 'unknown'
-          }
-        />
-      </FieldList>
+      <div className="max-w-xl space-y-4">
+        <FieldList>
+          <Row
+            label="Check interval"
+            value={
+              settings.data
+                ? `Every ${settings.data.polling_interval_seconds} seconds`
+                : settings.isLoading
+                  ? 'Checking...'
+                  : 'unknown'
+            }
+          />
+        </FieldList>
 
-      <h3 className="mb-3 mt-8 text-[13px] font-medium">Delivery depends on</h3>
-      <ul className="max-w-md space-y-2">
-        <StatusLine name="Backend" tone={backendTone} detail={health.data?.version} />
-        <StatusLine name="Database" tone={dbTone} detail={health.data?.database?.replace('_', ' ')} />
-      </ul>
+        <div className="hark-card rounded-[24px] p-5">
+          <h4 className="mb-3 text-[11.5px] font-semibold uppercase tracking-[0.08em] text-[var(--text-muted)]">
+            Delivery Status
+          </h4>
+          <ul className="space-y-2">
+            <StatusLine name="Backend" tone={backendTone} detail={health.data?.version} />
+            <StatusLine name="Database" tone={dbTone} detail={health.data?.database?.replace('_', ' ')} />
+          </ul>
+        </div>
+      </div>
     </div>
   );
 }
@@ -234,9 +295,11 @@ export function ProfileSection() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="max-w-xl space-y-5">
       <div>
-        <h2 className="text-[22px] font-semibold tracking-[-0.015em]">Profile</h2>
+        <h3 className="mb-2 text-[16px] font-semibold tracking-[-0.01em] text-[var(--text)]">
+          Profile
+        </h3>
         <Blurb>
           Your name is synced with Vigil&apos;s persistent user profile (<code>USER.md</code>) so the
           agent knows who it is collaborating with across every session.
@@ -244,11 +307,11 @@ export function ProfileSection() {
 
         <form
           onSubmit={handleSaveName}
-          className="mb-4 max-w-xl rounded-xl border border-[var(--border)] p-4"
+          className="hark-card mb-4 rounded-[24px] p-5"
         >
           <label
             htmlFor="profile-display-name"
-            className="mb-1.5 block text-xs font-medium text-[var(--text-muted)]"
+            className="mb-2 block text-[12px] font-medium text-[var(--text-muted)]"
           >
             Preferred Name
           </label>
@@ -259,18 +322,18 @@ export function ProfileSection() {
               value={currentName}
               onChange={(e) => setNameDraft(e.target.value)}
               placeholder="e.g. Nas"
-              className="flex-1 rounded-lg border border-[var(--border)] bg-[color-mix(in_srgb,var(--text)_4%,transparent)] px-3 py-2 text-sm text-[var(--text)] outline-none focus:border-[var(--text)]"
+              className="flex-1 rounded-[12px] border border-[var(--border)] bg-[var(--panel-inset-strong)] px-3.5 py-2 text-[13.5px] text-[var(--text)] outline-none focus:border-[var(--border-strong)]"
             />
             <button
               type="submit"
               disabled={updatePersonalization.isPending || !currentName.trim()}
-              className="rounded-lg bg-[var(--text)] px-4 py-2 text-xs font-medium text-[var(--surface)] transition-opacity hover:opacity-90 disabled:opacity-40"
+              className="h-9 rounded-full bg-[var(--btn-primary-bg)] px-4 text-[12.5px] font-semibold text-[var(--btn-primary-ink)] transition-opacity hover:opacity-90 disabled:opacity-40"
             >
               {updatePersonalization.isPending ? 'Saving...' : 'Save Name'}
             </button>
           </div>
           {feedback ? (
-            <p className="mt-2 text-xs text-[var(--text-muted)]">{feedback}</p>
+            <p className="mt-2.5 text-[12px] text-[var(--text-muted)]">{feedback}</p>
           ) : null}
         </form>
 
@@ -288,51 +351,49 @@ export function ProfileSection() {
 export function SecuritySection() {
   const device = useSession((state) => state.device);
   const signOut = useSession((state) => state.signOut);
+  const settings = useUserSettings();
+  const approvals = settings.data ? Object.entries(settings.data.approval_defaults) : [];
 
   const fmtDate = (iso: string) => new Date(iso).toLocaleString();
 
   return (
-    <div>
-      <h2 className="text-[22px] font-semibold tracking-[-0.015em]">Security &amp; login</h2>
+    <div className="max-w-2xl space-y-6">
+      <SectionHeading title="Approvals & Sandbox" />
       <Blurb>
         Devices pair with a single-use code that expires 10 minutes after boot. Each pairing issues
         its own key, and removing the pairing cuts the key at the backend.
       </Blurb>
 
-      <div className="flex items-center gap-4 rounded-lg bg-[color-mix(in_srgb,var(--text)_4%,transparent)] p-4">
-        <div
-          className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[8px]"
-          style={{
-            background: 'color-mix(in srgb, var(--text) 8%, transparent)',
-            color: 'var(--text)',
-          }}
-        >
+      <div className="hark-card flex items-center gap-4 rounded-[24px] p-5">
+        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[14px] bg-[var(--panel-inset-strong)] text-[var(--text)]">
           <Smartphone size={20} strokeWidth={1.5} />
         </div>
         <div className="min-w-0 flex-1">
-          <div className="truncate text-sm font-semibold">
+          <div className="truncate text-[14.5px] font-semibold text-[var(--text)]">
             {device?.device_name ?? 'Unknown device'}
           </div>
-          <p className="mt-0.5 text-[13px] leading-relaxed text-[var(--text-muted)]">
+          <p className="mt-0.5 text-[12.5px] leading-relaxed text-[var(--text-muted)]">
             {device ? `Last seen ${fmtDate(device.last_seen_at)}` : 'Not paired'}
           </p>
         </div>
+        {!IS_MOCK ? (
+          <button
+            type="button"
+            onClick={() => void signOut()}
+            className="h-9 shrink-0 rounded-full bg-[var(--tag-urgent-bg)] px-4 text-[12.5px] font-semibold text-[var(--signal-vermilion)] transition-opacity hover:opacity-85"
+          >
+            Unpair device
+          </button>
+        ) : null}
       </div>
 
       <FieldList>
         <Row label="Paired" value={device ? fmtDate(device.created_at) : 'unknown'} />
         <Row label="Device ID" value={device?.device_id ?? 'unknown'} />
+        {approvals.map(([tool, choice]) => (
+          <Row key={tool} label={`Approval · ${tool}`} value={choice.replace(/_/g, ' ')} />
+        ))}
       </FieldList>
-
-      {!IS_MOCK ? (
-        <button
-          type="button"
-          onClick={() => void signOut()}
-          className="btn btn-ghost mt-4"
-        >
-          Unpair this device
-        </button>
-      ) : null}
     </div>
   );
 }
@@ -343,8 +404,10 @@ export function AccountSection() {
   const device = useSession((state) => state.device);
 
   return (
-    <div>
-      <h2 className="text-[22px] font-semibold tracking-[-0.015em]">Account</h2>
+    <div className="max-w-xl">
+      <h3 className="mb-2 text-[16px] font-semibold tracking-[-0.01em] text-[var(--text)]">
+        Account
+      </h3>
       <Blurb>
         One account lives on the backend. Device keys are separate, so pairing and unpairing never
         touches the account itself.
@@ -357,7 +420,7 @@ export function AccountSection() {
       </FieldList>
 
       {IS_MOCK ? (
-        <p className="mt-4 rounded-lg bg-[color-mix(in_srgb,var(--text)_4%,transparent)] px-4 py-3 text-[13px] leading-relaxed text-[var(--text-muted)]">
+        <p className="mt-4 rounded-[16px] bg-[var(--panel-inset-strong)] px-4 py-3 text-[13px] leading-relaxed text-[var(--text-muted)]">
           Simulation mode runs on fixture data. Nothing is sent to a backend and any pairing code is
           accepted.
         </p>
@@ -437,7 +500,7 @@ const MCP_PRESETS: MCPGalleryPreset[] = [
     transport: 'stdio',
     command: 'npx -y @linear/mcp-server',
     requiredKey: 'LINEAR_API_KEY',
-    icon: Server,
+    icon: Globe,
   },
 ];
 
@@ -535,10 +598,10 @@ function MCPServerItem({
                           scope: `mcp:level:${server.name}:${tool.name}`,
                         })
                       }
-                      className={`shrink-0 rounded px-2 py-0.5 font-mono text-[10px] font-medium transition-colors ${
+                      className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10.5px] font-medium transition-colors ${
                         isLocal
-                          ? 'bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25'
-                          : 'bg-[color-mix(in_srgb,var(--text)_8%,transparent)] text-[var(--text-muted)] hover:text-[var(--text)]'
+                          ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-ink)]'
+                          : 'bg-[var(--panel-inset-strong)] text-[var(--text-muted)] hover:text-[var(--text)]'
                       }`}
                     >
                       {isLocal ? 'Auto (Local)' : 'Approve (External)'}
@@ -729,30 +792,568 @@ export function ConnectorsSection() {
     );
   };
 
+  const [connectorSearch, setConnectorSearch] = useState('');
+  const [connectorFilter, setConnectorFilter] = useState<'all' | 'mcp' | 'oauth' | 'vault'>('all');
+
+  const queryLower = connectorSearch.trim().toLowerCase();
+  const filteredPresets = MCP_PRESETS.filter((preset) => {
+    if (!queryLower) return true;
+    return (
+      preset.name.toLowerCase().includes(queryLower) ||
+      preset.description.toLowerCase().includes(queryLower) ||
+      preset.id.toLowerCase().includes(queryLower)
+    );
+  });
+
+  const showOauth = connectorFilter === 'all' || connectorFilter === 'oauth';
+  const showMcp = connectorFilter === 'all' || connectorFilter === 'mcp';
+  const showVault = connectorFilter === 'all' || connectorFilter === 'vault';
+
   return (
-    <div className="space-y-10">
+    <div className="space-y-8">
+      <SectionHeading
+        title="Connectors & MCP"
+        action={
+          <div className="flex h-11 w-full items-center gap-2.5 rounded-full border border-[var(--border)] bg-[var(--panel-bg)] px-4 backdrop-blur-md sm:w-[290px]">
+            <Globe size={14} className="shrink-0 text-[var(--text-muted)]" />
+            <input
+              type="search"
+              value={connectorSearch}
+              onChange={(e) => setConnectorSearch(e.target.value)}
+              placeholder="Search connectors"
+              aria-label="Search connectors"
+              className="w-full bg-transparent text-[13px] text-[var(--text)] placeholder:text-[var(--text-muted)] outline-none"
+            />
+          </div>
+        }
+      />
+
+      {/* Filter pills matching Kite D06 */}
+      <div className="flex flex-wrap items-center gap-2">
+        {(
+          [
+            ['all', 'All'],
+            ['mcp', 'MCP'],
+            ['oauth', 'OAuth'],
+            ['vault', 'Vault'],
+          ] as const
+        ).map(([id, label]) => {
+          const active = connectorFilter === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setConnectorFilter(id)}
+              className={`h-9 rounded-full px-4 text-[13px] font-medium transition-all ${
+                active
+                  ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-ink)] shadow-sm'
+                  : 'chrome-pill text-[var(--text-secondary)] hover:text-[var(--text)]'
+              }`}
+            >
+              {label}
+            </button>
+          );
+        })}
+      </div>
+
       {IS_MOCK ? (
-        <p className="max-w-xl rounded-lg bg-[color-mix(in_srgb,var(--text)_4%,transparent)] px-4 py-3 text-[13px] leading-relaxed text-[var(--text-muted)]">
+        <p className="max-w-2xl rounded-[16px] bg-[var(--panel-inset-strong)] px-4 py-3 text-[13px] leading-relaxed text-[var(--text-muted)]">
           Simulation mode: the vault list, saved keys, and provider checks on this page are
           fixtures. Nothing reaches a real provider.
         </p>
       ) : null}
 
+      {/* 1. Linked Connectors / OAuth */}
+      {showOauth ? (
+      <div className="space-y-4">
+        <div className="hark-card flex flex-wrap items-center justify-between gap-3 rounded-[24px] px-5 py-4">
+          <div className="min-w-0">
+            <h3 className="text-[15px] font-semibold text-[var(--text)]">Connectors</h3>
+            <p className="mt-0.5 text-[12.5px] text-[var(--text-muted)]">
+              Linked accounts feed Vigil the signals it watches over.
+            </p>
+          </div>
+          <div className="flex items-center gap-3">
+            {connectors.data && connectors.data.length > 0 ? (
+              <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--text)]" />
+            ) : null}
+            <button
+              type="button"
+              disabled={gmailConnecting}
+              onClick={() => void handleConnectGmail()}
+              className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[var(--btn-primary-bg)] px-4 text-[12.5px] font-semibold text-[var(--btn-primary-ink)] transition-transform hover:scale-[1.02] active:scale-95 disabled:opacity-50"
+            >
+              <Plus size={14} strokeWidth={2} />
+              {gmailConnecting ? 'Connecting...' : 'Connect Gmail'}
+            </button>
+          </div>
+        </div>
+
+        {connectorFeedback ? (
+          <p className="max-w-2xl rounded-[16px] border border-[var(--border)] bg-[var(--panel-inset-strong)] px-4 py-2.5 text-[12.5px] text-[var(--text)]">
+            {connectorFeedback}
+          </p>
+        ) : null}
+
+        {connectors.data && connectors.data.length > 0 ? (
+          <ul className="grid gap-3 sm:grid-cols-2">
+            {connectors.data.map((account) => (
+              <li
+                key={account.id}
+                className="hark-card flex items-center justify-between gap-2 rounded-[22px] px-5 py-3.5"
+              >
+                <span className="min-w-0">
+                  <span className="block truncate text-[13.5px] font-semibold text-[var(--text)]">
+                    {account.account_label}
+                  </span>
+                  <span className="block text-[12px] text-[var(--text-muted)]">
+                    {account.connector_id} · {account.status.replace(/_/g, ' ')}
+                  </span>
+                </span>
+                <div className="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    aria-label={`Refresh ${account.account_label}`}
+                    disabled={syncConnector.isPending}
+                    onClick={() =>
+                      syncConnector.mutate({
+                        accountId: account.id,
+                        scope: `connector:sync:${account.id}`,
+                      })
+                    }
+                    className="flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-[var(--panel-inset-strong)] px-3 text-[12px] font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text)] disabled:opacity-40"
+                  >
+                    <RefreshCw
+                      size={12}
+                      strokeWidth={1.6}
+                      className={syncConnector.isPending ? 'animate-spin' : undefined}
+                    />
+                    Refresh
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Disconnect ${account.account_label}`}
+                    onClick={() => void handleDisconnectAccount(account.id)}
+                    className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--tag-urgent-bg)] hover:text-[var(--signal-vermilion)]"
+                  >
+                    <Trash2 size={13} strokeWidth={1.5} />
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="rounded-[16px] bg-[var(--panel-inset-strong)] px-4 py-3 text-[13px] text-[var(--text-muted)]">
+            {connectors.isLoading ? 'Checking connectors...' : 'No connectors linked yet.'}
+          </p>
+        )}
+
+        {syncConnector.isError ? (
+          <p role="alert" className="text-[12px] text-[var(--signal-vermilion)]">
+            {userMessageOf(syncConnector.error)}
+          </p>
+        ) : null}
+      </div>
+      ) : null}
+
+      {/* 3. 1-Click MCP Preset Gallery */}
+      {showMcp ? (
+      <div className="space-y-4">
+        <div>
+          <h3 className="text-[16px] font-semibold tracking-[-0.015em] text-[var(--text)]">
+            1-Click MCP Preset Gallery
+          </h3>
+          <p className="mt-1 text-[13px] text-[var(--text-muted)]">
+            Standard Model Context Protocol servers configured with optimal transports and vault environment variable injection.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+          {filteredPresets.map((preset) => {
+            const Icon = preset.icon;
+            const isRegistered = mcpServers.data?.some(
+              (s) => s.name === preset.id || s.name === preset.name
+            );
+            const keyConfigured =
+              !preset.requiredKey ||
+              vaultSecrets.data?.some((k) => k.key_name === preset.requiredKey);
+
+            return (
+              <div
+                key={preset.id}
+                className="hark-card flex flex-col justify-between rounded-[24px] p-5"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[12px] bg-[var(--panel-inset-strong)] text-[var(--text)]">
+                      <Icon size={16} strokeWidth={1.6} />
+                    </div>
+                    <div className="min-w-0">
+                      <h4 className="truncate text-[14px] font-semibold text-[var(--text)]">{preset.name}</h4>
+                      <span className="text-[11px] font-medium uppercase tracking-[0.06em] text-[var(--text-muted)]">
+                        {preset.transport}
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={registerMCP.isPending || isRegistered}
+                    onClick={() =>
+                      registerMCP.mutate({
+                        body: {
+                          name: preset.id,
+                          transport: preset.transport,
+                          command: preset.command,
+                        },
+                        scope: `mcp:preset:${preset.id}`,
+                      })
+                    }
+                    className={`shrink-0 rounded-full px-3.5 py-1.5 text-[12px] font-semibold transition-all disabled:opacity-75 ${
+                      isRegistered
+                        ? 'bg-[var(--panel-inset-strong)] text-[var(--text-muted)]'
+                        : 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-ink)] hover:scale-[1.02]'
+                    }`}
+                  >
+                    {isRegistered ? 'Connected' : 'Connect'}
+                  </button>
+                </div>
+
+                <p className="mt-3 text-[12.5px] leading-relaxed text-[var(--text-muted)]">
+                  {preset.description}
+                </p>
+
+                <div className="mt-3.5 flex items-center justify-between border-t border-[var(--border)] pt-2.5 text-[11px]">
+                  <span className="text-[var(--text-muted)]">Requires</span>
+                  {preset.requiredKey ? (
+                    <span
+                      className={`font-mono text-[10.5px] ${
+                        keyConfigured ? 'text-[var(--text)]' : 'text-[var(--text-muted)]'
+                      }`}
+                    >
+                      {preset.requiredKey} {keyConfigured ? '✓' : '(missing)'}
+                    </span>
+                  ) : (
+                    <span className="text-[var(--text-muted)]">None</span>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* 4. Custom MCP Server Registration Studio */}
+        <div className="hark-card overflow-hidden rounded-[24px]">
+          <button
+            type="button"
+            onClick={() => setStudioOpen(!studioOpen)}
+            className="flex w-full items-center justify-between px-5 py-4 text-left transition-colors hover:bg-[var(--panel-inset)]"
+          >
+            <div className="flex items-center gap-2.5">
+              <Terminal size={16} className="text-[var(--text-muted)]" />
+              <span className="text-[14px] font-semibold text-[var(--text)]">Custom MCP Server Studio</span>
+            </div>
+            <span className="rounded-full bg-[var(--panel-inset-strong)] px-3 py-1 text-[11.5px] font-medium text-[var(--text)]">
+              {studioOpen ? 'Close' : '+ Add'}
+            </span>
+          </button>
+
+          {studioOpen ? (
+            <div className="border-t border-[var(--border)] p-5">
+              <p className="mb-4 text-[12.5px] text-[var(--text-muted)]">
+                Register a bespoke Model Context Protocol server over stdio command execution or remote HTTP Server-Sent Events (SSE).
+              </p>
+
+              <form onSubmit={handleRegisterCustomMCP} className="space-y-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label htmlFor="custom-mcp-name" className="mb-1 block text-[11.5px] font-medium text-[var(--text-muted)]">
+                      Server Name
+                    </label>
+                    <input
+                      id="custom-mcp-name"
+                      type="text"
+                      placeholder="e.g. internal-docs-mcp"
+                      value={customName}
+                      onChange={(e) => setCustomName(e.target.value)}
+                      className="w-full rounded-[12px] border border-[var(--border)] bg-[var(--panel-inset-strong)] px-3 py-2 text-[12.5px] text-[var(--text)] outline-none focus:border-[var(--border-strong)]"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11.5px] font-medium text-[var(--text-muted)]">
+                      Transport
+                    </label>
+                    <div className="grid grid-cols-2 gap-1 rounded-[12px] border border-[var(--border)] bg-[var(--panel-inset-strong)] p-1">
+                      <button
+                        type="button"
+                        onClick={() => setCustomTransport('stdio')}
+                        className={`rounded-[9px] py-1 text-[12px] font-medium transition-colors ${
+                          customTransport === 'stdio'
+                            ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-ink)]'
+                            : 'text-[var(--text-muted)] hover:text-[var(--text)]'
+                        }`}
+                      >
+                        stdio
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCustomTransport('sse')}
+                        className={`rounded-[9px] py-1 text-[12px] font-medium transition-colors ${
+                          customTransport === 'sse'
+                            ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-ink)]'
+                            : 'text-[var(--text-muted)] hover:text-[var(--text)]'
+                        }`}
+                      >
+                        sse
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="custom-mcp-target" className="mb-1 block text-[11.5px] font-medium text-[var(--text-muted)]">
+                    {customTransport === 'stdio' ? 'Command' : 'Endpoint URL'}
+                  </label>
+                  <input
+                    id="custom-mcp-target"
+                    type="text"
+                    placeholder={
+                      customTransport === 'stdio'
+                        ? 'e.g. npx -y @modelcontextprotocol/server-fetch'
+                        : 'e.g. https://mcp.internal.acme.com/sse'
+                    }
+                    value={customTarget}
+                    onChange={(e) => setCustomTarget(e.target.value)}
+                    className="w-full rounded-[12px] border border-[var(--border)] bg-[var(--panel-inset-strong)] px-3 py-2 text-[12.5px] text-[var(--text)] outline-none focus:border-[var(--border-strong)]"
+                  />
+                </div>
+
+                <div className="flex items-center justify-between pt-2">
+                  <button
+                    type="submit"
+                    disabled={registerMCP.isPending || !customName.trim() || !customTarget.trim()}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[var(--btn-primary-bg)] px-4 text-[12.5px] font-semibold text-[var(--btn-primary-ink)] transition-opacity hover:opacity-90 disabled:opacity-40"
+                  >
+                    <Plus size={14} />
+                    Register Server
+                  </button>
+                  {studioFeedback ? (
+                    <span className="text-[12px] text-[var(--text)]">{studioFeedback}</span>
+                  ) : null}
+                </div>
+              </form>
+            </div>
+          ) : null}
+        </div>
+
+        {/* 5. Connected MCP Servers & Tool Permissions */}
+        {mcpServers.data && mcpServers.data.length > 0 ? (
+          <div className="space-y-2.5">
+            <h4 className="px-1 text-[11.5px] font-semibold uppercase tracking-[0.08em] text-[var(--text-muted)]">
+              Connected MCP Servers ({mcpServers.data.length})
+            </h4>
+            <ul className="space-y-2">
+              {mcpServers.data.map((srv) => (
+                <MCPServerItem
+                  key={srv.id}
+                  server={srv}
+                  unregisterPending={unregisterMCP.isPending}
+                  onUnregister={(name) =>
+                    unregisterMCP.mutate({
+                      name,
+                      scope: `mcp:unregister:${name}`,
+                    })
+                  }
+                />
+              ))}
+            </ul>
+          </div>
+        ) : null}
+      </div>
+      ) : null}
+
+      {/* 2. AES-256-GCM API Key Vault */}
+      {showVault ? (
+      <div className="hark-card rounded-[26px] p-6 space-y-5">
+        <div className="flex items-center gap-2.5">
+          <Lock size={17} className="text-[var(--text-muted)]" />
+          <h3 className="text-[17px] font-semibold tracking-[-0.015em] text-[var(--text)]">
+            API Key Vault (AES-256-GCM)
+          </h3>
+        </div>
+        <p className="text-[13px] leading-relaxed text-[var(--text-muted)]">
+          Encrypted credentials with authenticated AES-256-GCM using your server&apos;s master key.
+          Plaintext values are never returned by the backend. Use Test Key to check a key against
+          its provider. GROQ_API_KEY powers voice transcription.
+        </p>
+
+        {vaultSecrets.data && vaultSecrets.data.length > 0 ? (
+          <ul className="space-y-2">
+            {vaultSecrets.data.map((secret) => {
+              const testResult = storedTestResults[secret.key_name];
+              return (
+                <li
+                  key={secret.key_name}
+                  className="flex items-start justify-between gap-3 rounded-[16px] bg-[var(--panel-inset-strong)] px-4 py-3"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <Key size={13} className="text-[var(--text-muted)]" />
+                      <span className="truncate font-mono text-[12px] font-semibold text-[var(--text)]">
+                        {secret.key_name}
+                      </span>
+                    </div>
+                    <div className="mt-1 flex items-center gap-3 text-[11px] text-[var(--text-muted)]">
+                      <span className="font-mono text-[12px] text-[var(--text-muted)]">
+                        {secret.masked_value}
+                      </span>
+                      <span>·</span>
+                      <span>Saved {new Date(secret.created_at).toLocaleDateString()}</span>
+                    </div>
+                    {testResult ? (
+                      <p className="mt-1.5 flex items-start gap-1.5 text-[11px] leading-snug text-[var(--text-muted)]">
+                        {testResult.valid ? (
+                          <Check size={12} className="mt-0.5 shrink-0" />
+                        ) : (
+                          <X size={12} className="mt-0.5 shrink-0 text-[var(--signal-vermilion)]" />
+                        )}
+                        <span>{testResult.message}</span>
+                      </p>
+                    ) : null}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      aria-label={`Test ${secret.key_name}`}
+                      disabled={validateVaultSecret.isPending}
+                      onClick={() => handleTestStoredSecret(secret.key_name)}
+                      className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--panel-inset)] hover:text-[var(--text)] disabled:opacity-40"
+                    >
+                      <ShieldCheck size={14} strokeWidth={1.5} />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Delete ${secret.key_name}`}
+                      disabled={deleteVaultSecret.isPending}
+                      onClick={() =>
+                        deleteVaultSecret.mutate({
+                          key: secret.key_name,
+                          scope: `vault:delete:${secret.key_name}`,
+                        })
+                      }
+                      className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--tag-urgent-bg)] hover:text-[var(--signal-vermilion)] disabled:opacity-40"
+                    >
+                      <Trash2 size={14} strokeWidth={1.5} />
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <p className="rounded-[16px] bg-[var(--panel-inset-strong)] px-4 py-3 text-[13px] text-[var(--text-muted)]">
+            {vaultSecrets.isLoading ? 'Loading vault secrets...' : 'No API keys stored in vault yet.'}
+          </p>
+        )}
+
+        <form onSubmit={handleSaveSecret} className="rounded-[20px] border border-[var(--border)] bg-[var(--panel-inset)] p-4">
+          <h4 className="mb-2.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--text-muted)]">
+            Add or Update Secret Key
+          </h4>
+
+          <div className="mb-3 flex flex-wrap gap-1.5">
+            {COMMON_VAULT_KEYS.map((k) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setNewKeyName(k)}
+                className="rounded-full bg-[var(--panel-inset-strong)] px-2.5 py-1 font-mono text-[11px] text-[var(--text-muted)] transition-colors hover:text-[var(--text)]"
+              >
+                {k}
+              </button>
+            ))}
+          </div>
+
+          <div className="space-y-3">
+            <div>
+              <label htmlFor="vault-key-name" className="mb-1 block text-[11.5px] font-medium text-[var(--text-muted)]">
+                Key Name
+              </label>
+              <input
+                id="vault-key-name"
+                type="text"
+                placeholder="e.g. FIRECRAWL_API_KEY"
+                value={newKeyName}
+                onChange={(e) => setNewKeyName(e.target.value)}
+                className="w-full rounded-[12px] border border-[var(--border)] bg-[var(--surface-solid)] px-3 py-2 font-mono text-xs text-[var(--text)] outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--border-strong)]"
+              />
+            </div>
+            <div>
+              <label htmlFor="vault-secret-val" className="mb-1 block text-[11.5px] font-medium text-[var(--text-muted)]">
+                Secret Value
+              </label>
+              <input
+                id="vault-secret-val"
+                type="password"
+                placeholder="Paste secret token..."
+                value={newKeyValue}
+                onChange={(e) => setNewKeyValue(e.target.value)}
+                className="w-full rounded-[12px] border border-[var(--border)] bg-[var(--surface-solid)] px-3 py-2 font-mono text-xs text-[var(--text)] outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--border-strong)]"
+              />
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <div className="flex items-center gap-2">
+                <button
+                  type="submit"
+                  disabled={setVaultSecret.isPending || !newKeyName.trim() || !newKeyValue.trim()}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[var(--btn-primary-bg)] px-4 text-[12px] font-semibold text-[var(--btn-primary-ink)] transition-opacity hover:opacity-90 disabled:opacity-40"
+                >
+                  <Lock size={12} />
+                  Save Secret
+                </button>
+                <button
+                  type="button"
+                  onClick={handleTestSecret}
+                  disabled={testVaultSecret.isPending || !newKeyName.trim() || !newKeyValue.trim()}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[var(--verb-pill-secondary-bg)] px-4 text-[12px] font-medium text-[var(--verb-pill-secondary-text)] transition-colors hover:bg-[var(--verb-pill-secondary-hover-bg)] disabled:opacity-40"
+                >
+                  <ShieldCheck size={12} />
+                  {testVaultSecret.isPending ? 'Testing...' : 'Test Key'}
+                </button>
+              </div>
+              {vaultFeedback ? (
+                <span className="text-[12px] text-[var(--text)]">{vaultFeedback}</span>
+              ) : null}
+            </div>
+            {vaultTestFeedback ? (
+              <p className="mt-2 flex items-start gap-1.5 text-[12px] leading-relaxed text-[var(--text-muted)]">
+                {vaultTestFeedback.valid ? (
+                  <Check size={13} className="mt-0.5 shrink-0" />
+                ) : (
+                  <X size={13} className="mt-0.5 shrink-0 text-[var(--signal-vermilion)]" />
+                )}
+                <span>{vaultTestFeedback.message}</span>
+              </p>
+            ) : null}
+          </div>
+        </form>
+      </div>
+      ) : null}
+
       {/* 0. Default Browser & CUA Driver */}
-      <section aria-labelledby="browser-driver-heading" className="space-y-4">
+      {connectorFilter === 'all' ? (
+      <section aria-labelledby="browser-driver-heading" className="hark-card rounded-[26px] p-6 space-y-4">
         <div className="space-y-1">
-          <h3 id="browser-driver-heading" className="text-[14px] font-medium text-[var(--text)]">
+          <h3 id="browser-driver-heading" className="text-[16px] font-semibold text-[var(--text)]">
             Default Browser &amp; CUA Driver
           </h3>
           <p className="text-[13px] text-[var(--text-muted)]">
             Choose which browser backend the agent uses by default for built-in{' '}
             <code className="font-mono text-[12px]">browser_*</code> tools, and enable or disable
-            individual drivers. Connected MCP browser tools (such as Playwright MCP) also remain
-            separately callable by the agent.
+            individual drivers.
           </p>
         </div>
 
-        <div className="rounded-lg border border-[color-mix(in_srgb,var(--text)_10%,transparent)] bg-[color-mix(in_srgb,var(--text)_2%,transparent)] p-4 space-y-4">
+        <div className="space-y-4">
           <div className="space-y-2">
             <label
               htmlFor="default-browser-driver"
@@ -772,7 +1373,7 @@ export function ConnectorsSection() {
                   scope: `browser-driver-${next}`,
                 });
               }}
-              className="w-full max-w-md rounded-md border border-[color-mix(in_srgb,var(--text)_14%,transparent)] bg-[var(--surface)] px-3 py-2 text-[13px] text-[var(--text)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+              className="w-full max-w-md rounded-[12px] border border-[var(--border)] bg-[var(--panel-inset-strong)] px-3 py-2 text-[13px] text-[var(--text)] focus:outline-none"
             >
               <option value="auto">Auto (Firecrawl if key set → Local CUA/CDP → MCP)</option>
               <option value="cdp">Local Chromium CUA / CDP (interactive local browser)</option>
@@ -782,11 +1383,11 @@ export function ConnectorsSection() {
             </select>
           </div>
 
-          <div className="space-y-2 pt-1 border-t border-[color-mix(in_srgb,var(--text)_8%,transparent)]">
+          <div className="space-y-2 pt-3 border-t border-[var(--border)]">
             <div className="text-[12px] font-medium text-[var(--text)]">
               Enabled browser drivers
             </div>
-            <div className="grid gap-2 sm:grid-cols-3">
+            <div className="grid gap-2.5 sm:grid-cols-3">
               {(
                 [
                   {
@@ -811,7 +1412,7 @@ export function ConnectorsSection() {
                 return (
                   <label
                     key={driver.id}
-                    className="flex items-start gap-2.5 rounded-md border border-[color-mix(in_srgb,var(--text)_10%,transparent)] px-3 py-2.5 cursor-pointer hover:bg-[color-mix(in_srgb,var(--text)_3%,transparent)]"
+                    className="flex items-start gap-2.5 rounded-[14px] bg-[var(--panel-inset-strong)] px-3.5 py-3 cursor-pointer transition-colors hover:bg-[var(--card-hover)]"
                   >
                     <input
                       type="checkbox"
@@ -826,10 +1427,10 @@ export function ConnectorsSection() {
                           scope: `browser-disabled-${driver.id}-${!isEnabled}`,
                         });
                       }}
-                      className="mt-0.5 h-4 w-4 rounded border-[color-mix(in_srgb,var(--text)_25%,transparent)]"
+                      className="mt-0.5 h-4 w-4 rounded accent-[var(--btn-primary-bg)]"
                     />
                     <span className="space-y-0.5">
-                      <span className="block text-[12px] font-medium text-[var(--text)]">
+                      <span className="block text-[12.5px] font-medium text-[var(--text)]">
                         {driver.label}
                       </span>
                       <span className="block text-[11px] text-[var(--text-muted)]">
@@ -843,474 +1444,6 @@ export function ConnectorsSection() {
           </div>
         </div>
       </section>
-
-      {/* 1. Linked Connectors */}
-      <div>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-[22px] font-semibold tracking-[-0.015em]">Connectors</h2>
-          <button
-            type="button"
-            disabled={gmailConnecting}
-            onClick={() => void handleConnectGmail()}
-            className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[var(--btn-primary-bg)] px-4 text-[12.5px] font-semibold text-[var(--btn-primary-ink)] transition-transform hover:scale-[1.02] active:scale-95 disabled:opacity-50"
-          >
-            <Plus size={14} strokeWidth={2} />
-            {gmailConnecting ? 'Connecting...' : 'Connect Gmail'}
-          </button>
-        </div>
-        <Blurb>
-          Linked accounts feed Vigil the signals it watches over. Refreshing asks the backend to re-poll
-          the connector now.
-        </Blurb>
-
-        {connectorFeedback ? (
-          <p className="mb-4 max-w-xl rounded-lg border border-[var(--border)] bg-[color-mix(in_srgb,var(--text)_4%,transparent)] px-4 py-2.5 text-[12.5px] text-[var(--text)]">
-            {connectorFeedback}
-          </p>
-        ) : null}
-
-        {connectors.data && connectors.data.length > 0 ? (
-          <ul className="max-w-xl space-y-2">
-            {connectors.data.map((account) => (
-              <li
-                key={account.id}
-                className="flex items-center justify-between gap-2 rounded-lg bg-[color-mix(in_srgb,var(--text)_4%,transparent)] px-4 py-3"
-              >
-                <span className="min-w-0">
-                  <span className="block truncate text-sm font-medium">{account.account_label}</span>
-                  <span className="block text-[12px] text-[var(--text-muted)]">
-                    {account.connector_id} · {account.status.replace(/_/g, ' ')}
-                  </span>
-                </span>
-                <div className="flex shrink-0 items-center gap-1">
-                  <button
-                    type="button"
-                    aria-label={`Refresh ${account.account_label}`}
-                    disabled={syncConnector.isPending}
-                    onClick={() =>
-                      syncConnector.mutate({
-                        accountId: account.id,
-                        scope: `connector:sync:${account.id}`,
-                      })
-                    }
-                    className="flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-[12px] font-medium text-[var(--text-muted)] transition-colors hover:bg-[color-mix(in_srgb,var(--text)_8%,transparent)] hover:text-[var(--text)] disabled:opacity-40"
-                  >
-                    <RefreshCw
-                      size={13}
-                      strokeWidth={1.5}
-                      className={syncConnector.isPending ? 'animate-spin' : undefined}
-                    />
-                    Refresh
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`Disconnect ${account.account_label}`}
-                    onClick={() => void handleDisconnectAccount(account.id)}
-                    className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[color-mix(in_srgb,var(--text)_8%,transparent)] hover:text-rose-500"
-                  >
-                    <Trash2 size={13} strokeWidth={1.5} />
-                  </button>
-                </div>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="max-w-xl rounded-lg bg-[color-mix(in_srgb,var(--text)_4%,transparent)] px-4 py-3 text-[13px] text-[var(--text-muted)]">
-            {connectors.isLoading ? 'Checking connectors...' : 'No connectors linked yet.'}
-          </p>
-        )}
-
-        {syncConnector.isError ? (
-          <p role="alert" className="mt-3 max-w-xl text-[12px] text-[var(--text)]">
-            {userMessageOf(syncConnector.error)}
-          </p>
-        ) : null}
-      </div>
-
-      {/* 2. AES-256-GCM API Key Vault */}
-      <div>
-        <div className="flex items-center gap-2">
-          <Lock size={18} className="text-[var(--text-muted)]" />
-          <h3 className="text-[18px] font-semibold tracking-[-0.015em]">API Key Vault (AES-256-GCM)</h3>
-        </div>
-        <Blurb>
-          Encrypted credentials with authenticated AES-256-GCM using your server's master key.
-          Plaintext values are never returned by the backend. Use Test Key to check a key against
-          its provider. GROQ_API_KEY powers voice transcription.
-        </Blurb>
-
-        {/* Stored secrets list */}
-        {vaultSecrets.data && vaultSecrets.data.length > 0 ? (
-          <ul className="mb-4 max-w-xl space-y-2">
-            {vaultSecrets.data.map((secret) => {
-              const testResult = storedTestResults[secret.key_name];
-              return (
-                <li
-                  key={secret.key_name}
-                  className="flex items-start justify-between gap-3 rounded-lg bg-[color-mix(in_srgb,var(--text)_4%,transparent)] px-4 py-3"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <Key size={14} className="text-[var(--text-muted)]" />
-                      <span className="truncate font-mono text-xs font-semibold text-[var(--text)]">
-                        {secret.key_name}
-                      </span>
-                    </div>
-                    <div className="mt-1 flex items-center gap-3 text-[11px] text-[var(--text-muted)]">
-                      <span className="font-mono text-[12px] text-[var(--text-muted)]">
-                        {secret.masked_value}
-                      </span>
-                      <span>·</span>
-                      <span>Saved {new Date(secret.created_at).toLocaleDateString()}</span>
-                    </div>
-                    {testResult ? (
-                      <p className="mt-1.5 flex items-start gap-1.5 text-[11px] leading-snug text-[var(--text-muted)]">
-                        {testResult.valid ? (
-                          <Check size={12} className="mt-0.5 shrink-0" />
-                        ) : (
-                          <X size={12} className="mt-0.5 shrink-0" />
-                        )}
-                        <span>{testResult.message}</span>
-                      </p>
-                    ) : null}
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1">
-                    <button
-                      type="button"
-                      aria-label={`Test ${secret.key_name}`}
-                      disabled={validateVaultSecret.isPending}
-                      onClick={() => handleTestStoredSecret(secret.key_name)}
-                      className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-muted)] transition-colors hover:bg-[color-mix(in_srgb,var(--text)_8%,transparent)] hover:text-[var(--text)] disabled:opacity-40"
-                    >
-                      <ShieldCheck size={14} strokeWidth={1.5} />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={`Delete ${secret.key_name}`}
-                      disabled={deleteVaultSecret.isPending}
-                      onClick={() =>
-                        deleteVaultSecret.mutate({
-                          key: secret.key_name,
-                          scope: `vault:delete:${secret.key_name}`,
-                        })
-                      }
-                      className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-muted)] transition-colors hover:bg-[color-mix(in_srgb,var(--text)_8%,transparent)] hover:text-[var(--text)] disabled:opacity-40"
-                    >
-                      <Trash2 size={14} strokeWidth={1.5} />
-                    </button>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        ) : (
-          <p className="mb-4 max-w-xl rounded-lg bg-[color-mix(in_srgb,var(--text)_4%,transparent)] px-4 py-3 text-[13px] text-[var(--text-muted)]">
-            {vaultSecrets.isLoading ? 'Loading vault secrets...' : 'No API keys stored in vault yet.'}
-          </p>
-        )}
-
-        {/* Add secret form */}
-        <form onSubmit={handleSaveSecret} className="max-w-xl rounded-xl border border-[var(--border)] p-4">
-          <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-            Add or Update Secret Key
-          </h4>
-
-          {/* Quick preset suggestion buttons */}
-          <div className="mb-3 flex flex-wrap gap-1.5">
-            {COMMON_VAULT_KEYS.map((k) => (
-              <button
-                key={k}
-                type="button"
-                onClick={() => setNewKeyName(k)}
-                className="rounded-md bg-[color-mix(in_srgb,var(--text)_6%,transparent)] px-2 py-1 font-mono text-[11px] text-[var(--text-muted)] transition-colors hover:bg-[color-mix(in_srgb,var(--text)_12%,transparent)] hover:text-[var(--text)]"
-              >
-                {k}
-              </button>
-            ))}
-          </div>
-
-          <div className="space-y-3">
-            <div>
-              <label htmlFor="vault-key-name" className="mb-1 block text-xs font-medium text-[var(--text-muted)]">
-                Key Name
-              </label>
-              <input
-                id="vault-key-name"
-                type="text"
-                placeholder="e.g. FIRECRAWL_API_KEY"
-                value={newKeyName}
-                onChange={(e) => setNewKeyName(e.target.value)}
-                className="w-full rounded-lg border border-[var(--border)] bg-[color-mix(in_srgb,var(--text)_4%,transparent)] px-3 py-2 font-mono text-xs text-[var(--text)] outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--text)]"
-              />
-            </div>
-            <div>
-              <label htmlFor="vault-secret-val" className="mb-1 block text-xs font-medium text-[var(--text-muted)]">
-                Secret Value
-              </label>
-              <input
-                id="vault-secret-val"
-                type="password"
-                placeholder="Paste secret token..."
-                value={newKeyValue}
-                onChange={(e) => setNewKeyValue(e.target.value)}
-                className="w-full rounded-lg border border-[var(--border)] bg-[color-mix(in_srgb,var(--text)_4%,transparent)] px-3 py-2 font-mono text-xs text-[var(--text)] outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--text)]"
-              />
-            </div>
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-              <div className="flex items-center gap-2">
-                <button
-                  type="submit"
-                  disabled={setVaultSecret.isPending || !newKeyName.trim() || !newKeyValue.trim()}
-                  className="flex items-center gap-1.5 rounded-lg bg-[var(--text)] px-4 py-2 text-xs font-medium text-[var(--surface)] transition-all hover:opacity-90 disabled:opacity-40"
-                >
-                  <Lock size={13} />
-                  Save Secret
-                </button>
-                <button
-                  type="button"
-                  onClick={handleTestSecret}
-                  disabled={testVaultSecret.isPending || !newKeyName.trim() || !newKeyValue.trim()}
-                  className="flex items-center gap-1.5 rounded-lg border border-[var(--border)] px-4 py-2 text-xs font-medium transition-colors hover:bg-[color-mix(in_srgb,var(--text)_8%,transparent)] disabled:opacity-40"
-                >
-                  <ShieldCheck size={13} />
-                  {testVaultSecret.isPending ? 'Testing...' : 'Test Key'}
-                </button>
-              </div>
-              {vaultFeedback ? (
-                <span className="text-[12px] text-[var(--text)]">{vaultFeedback}</span>
-              ) : null}
-            </div>
-            {vaultTestFeedback ? (
-              <p className="mt-2 flex items-start gap-1.5 text-[12px] leading-relaxed text-[var(--text-muted)]">
-                {vaultTestFeedback.valid ? (
-                  <Check size={13} className="mt-0.5 shrink-0" />
-                ) : (
-                  <X size={13} className="mt-0.5 shrink-0" />
-                )}
-                <span>{vaultTestFeedback.message}</span>
-              </p>
-            ) : null}
-          </div>
-        </form>
-      </div>
-
-      {/* 3. 1-Click MCP Preset Gallery */}
-      <div>
-        <div className="flex items-center gap-2">
-          <Server size={18} className="text-[var(--text-muted)]" />
-          <h3 className="text-[18px] font-semibold tracking-[-0.015em]">1-Click MCP Preset Gallery</h3>
-        </div>
-        <Blurb>
-          Standard Model Context Protocol servers configured with optimal transports and vault environment variable injection.
-        </Blurb>
-
-        <div className="grid max-w-2xl grid-cols-1 gap-3 sm:grid-cols-2">
-          {MCP_PRESETS.map((preset) => {
-            const Icon = preset.icon;
-            const isRegistered = mcpServers.data?.some(
-              (s) => s.name === preset.id || s.name === preset.name
-            );
-            const keyConfigured =
-              !preset.requiredKey ||
-              vaultSecrets.data?.some((k) => k.key_name === preset.requiredKey);
-
-            return (
-              <div
-                key={preset.id}
-                className="flex flex-col justify-between rounded-xl border border-[var(--border)] bg-[color-mix(in_srgb,var(--text)_3%,transparent)] p-4 transition-colors hover:border-[color-mix(in_srgb,var(--text)_30%,transparent)]"
-              >
-                <div>
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[color-mix(in_srgb,var(--text)_8%,transparent)] text-[var(--text)]">
-                        <Icon size={16} />
-                      </div>
-                      <div>
-                        <h4 className="text-sm font-semibold">{preset.name}</h4>
-                        <span className="rounded bg-[color-mix(in_srgb,var(--text)_8%,transparent)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)]">
-                          {preset.transport}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                  <p className="mt-2 text-xs leading-relaxed text-[var(--text-muted)]">
-                    {preset.description}
-                  </p>
-                </div>
-
-                <div className="mt-4 border-t border-[var(--border)] pt-3">
-                  <div className="mb-2 flex items-center justify-between text-[11px]">
-                    <span className="text-[var(--text-muted)]">Requires:</span>
-                    {preset.requiredKey ? (
-                      <span
-                        className={`font-mono text-[10px] ${
-                          keyConfigured ? 'text-[var(--text)]' : 'text-[color-mix(in_srgb,var(--text)_50%,transparent)]'
-                        }`}
-                      >
-                        {preset.requiredKey} {keyConfigured ? '✓' : '(missing)'}
-                      </span>
-                    ) : (
-                      <span className="text-[var(--text-muted)]">None</span>
-                    )}
-                  </div>
-
-                  <button
-                    type="button"
-                    disabled={registerMCP.isPending || isRegistered}
-                    onClick={() =>
-                      registerMCP.mutate({
-                        body: {
-                          name: preset.id,
-                          transport: preset.transport,
-                          command: preset.command,
-                        },
-                        scope: `mcp:preset:${preset.id}`,
-                      })
-                    }
-                    className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--border)] py-1.5 text-xs font-medium transition-colors hover:bg-[color-mix(in_srgb,var(--text)_8%,transparent)] disabled:opacity-50"
-                  >
-                    {isRegistered ? (
-                      <>
-                        <Check size={13} />
-                        Connected
-                      </>
-                    ) : (
-                      'Connect'
-                    )}
-                  </button>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* 4. Custom MCP Server Registration Studio */}
-      <div>
-        <div className="max-w-2xl rounded-xl border border-[var(--border)]">
-          <button
-            type="button"
-            onClick={() => setStudioOpen(!studioOpen)}
-            className="flex w-full items-center justify-between px-4 py-3.5 text-left transition-colors hover:bg-[color-mix(in_srgb,var(--text)_2%,transparent)]"
-          >
-            <div className="flex items-center gap-2">
-              <Terminal size={17} className="text-[var(--text-muted)]" />
-              <span className="text-sm font-semibold">Custom MCP Server Studio</span>
-            </div>
-            {studioOpen ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
-          </button>
-
-          {studioOpen ? (
-            <div className="border-t border-[var(--border)] p-4">
-              <p className="mb-4 text-xs text-[var(--text-muted)]">
-                Register a bespoke Model Context Protocol server over stdio command execution or remote HTTP Server-Sent Events (SSE).
-              </p>
-
-              <form onSubmit={handleRegisterCustomMCP} className="space-y-3">
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div>
-                    <label htmlFor="custom-mcp-name" className="mb-1 block text-xs font-medium text-[var(--text-muted)]">
-                      Server Name
-                    </label>
-                    <input
-                      id="custom-mcp-name"
-                      type="text"
-                      placeholder="e.g. internal-docs-mcp"
-                      value={customName}
-                      onChange={(e) => setCustomName(e.target.value)}
-                      className="w-full rounded-lg border border-[var(--border)] bg-[color-mix(in_srgb,var(--text)_4%,transparent)] px-3 py-2 font-mono text-xs text-[var(--text)] outline-none focus:border-[var(--text)]"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-[var(--text-muted)]">
-                      Transport
-                    </label>
-                    <div className="grid grid-cols-2 gap-1 rounded-lg border border-[var(--border)] p-0.5">
-                      <button
-                        type="button"
-                        onClick={() => setCustomTransport('stdio')}
-                        className={`rounded py-1 text-xs font-mono font-medium transition-colors ${
-                          customTransport === 'stdio'
-                            ? 'bg-[var(--text)] text-[var(--surface)]'
-                            : 'text-[var(--text-muted)] hover:text-[var(--text)]'
-                        }`}
-                      >
-                        stdio
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setCustomTransport('sse')}
-                        className={`rounded py-1 text-xs font-mono font-medium transition-colors ${
-                          customTransport === 'sse'
-                            ? 'bg-[var(--text)] text-[var(--surface)]'
-                            : 'text-[var(--text-muted)] hover:text-[var(--text)]'
-                        }`}
-                      >
-                        sse
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                <div>
-                  <label htmlFor="custom-mcp-target" className="mb-1 block text-xs font-medium text-[var(--text-muted)]">
-                    {customTransport === 'stdio' ? 'Command' : 'Endpoint URL'}
-                  </label>
-                  <input
-                    id="custom-mcp-target"
-                    type="text"
-                    placeholder={
-                      customTransport === 'stdio'
-                        ? 'e.g. npx -y @modelcontextprotocol/server-fetch'
-                        : 'e.g. https://mcp.internal.acme.com/sse'
-                    }
-                    value={customTarget}
-                    onChange={(e) => setCustomTarget(e.target.value)}
-                    className="w-full rounded-lg border border-[var(--border)] bg-[color-mix(in_srgb,var(--text)_4%,transparent)] px-3 py-2 font-mono text-xs text-[var(--text)] outline-none focus:border-[var(--text)]"
-                  />
-                </div>
-
-                <div className="flex items-center justify-between pt-2">
-                  <button
-                    type="submit"
-                    disabled={registerMCP.isPending || !customName.trim() || !customTarget.trim()}
-                    className="flex items-center gap-1.5 rounded-lg bg-[var(--text)] px-4 py-2 text-xs font-medium text-[var(--surface)] transition-all hover:opacity-90 disabled:opacity-40"
-                  >
-                    <Plus size={14} />
-                    Register Server
-                  </button>
-                  {studioFeedback ? (
-                    <span className="text-[12px] text-[var(--text)]">{studioFeedback}</span>
-                  ) : null}
-                </div>
-              </form>
-            </div>
-          ) : null}
-        </div>
-      </div>
-
-      {/* 5. Connected MCP Servers & Tool Permissions */}
-      {mcpServers.data && mcpServers.data.length > 0 ? (
-        <div className="max-w-2xl">
-          <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-            Connected MCP Servers ({mcpServers.data.length})
-          </h4>
-          <ul className="space-y-2">
-            {mcpServers.data.map((srv) => (
-              <MCPServerItem
-                key={srv.id}
-                server={srv}
-                unregisterPending={unregisterMCP.isPending}
-                onUnregister={(name) =>
-                  unregisterMCP.mutate({
-                    name,
-                    scope: `mcp:unregister:${name}`,
-                  })
-                }
-              />
-            ))}
-          </ul>
-        </div>
       ) : null}
     </div>
   );
@@ -1324,8 +1457,8 @@ export function UsageSection() {
   const settings = useUserSettings();
 
   return (
-    <div>
-      <h2 className="text-[22px] font-semibold tracking-[-0.015em]">Usage</h2>
+    <div className="max-w-2xl">
+      <SectionHeading title="Usage & Runtime" />
       <Blurb>
         Caps keep a misbehaving run from quietly eating the budget. The backend enforces them no
         matter what a client asks for.
@@ -1802,13 +1935,54 @@ export function MemorySection() {
   const excludeChunk = useExcludeMemoryChunk();
   const deleteChunk = useDeleteMemoryChunk();
 
+  const [activeDoc, setActiveDoc] = useState<'soul' | 'user' | 'memory'>('soul');
+  const [soulDraft, setSoulDraft] = useState<string | null>(null);
   const [searchInput, setSearchInput] = useState('');
   const searchResults = useSearchMemory(searchInput);
   const [feedback, setFeedback] = useState<string | null>(null);
 
   const pData = personalization.data;
+  const activeSoul = soulDraft !== null ? soulDraft : (pData?.soul_md ?? '');
+  const soulLimit = pData?.soul_usage.limit ?? 8000;
   const userEntries = pData?.user_entries ?? [];
   const memoryEntries = pData?.memory_entries ?? [];
+  const userUsage = pData?.user_usage ?? { current: 0, limit: 1500 };
+  const memoryUsage = pData?.memory_usage ?? { current: 0, limit: 2200 };
+
+  const handleSaveSoul = () => {
+    if (!activeSoul.trim()) return;
+    updatePersonalization.mutate(
+      {
+        body: { soul_md: activeSoul },
+        scope: `personalization:soul:${Date.now()}`,
+      },
+      {
+        onSuccess: () => {
+          setSoulDraft(null);
+          setFeedback('Saved SOUL.md persona. Active on the next turn.');
+          setTimeout(() => setFeedback(null), 4000);
+        },
+        onError: (err) => setFeedback(userMessageOf(err)),
+      },
+    );
+  };
+
+  const handleResetSoul = () => {
+    updatePersonalization.mutate(
+      {
+        body: { reset_soul: true },
+        scope: `personalization:soul:reset:${Date.now()}`,
+      },
+      {
+        onSuccess: (updated) => {
+          setSoulDraft(updated.soul_md);
+          setFeedback('Reset SOUL.md to the default Vigil persona.');
+          setTimeout(() => setFeedback(null), 4000);
+        },
+        onError: (err) => setFeedback(userMessageOf(err)),
+      },
+    );
+  };
 
   const handleSaveUserEntries = (nextEntries: string[]) => {
     updatePersonalization.mutate(
@@ -1842,63 +2016,227 @@ export function MemorySection() {
     );
   };
 
+  const docCards = [
+    {
+      id: 'soul' as const,
+      name: 'SOUL.md',
+      current: activeSoul.length,
+      limit: soulLimit,
+    },
+    {
+      id: 'user' as const,
+      name: 'USER.md',
+      current: userUsage.current,
+      limit: userUsage.limit,
+    },
+    {
+      id: 'memory' as const,
+      name: 'MEMORY.md',
+      current: memoryUsage.current,
+      limit: memoryUsage.limit,
+    },
+  ];
+
   return (
-    <div className="space-y-8">
-      <div>
-        <h2 className="text-[22px] font-semibold tracking-[-0.015em]">Memory</h2>
-        <Blurb>
-          Everything Vigil remembers about you across sessions: curated profile &amp; opinion notes (
-          <code>USER.md</code>), persistent agent notes (<code>MEMORY.md</code>), and indexed
-          long-term semantic conversation chunks.
-        </Blurb>
-        {feedback ? (
-          <p className="mb-4 max-w-2xl rounded-lg bg-[color-mix(in_srgb,var(--text)_6%,transparent)] px-3.5 py-2 text-xs text-[var(--text)]">
-            {feedback}
-          </p>
-        ) : null}
+    <div className="space-y-6">
+      <SectionHeading
+        title="Memory & Identity"
+        action={
+          activeDoc === 'soul' ? (
+            <button
+              type="button"
+              disabled={updatePersonalization.isPending || !activeSoul.trim()}
+              onClick={handleSaveSoul}
+              className="h-10 rounded-full bg-[var(--btn-primary-bg)] px-5 text-[13px] font-semibold text-[var(--btn-primary-ink)] transition-transform hover:scale-[1.02] active:scale-95 disabled:opacity-45"
+            >
+              {updatePersonalization.isPending ? 'Saving...' : 'Save changes'}
+            </button>
+          ) : null
+        }
+      />
+
+      {feedback ? (
+        <p className="rounded-[16px] border border-[var(--border)] bg-[var(--panel-inset-strong)] px-4 py-2.5 text-[12.5px] text-[var(--text)]">
+          {feedback}
+        </p>
+      ) : null}
+
+      {/* D05 2-Column Hub: Left Curated Markdown + Semantic Recall | Right Editor Card */}
+      <div className="grid gap-5 xl:grid-cols-[340px_minmax(0,1fr)] xl:items-start">
+        <div className="space-y-4">
+          {/* Curated Markdown selector card */}
+          <div className="hark-card rounded-[26px] p-5">
+            <div className="flex items-center justify-between pb-3.5">
+              <span className="text-[11px] font-semibold uppercase tracking-[0.09em] text-[var(--text-muted)]">
+                Curated Markdown
+              </span>
+              <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--text)]" />
+            </div>
+
+            <div className="space-y-2.5">
+              {docCards.map((doc) => {
+                const selected = activeDoc === doc.id;
+                const pct = Math.min(100, Math.round((doc.current / Math.max(1, doc.limit)) * 100));
+                const nearCap = pct >= 70;
+                return (
+                  <button
+                    key={doc.id}
+                    type="button"
+                    onClick={() => setActiveDoc(doc.id)}
+                    className={`w-full rounded-[16px] px-4 py-3 text-left transition-all ${
+                      selected
+                        ? 'bg-[var(--surface-solid)] ring-1 ring-[var(--border-strong)] shadow-xs'
+                        : 'bg-[var(--panel-inset-strong)] hover:bg-[var(--card-hover)]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[13px] font-semibold text-[var(--text)]">{doc.name}</span>
+                      {selected ? (
+                        <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--text)]" />
+                      ) : (
+                        <ChevronRight size={13} className="text-[var(--text-muted)]" />
+                      )}
+                    </div>
+                    <div className="mt-2.5 flex items-center gap-3">
+                      <div className="h-[5px] flex-1 overflow-hidden rounded-full bg-[color-mix(in_srgb,var(--text)_10%,transparent)]">
+                        <div
+                          className="h-full rounded-full transition-all"
+                          style={{
+                            width: `${Math.max(4, pct)}%`,
+                            background: nearCap ? 'var(--signal-vermilion)' : 'var(--text)',
+                          }}
+                        />
+                      </div>
+                      <span
+                        className={`shrink-0 text-[11px] font-medium tabular ${
+                          nearCap ? 'text-[var(--signal-vermilion)]' : 'text-[var(--text-muted)]'
+                        }`}
+                      >
+                        {doc.current.toLocaleString()} / {doc.limit.toLocaleString()}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Semantic Recall Summary Card */}
+          <div className="hark-card rounded-[26px] p-5">
+            <div className="flex items-center justify-between pb-3.5">
+              <span className="text-[11px] font-semibold uppercase tracking-[0.09em] text-[var(--text-muted)]">
+                Semantic Recall
+              </span>
+              <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--text)]" />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 rounded-[16px] bg-[var(--panel-inset-strong)] p-3.5">
+              <div>
+                <div className="text-[11px] font-medium text-[var(--text-muted)]">Indexed Chunks</div>
+                <div className="mt-1 text-[22px] font-semibold leading-none tracking-[-0.02em] tabular text-[var(--text)]">
+                  {chunks.data ? chunks.data.total.toLocaleString() : '—'}
+                </div>
+              </div>
+              <div className="text-right">
+                <div className="text-[11px] font-medium text-[var(--text-muted)]">Time Decay</div>
+                <div className="mt-1 text-[20px] font-semibold leading-none tracking-[-0.02em] text-[var(--text)]">
+                  30d half
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Right Column: Active Markdown Editor Card */}
+        <div className="hark-card rounded-[26px] p-6">
+          {activeDoc === 'soul' ? (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] pb-3.5">
+                <span className="text-[13px] font-semibold text-[var(--text)]">
+                  ~/.vigil/SOUL.md
+                </span>
+                <span className="text-[12px] font-medium tabular text-[var(--text-muted)]">
+                  {activeSoul.length.toLocaleString()} / {soulLimit.toLocaleString()} chars
+                </span>
+              </div>
+
+              {pData?.presets && pData.presets.length > 0 ? (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap gap-1.5">
+                    {pData.presets.map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        title={preset.description}
+                        onClick={() => setSoulDraft(preset.content)}
+                        className="rounded-full bg-[var(--panel-inset-strong)] px-3 py-1 text-[11.5px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--card-hover)] hover:text-[var(--text)]"
+                      >
+                        {preset.name}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={updatePersonalization.isPending}
+                    onClick={handleResetSoul}
+                    className="text-[11.5px] font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text)]"
+                  >
+                    Reset to default
+                  </button>
+                </div>
+              ) : null}
+
+              <textarea
+                aria-label="SOUL.md Personality Markdown"
+                rows={16}
+                value={activeSoul}
+                onChange={(e) => setSoulDraft(e.target.value)}
+                placeholder="# Vigil Persona..."
+                className="scroll-soft w-full resize-y rounded-[16px] bg-[var(--panel-inset)] p-4 text-[13.5px] leading-[1.7] text-[var(--text)] outline-none focus:ring-1 focus:ring-[var(--border-strong)]"
+              />
+            </div>
+          ) : activeDoc === 'user' ? (
+            <MemoryEntriesEditor
+              title="User Profile & Agent's Opinion"
+              subtitle="Facts about you (name, role, preferences) and Vigil's evolving impression of how you work."
+              badge="~/.vigil/memories/USER.md"
+              entries={userEntries}
+              usage={userUsage}
+              placeholder="e.g. Name: Nas, or Prefers direct architectural trade-offs..."
+              isSaving={updatePersonalization.isPending}
+              onSaveEntries={handleSaveUserEntries}
+            />
+          ) : (
+            <MemoryEntriesEditor
+              title="Curated Agent Notes"
+              subtitle="Durable environment facts, project conventions, tool quirks, and lessons learned."
+              badge="~/.vigil/memories/MEMORY.md"
+              entries={memoryEntries}
+              usage={memoryUsage}
+              placeholder="e.g. Backend tests run with uv run pytest..."
+              isSaving={updatePersonalization.isPending}
+              onSaveEntries={handleSaveMemoryEntries}
+            />
+          )}
+        </div>
       </div>
 
-      {/* 1. Curated USER.md */}
-      <MemoryEntriesEditor
-        title="User Profile & Agent's Opinion"
-        subtitle="Facts about you (name, role, preferences) and Vigil's evolving impression of how you think and work."
-        badge="USER.md"
-        entries={userEntries}
-        usage={pData?.user_usage ?? { current: 0, limit: 1500 }}
-        placeholder="e.g. Name: Nas, or Prefers direct architectural trade-offs..."
-        isSaving={updatePersonalization.isPending}
-        onSaveEntries={handleSaveUserEntries}
-      />
-
-      {/* 2. Curated MEMORY.md */}
-      <MemoryEntriesEditor
-        title="Curated Agent Notes"
-        subtitle="Durable environment facts, project conventions, tool quirks, and lessons learned."
-        badge="MEMORY.md"
-        entries={memoryEntries}
-        usage={pData?.memory_usage ?? { current: 0, limit: 2200 }}
-        placeholder="e.g. Backend tests run with uv run pytest..."
-        isSaving={updatePersonalization.isPending}
-        onSaveEntries={handleSaveMemoryEntries}
-      />
-
-      {/* 3. Semantic Long-Term Memory Chunks (pgvector) */}
-      <div className="max-w-2xl space-y-4">
+      {/* Semantic Long-Term Memory Chunks Search & Management */}
+      <div className="hark-card rounded-[26px] p-6 space-y-4">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <div>
-            <h3 className="text-[16px] font-semibold tracking-[-0.01em]">
+            <h3 className="text-[16px] font-semibold tracking-[-0.01em] text-[var(--text)]">
               Long-Term Semantic Memory
             </h3>
-            <p className="mt-1 text-xs leading-relaxed text-[var(--text-muted)]">
+            <p className="mt-1 text-[12.5px] leading-relaxed text-[var(--text-muted)]">
               Indexed conversation chunks searched by semantic similarity and exponential time-decay.
             </p>
           </div>
-          <span className="font-mono text-[11px] text-[var(--text-muted)]">
+          <span className="text-[12px] font-medium tabular text-[var(--text-muted)]">
             {chunks.data ? `${chunks.data.total} chunks` : chunks.isLoading ? 'Loading...' : '0 chunks'}
           </span>
         </div>
 
-        {/* Semantic search bar */}
         <div className="flex items-center gap-2">
           <input
             type="search"
@@ -1906,22 +2244,21 @@ export function MemorySection() {
             onChange={(e) => setSearchInput(e.target.value)}
             placeholder="Search long-term semantic memory (min 2 chars)..."
             aria-label="Search long-term semantic memory"
-            className="flex-1 rounded-lg border border-[var(--border)] bg-[color-mix(in_srgb,var(--text)_4%,transparent)] px-3 py-2 text-xs text-[var(--text)] outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--text)]"
+            className="flex-1 rounded-full border border-[var(--border)] bg-[var(--panel-inset-strong)] px-4 py-2 text-[13px] text-[var(--text)] outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--border-strong)]"
           />
           {searchInput ? (
             <button
               type="button"
               onClick={() => setSearchInput('')}
-              className="rounded-lg border border-[var(--border)] px-3 py-2 text-xs text-[var(--text-muted)] hover:text-[var(--text)]"
+              className="h-9 rounded-full bg-[var(--panel-inset-strong)] px-3.5 text-[12px] font-medium text-[var(--text-muted)] hover:text-[var(--text)]"
             >
               Clear
             </button>
           ) : null}
         </div>
 
-        {/* Search results view when querying */}
         {searchInput.trim().length >= 2 ? (
-          <div className="rounded-xl border border-[var(--border)] bg-[color-mix(in_srgb,var(--text)_2%,transparent)] p-4">
+          <div className="rounded-[18px] border border-[var(--border)] bg-[var(--panel-inset)] p-4">
             <div className="mb-3 flex items-center justify-between text-xs text-[var(--text-muted)]">
               <span>
                 Semantic matches for <strong className="text-[var(--text)]">&ldquo;{searchInput.trim()}&rdquo;</strong>
@@ -1937,7 +2274,7 @@ export function MemorySection() {
                 {searchResults.data.results.map((item) => (
                   <li
                     key={item.id}
-                    className="rounded-lg border border-[var(--border)] bg-[var(--surface-solid)] p-3 text-xs"
+                    className="rounded-[14px] bg-[var(--surface-solid)] p-3.5 text-xs"
                   >
                     <div className="mb-1.5 flex flex-wrap items-center gap-2 font-mono text-[10px] text-[var(--text-muted)]">
                       <span>score: {item.final_score.toFixed(3)}</span>
@@ -1961,9 +2298,8 @@ export function MemorySection() {
           </div>
         ) : null}
 
-        {/* Full stored chunks list */}
         {chunks.isLoading ? (
-          <p className="rounded-lg bg-[color-mix(in_srgb,var(--text)_4%,transparent)] px-4 py-3 text-xs text-[var(--text-muted)]">
+          <p className="rounded-[16px] bg-[var(--panel-inset-strong)] px-4 py-3 text-xs text-[var(--text-muted)]">
             Loading stored memory chunks...
           </p>
         ) : chunks.data && chunks.data.items.length > 0 ? (
@@ -1971,20 +2307,20 @@ export function MemorySection() {
             {chunks.data.items.map((chunk) => (
               <li
                 key={chunk.id}
-                className={`rounded-xl border border-[var(--border)] bg-[color-mix(in_srgb,var(--text)_2%,transparent)] p-3.5 text-xs ${
+                className={`rounded-[16px] bg-[var(--panel-inset-strong)] p-4 text-xs ${
                   chunk.excluded ? 'opacity-55' : ''
                 }`}
               >
                 <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2 font-mono text-[10px] text-[var(--text-muted)]">
-                    <span className="rounded bg-[color-mix(in_srgb,var(--text)_8%,transparent)] px-1.5 py-0.5 text-[var(--text)]">
+                    <span className="rounded-full bg-[var(--panel-inset)] px-2 py-0.5 text-[var(--text)]">
                       {chunk.scope}
                     </span>
                     <span>{new Date(chunk.created_at).toLocaleString()}</span>
                     <span>·</span>
                     <span>{chunk.embedding_model}</span>
                     {chunk.excluded ? (
-                      <span className="rounded border border-[var(--border)] px-1.5 py-0.5 text-[var(--text-muted)]">
+                      <span className="rounded-full border border-[var(--border)] px-2 py-0.5 text-[var(--text-muted)]">
                         excluded
                       </span>
                     ) : null}
@@ -2000,7 +2336,7 @@ export function MemorySection() {
                           scope: `memory:exclude:${chunk.id}:${Date.now()}`,
                         })
                       }
-                      className="rounded-md border border-[var(--border)] px-2 py-1 text-[11px] text-[var(--text-muted)] transition-colors hover:border-[var(--text)] hover:text-[var(--text)]"
+                      className="rounded-full bg-[var(--surface-solid)] px-3 py-1 text-[11px] font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text)]"
                     >
                       {chunk.excluded ? 'Include' : 'Exclude'}
                     </button>
@@ -2014,7 +2350,7 @@ export function MemorySection() {
                           scope: `memory:delete:${chunk.id}:${Date.now()}`,
                         })
                       }
-                      className="rounded-md p-1 text-[var(--text-muted)] transition-colors hover:bg-[color-mix(in_srgb,var(--text)_8%,transparent)] hover:text-[var(--text)]"
+                      className="rounded-full p-1.5 text-[var(--text-muted)] transition-colors hover:bg-[var(--tag-urgent-bg)] hover:text-[var(--signal-vermilion)]"
                     >
                       <Trash2 size={13} />
                     </button>
@@ -2030,8 +2366,8 @@ export function MemorySection() {
             ))}
           </ul>
         ) : (
-          <div className="rounded-xl border border-[var(--border)] px-6 py-10 text-center">
-            <p className="text-sm font-medium">No semantic memory chunks indexed yet.</p>
+          <div className="rounded-[16px] bg-[var(--panel-inset-strong)] px-6 py-10 text-center">
+            <p className="text-sm font-medium text-[var(--text)]">No semantic memory chunks indexed yet.</p>
             <p className="mt-1 text-xs text-[var(--text-muted)]">
               Completed chat sessions are automatically chunked and embedded into long-term memory.
             </p>
@@ -2092,32 +2428,32 @@ export function SkillsSection() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 className="text-lg font-semibold text-[var(--text)]">Skills</h2>
-          <p className="mt-1 text-sm text-[var(--text-muted)]">
-            {list.length > 0
-              ? `${enabledCount} of ${list.length} skills enabled. Disabled skills are hidden from the agent and blocked from loading.`
-              : 'Configure which bundled and installed skills Vigil can load during runs.'}
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => {
-            setShowInstall((prev) => !prev);
-            setInstallError(null);
-          }}
-          className="inline-flex items-center gap-1.5 rounded-full bg-[var(--text)] px-3.5 py-2 text-xs font-medium text-[var(--bg)] transition-opacity hover:opacity-90"
-        >
-          {showInstall ? <X size={14} /> : <Plus size={14} />}
-          <span>{showInstall ? 'Cancel' : 'Install from Git'}</span>
-        </button>
-      </div>
+      <SectionHeading
+        title="Skills"
+        action={
+          <button
+            type="button"
+            onClick={() => {
+              setShowInstall((prev) => !prev);
+              setInstallError(null);
+            }}
+            className="inline-flex h-10 items-center gap-1.5 rounded-full bg-[var(--btn-primary-bg)] px-4 text-[12.5px] font-semibold text-[var(--btn-primary-ink)] transition-transform hover:scale-[1.02] active:scale-95"
+          >
+            {showInstall ? <X size={14} /> : <Plus size={14} />}
+            <span>{showInstall ? 'Cancel' : 'Install from Git'}</span>
+          </button>
+        }
+      />
+      <p className="-mt-3 text-[13px] text-[var(--text-muted)]">
+        {list.length > 0
+          ? `${enabledCount} of ${list.length} skills enabled. Disabled skills are hidden from the agent and blocked from loading.`
+          : 'Configure which bundled and installed skills Vigil can load during runs.'}
+      </p>
 
       {showInstall ? (
         <form
           onSubmit={handleInstall}
-          className="space-y-3 rounded-2xl border border-[var(--border)] bg-[color-mix(in_srgb,var(--text)_3%,transparent)] p-4"
+          className="hark-card space-y-3 rounded-[24px] p-5"
         >
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="block space-y-1">
@@ -2127,7 +2463,7 @@ export function SkillsSection() {
                 value={repoUrl}
                 onChange={(e) => setRepoUrl(e.target.value)}
                 placeholder="https://github.com/owner/skill-repo.git"
-                className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text)] outline-none focus:border-[var(--text)]"
+                className="w-full rounded-[12px] border border-[var(--border)] bg-[var(--panel-inset-strong)] px-3 py-2 text-sm text-[var(--text)] outline-none focus:border-[var(--border-strong)]"
               />
             </label>
             <label className="block space-y-1">
@@ -2137,18 +2473,18 @@ export function SkillsSection() {
                 value={commitSha}
                 onChange={(e) => setCommitSha(e.target.value)}
                 placeholder="40-character commit SHA"
-                className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text)] outline-none focus:border-[var(--text)]"
+                className="w-full rounded-[12px] border border-[var(--border)] bg-[var(--panel-inset-strong)] px-3 py-2 text-sm text-[var(--text)] outline-none focus:border-[var(--border-strong)]"
               />
             </label>
           </div>
           {installError ? (
-            <p className="text-xs font-medium text-[var(--accent)]">{installError}</p>
+            <p className="text-xs font-medium text-[var(--signal-vermilion)]">{installError}</p>
           ) : null}
           <div className="flex justify-end">
             <button
               type="submit"
               disabled={installSkill.isPending}
-              className="rounded-full bg-[var(--text)] px-4 py-1.5 text-xs font-medium text-[var(--bg)] disabled:opacity-50"
+              className="h-9 rounded-full bg-[var(--btn-primary-bg)] px-4 text-xs font-semibold text-[var(--btn-primary-ink)] disabled:opacity-50"
             >
               {installSkill.isPending ? 'Installing...' : 'Install skill'}
             </button>
@@ -2162,17 +2498,17 @@ export function SkillsSection() {
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Search skills..."
-          className="w-full max-w-xs rounded-full border border-[var(--border)] bg-[var(--surface)] px-3.5 py-1.5 text-sm text-[var(--text)] outline-none focus:border-[var(--text)]"
+          className="h-10 w-full max-w-xs rounded-full border border-[var(--border)] bg-[var(--panel-bg)] px-4 text-[13px] text-[var(--text)] outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--border-strong)]"
         />
-        <div className="inline-flex rounded-full border border-[var(--border)] bg-[color-mix(in_srgb,var(--text)_4%,transparent)] p-0.5 text-xs font-medium">
+        <div className="chrome-pill inline-flex rounded-full p-1 text-xs font-medium">
           {(['all', 'enabled', 'disabled'] as const).map((tab) => (
             <button
               key={tab}
               type="button"
               onClick={() => setFilter(tab)}
-              className={`rounded-full px-3 py-1 capitalize transition-colors ${
+              className={`rounded-full px-3.5 py-1.5 capitalize transition-colors ${
                 filter === tab
-                  ? 'bg-[var(--text)] text-[var(--bg)]'
+                  ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-ink)]'
                   : 'text-[var(--text-muted)] hover:text-[var(--text)]'
               }`}
             >
@@ -2185,32 +2521,32 @@ export function SkillsSection() {
       {isLoading ? (
         <p className="text-sm text-[var(--text-muted)]">Loading skills...</p>
       ) : error ? (
-        <p className="text-sm text-[var(--accent)]">{userMessageOf(error)}</p>
+        <p className="text-sm text-[var(--signal-vermilion)]">{userMessageOf(error)}</p>
       ) : filtered.length === 0 ? (
-        <div className="rounded-2xl border border-[var(--border)] px-6 py-10 text-center">
+        <div className="hark-card rounded-[24px] px-6 py-10 text-center">
           <p className="text-sm font-medium text-[var(--text)]">No matching skills found.</p>
         </div>
       ) : (
-        <ul className="space-y-2.5">
+        <ul className="grid gap-3 sm:grid-cols-2">
           {filtered.map((skill) => {
             const isToggling =
               toggleSkill.isPending && toggleSkill.variables?.skill.id === skill.id;
             return (
               <li
                 key={skill.id}
-                className="flex items-start justify-between gap-4 rounded-2xl border border-[var(--border)] bg-[color-mix(in_srgb,var(--text)_3%,transparent)] p-4"
+                className="hark-card flex items-start justify-between gap-4 rounded-[24px] p-5"
               >
-                <div className="min-w-0 flex-1 space-y-1">
+                <div className="min-w-0 flex-1 space-y-1.5">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm font-semibold text-[var(--text)]">{skill.name}</span>
-                    <span className="rounded-full bg-[color-mix(in_srgb,var(--text)_8%,transparent)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
+                    <span className="text-[14px] font-semibold text-[var(--text)]">{skill.name}</span>
+                    <span className="rounded-full bg-[var(--panel-inset-strong)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--text-muted)]">
                       v{skill.version}
                     </span>
-                    <span className="rounded-full bg-[color-mix(in_srgb,var(--text)_8%,transparent)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
+                    <span className="rounded-full bg-[var(--panel-inset-strong)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--text-muted)]">
                       {skill.source === 'builtin' ? 'Built-in' : skill.source}
                     </span>
                   </div>
-                  <p className="text-xs leading-relaxed text-[var(--text-muted)]">
+                  <p className="text-[12.5px] leading-relaxed text-[var(--text-muted)]">
                     {skill.description}
                   </p>
                 </div>
@@ -2228,13 +2564,15 @@ export function SkillsSection() {
                   }
                   className={`relative mt-0.5 inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-50 ${
                     skill.enabled
-                      ? 'bg-[var(--text)]'
+                      ? 'bg-[var(--btn-primary-bg)]'
                       : 'bg-[color-mix(in_srgb,var(--text)_18%,transparent)]'
                   }`}
                 >
                   <span
-                    className={`inline-block h-4 w-4 rounded-full bg-[var(--bg)] transition-transform ${
-                      skill.enabled ? 'translate-x-6' : 'translate-x-1'
+                    className={`inline-block h-4 w-4 rounded-full transition-transform ${
+                      skill.enabled
+                        ? 'translate-x-6 bg-[var(--btn-primary-ink)]'
+                        : 'translate-x-1 bg-white'
                     }`}
                   />
                 </button>

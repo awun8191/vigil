@@ -347,7 +347,10 @@ async def generate_document(
 DELIVERY_TOOLS: tuple[Tool, ...] = (
     Tool.define(
         name="deliver_file",
-        description="Copy a workspace file to the delivery directory for the user.",
+        description=(
+            "Copy a file written or generated in /workspace to the delivery directory so it is sent to chat "
+            "(for documents, archives, or pictures; for dashboard panels use create_widget instead)."
+        ),
         level="local",
         args_model=DeliverFileArgs,
         handler=deliver_file,
@@ -355,7 +358,8 @@ DELIVERY_TOOLS: tuple[Tool, ...] = (
     Tool.define(
         name="generate_document",
         description=(
-            "Render a markdown, text, html, csv, docx or xlsx document and deliver it to the user."
+            "Render a standalone markdown, text, html, csv, docx or xlsx document or page prototype and "
+            "deliver it directly to chat. Never use this for dashboard panels or widgets (use create_widget instead)."
         ),
         level="local",
         args_model=GenerateDocumentArgs,

@@ -1,23 +1,17 @@
 import { NavLink, Navigate, useNavigate, useParams } from 'react-router-dom';
 import {
-  Bell,
   Brain,
-  CircleUser,
-  Eye,
   Gauge,
-  Mic,
-  Plug,
+  KeyRound,
+  Link2,
+  Settings,
   ShieldCheck,
-  SlidersHorizontal,
   Sparkles,
-  Sun,
-  User,
-  UserRound,
-  X,
 } from 'lucide-react';
-import { motion } from 'framer-motion';
-import { useSession } from '@/store/useSession';
 import type { ComponentType, ReactNode } from 'react';
+import { HarkTopChrome } from '@/components/hark/HarkTopChrome';
+import { useSession } from '@/store/useSession';
+import { useTheme } from '@/store/useTheme';
 import {
   AccountSection,
   AppearanceSection,
@@ -33,126 +27,191 @@ import {
   WatchingSection,
 } from './sections';
 
-type IconType = ComponentType<{ size?: number; strokeWidth?: number }>;
+type IconType = ComponentType<{ size?: number; strokeWidth?: number; className?: string }>;
 
-interface SectionDef {
+interface NavItemDef {
   id: string;
   label: string;
   Icon: IconType;
-  body: ReactNode;
+  group: 'primary' | 'secondary';
 }
 
-const SECTIONS: SectionDef[] = [
-  { id: 'appearance', label: 'Appearance', Icon: Sun, body: <AppearanceSection /> },
-  { id: 'notifications', label: 'Notifications', Icon: Bell, body: <NotificationsSection /> },
-  { id: 'profile', label: 'Profile', Icon: UserRound, body: <ProfileSection /> },
-  { id: 'security', label: 'Security & login', Icon: ShieldCheck, body: <SecuritySection /> },
-  { id: 'account', label: 'Account', Icon: CircleUser, body: <AccountSection /> },
-  { id: 'connectors', label: 'Connectors', Icon: Plug, body: <ConnectorsSection /> },
-  { id: 'usage', label: 'Usage', Icon: Gauge, body: <UsageSection /> },
-  {
-    id: 'personalization',
-    label: 'Personalization',
-    Icon: SlidersHorizontal,
-    body: <PersonalizationSection />,
-  },
-  { id: 'skills', label: 'Skills', Icon: Sparkles, body: <SkillsSection /> },
-  { id: 'memory', label: 'Memory', Icon: Brain, body: <MemorySection /> },
-  { id: 'watching', label: 'Watching', Icon: Eye, body: <WatchingSection /> },
-  { id: 'voice', label: 'Voice', Icon: Mic, body: <VoiceSection /> },
+const NAV_ITEMS: NavItemDef[] = [
+  { id: 'memory', label: 'Memory & Identity', Icon: Brain, group: 'primary' },
+  { id: 'connectors', label: 'Connectors & MCP', Icon: Link2, group: 'primary' },
+  { id: 'usage', label: 'Usage & Runtime', Icon: Gauge, group: 'primary' },
+  { id: 'skills', label: 'Skills', Icon: Sparkles, group: 'primary' },
+  { id: 'security', label: 'Approvals & Sandbox', Icon: ShieldCheck, group: 'secondary' },
+  { id: 'appearance', label: 'System Preferences', Icon: Settings, group: 'secondary' },
 ];
 
-const SECTION_IDS = new Set(SECTIONS.map((section) => section.id));
+const LEGACY_SECTION_BODY: Record<string, () => ReactNode> = {
+  memory: () => <MemorySection />,
+  personalization: () => <PersonalizationSection />,
+  connectors: () => <ConnectorsSection />,
+  watching: () => <WatchingSection />,
+  usage: () => <UsageSection />,
+  skills: () => <SkillsSection />,
+  security: () => <SecuritySection />,
+  appearance: () => (
+    <div className="space-y-10">
+      <AppearanceSection />
+      <ProfileSection />
+      <NotificationsSection />
+      <AccountSection />
+      <VoiceSection />
+    </div>
+  ),
+  profile: () => <ProfileSection />,
+  notifications: () => <NotificationsSection />,
+  account: () => <AccountSection />,
+  voice: () => <VoiceSection />,
+};
 
-/** The full settings page: section rail on the left, one panel on the right. */
+const NAV_ACTIVE_ALIAS: Record<string, string> = {
+  personalization: 'memory',
+  watching: 'connectors',
+  profile: 'appearance',
+  notifications: 'appearance',
+  account: 'appearance',
+  voice: 'appearance',
+};
+
+/** Full-page desktop Settings & Memory Hub matching Kite D05 / D06. */
 export function SettingsPage() {
   const { section } = useParams();
   const navigate = useNavigate();
   const device = useSession((state) => state.device);
+  const theme = useTheme((state) => state.theme);
+  const setTheme = useTheme((state) => state.setTheme);
 
-  if (!section || !SECTION_IDS.has(section)) {
-    return <Navigate to="/agent/settings/appearance" replace />;
+  if (!section || !(section in LEGACY_SECTION_BODY)) {
+    return <Navigate to="/agent/settings/memory" replace />;
   }
 
-  const current = SECTIONS.find((entry) => entry.id === section);
-  if (!current) {
-    return <Navigate to="/agent/settings/appearance" replace />;
-  }
+  const activeNavId = NAV_ACTIVE_ALIAS[section] ?? section;
+  const renderBody = LEGACY_SECTION_BODY[section]!;
+  const primaryItems = NAV_ITEMS.filter((item) => item.group === 'primary');
+  const secondaryItems = NAV_ITEMS.filter((item) => item.group === 'secondary');
+
+  const displayName = (device?.user_display_name || 'Paired user').toUpperCase();
+  const subtitle = `${device?.device_name || 'This device'} · Self-hosted`;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 md:p-6">
-      {/* Same backdrop and surface language as the profile sheet, so the two read as one thing */}
-      <div
-        onClick={() => navigate('/agent')}
-        className="fixed inset-0 bg-black/40 backdrop-blur-xl"
-        aria-hidden="true"
+    <div className="relative min-h-dvh w-full">
+      <HarkTopChrome
+        activeTab={null}
+        onTabChange={(tab) => navigate('/agent', { state: { tab } })}
+        onBrandClick={() => navigate('/agent', { state: { tab: 'home' } })}
+        onProfileClick={() => navigate('/agent')}
+        showSearch={false}
       />
 
-      <motion.div
-        role="dialog"
-        aria-label="Settings"
-        initial={{ opacity: 0, scale: 0.96, y: 16 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
-        transition={{ type: 'spring', stiffness: 450, damping: 32 }}
-        className="relative z-10 flex h-[min(760px,100%)] w-full max-w-4xl flex-col overflow-hidden rounded-[24px] border border-[var(--border-strong)] bg-[var(--surface-solid)] shadow-2xl"
-      >
-        <header className="flex items-center justify-between gap-3 border-b border-[var(--border)] px-5 py-4">
-          <div className="flex min-w-0 items-center gap-3">
-            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[var(--panel-inset)] text-[var(--text)]">
-              <User size={18} strokeWidth={1.6} />
-            </span>
-            <div className="min-w-0">
-              <div className="truncate text-[14px] font-semibold text-[var(--text)]">
-                {device?.user_display_name || 'Paired user'}
-              </div>
-              <div className="mt-0.5 truncate text-[11px] text-[var(--text-muted)]">
-                {device?.device_name || 'This device'} · Self-hosted
-              </div>
+      <main className="mx-auto grid w-full max-w-[1340px] gap-8 px-4 pb-16 pt-24 sm:px-6 sm:pt-28 lg:grid-cols-[290px_minmax(0,1fr)] lg:items-start">
+        {/* Left Settings Nav Rail (D05 / D06) */}
+        <aside aria-label="Settings navigation" className="space-y-4">
+          <div className="px-1.5">
+            <div className="truncate text-[13.5px] font-semibold tracking-[0.04em] text-[var(--text)]">
+              {displayName}
+            </div>
+            <div className="mt-0.5 truncate text-[12px] text-[var(--text-muted)]">
+              {subtitle}
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => navigate('/agent')}
-            aria-label="Close settings"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--panel-inset)] text-[var(--text-muted)] transition-colors hover:text-[var(--text)]"
-          >
-            <X size={15} />
-          </button>
-        </header>
 
-        <div className="flex min-h-0 flex-1 flex-col md:grid md:grid-cols-[210px_minmax(0,1fr)]">
           <nav
             aria-label="Settings sections"
-            className="shrink-0 border-b border-[var(--border)] p-2 md:overflow-y-auto md:border-b-0 md:border-r md:p-3"
+            className="hark-card rounded-[26px] p-2.5"
           >
-            <ul className="flex gap-1 overflow-x-auto md:block md:overflow-visible">
-              {SECTIONS.map(({ id, label, Icon }) => {
-                const active = id === current.id;
+            <ul className="space-y-1">
+              {primaryItems.map(({ id, label, Icon }) => {
+                const active = activeNavId === id;
                 return (
-                  <li key={id} className="shrink-0">
+                  <li key={id}>
                     <NavLink
                       to={`/agent/settings/${id}`}
                       aria-current={active ? 'page' : undefined}
-                      className="flex items-center gap-2.5 whitespace-nowrap rounded-[12px] px-3 py-2 text-[13px] transition-colors hover:text-[var(--text)]"
-                      style={{
-                        color: active ? 'var(--text)' : 'var(--text-muted)',
-                        background: active ? 'var(--panel-inset-strong)' : undefined,
-                      }}
+                      className={`flex h-11 items-center gap-3 rounded-[16px] px-3.5 text-[13.5px] font-medium transition-all ${
+                        active
+                          ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-ink)] shadow-sm'
+                          : 'text-[var(--text-secondary)] hover:bg-[var(--panel-inset-strong)] hover:text-[var(--text)]'
+                      }`}
                     >
-                      <Icon size={15} strokeWidth={1.5} aria-hidden="true" />
-                      {label}
+                      <Icon size={16} strokeWidth={1.6} aria-hidden="true" />
+                      <span className="truncate">{label}</span>
                     </NavLink>
                   </li>
                 );
               })}
             </ul>
+
+            <div aria-hidden="true" className="mx-2 my-2 border-t border-[var(--border)]" />
+
+            <ul className="space-y-1">
+              {secondaryItems.map(({ id, label, Icon }) => {
+                const active = activeNavId === id;
+                return (
+                  <li key={id}>
+                    <NavLink
+                      to={`/agent/settings/${id}`}
+                      aria-current={active ? 'page' : undefined}
+                      className={`flex h-11 items-center gap-3 rounded-[16px] px-3.5 text-[13.5px] font-medium transition-all ${
+                        active
+                          ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-ink)] shadow-sm'
+                          : 'text-[var(--text-secondary)] hover:bg-[var(--panel-inset-strong)] hover:text-[var(--text)]'
+                      }`}
+                    >
+                      <Icon size={16} strokeWidth={1.6} aria-hidden="true" />
+                      <span className="truncate">{label}</span>
+                    </NavLink>
+                  </li>
+                );
+              })}
+            </ul>
+
+            <div aria-hidden="true" className="mx-2 my-2 border-t border-[var(--border)]" />
+
+            <button
+              type="button"
+              onClick={() => navigate('/agent/settings/connectors', { state: { focusVault: true } })}
+              className="flex h-10 w-full items-center gap-3 rounded-[16px] px-3.5 text-[13px] font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--panel-inset-strong)] hover:text-[var(--text)]"
+            >
+              <KeyRound size={15} strokeWidth={1.6} aria-hidden="true" />
+              <span className="truncate">API Key Vault</span>
+            </button>
           </nav>
 
-          <div className="min-h-0 min-w-0 overflow-y-auto px-6 py-6 md:px-8" key={current.id}>
-            {current.body}
+          {/* Bottom quick surface polarity switch (matches D05 toggle card) */}
+          <div className="hark-card flex items-center justify-between rounded-[24px] px-4 py-3.5">
+            <span className="text-[13px] font-medium text-[var(--text)]">Dark Appearance</span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={theme === 'dark'}
+              aria-label="Toggle dark appearance"
+              onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+              className={`relative inline-flex h-[26px] w-[44px] shrink-0 items-center rounded-full transition-colors ${
+                theme === 'dark'
+                  ? 'bg-[var(--btn-primary-bg)]'
+                  : 'bg-[color-mix(in_srgb,var(--text)_18%,transparent)]'
+              }`}
+            >
+              <span
+                className={`inline-block h-5 w-5 rounded-full transition-transform ${
+                  theme === 'dark'
+                    ? 'translate-x-[21px] bg-[var(--btn-primary-ink)]'
+                    : 'translate-x-[3px] bg-white'
+                }`}
+              />
+            </button>
           </div>
-        </div>
-      </motion.div>
+        </aside>
+
+        {/* Right Content Area */}
+        <section className="min-w-0" key={section}>
+          {renderBody()}
+        </section>
+      </main>
     </div>
   );
 }

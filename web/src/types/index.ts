@@ -231,6 +231,24 @@ export interface RunCancelResponse {
   cancelled_at: string;
 }
 
+export interface ContextUsageResponse {
+  session_id: string;
+  model: string;
+  context_limit_tokens: number;
+  compaction_threshold_tokens: number;
+  estimated_tokens: number;
+  system_prompt_tokens: number;
+  tool_schemas_tokens: number;
+  tool_count: number;
+  history_tokens: number;
+  rolling_summary_tokens: number;
+  uncompacted_turns: number;
+  last_provider_prompt_tokens: number | null;
+  last_run_id: string | null;
+  last_run_status: string | null;
+  last_run_at: string | null;
+}
+
 export type RunStepType =
   | 'thought'
   | 'tool_call'

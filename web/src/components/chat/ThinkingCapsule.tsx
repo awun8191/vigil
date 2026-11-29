@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ChevronDown,
@@ -21,6 +21,7 @@ import {
   Calendar,
 } from 'lucide-react';
 import type { RunStepEvent } from '@/types';
+import { useTheme } from '@/store/useTheme';
 import { InlineApprovalCard } from './InlineApprovalCard';
 import { HarkEmailCard } from '@/components/hark/HarkEmailCard';
 
@@ -84,13 +85,14 @@ function buildTimeline(steps: RunStepEvent[]): TimelineItem[] {
     }
 
     if (step.event_type === 'thought') {
+      const stage = typeof step.payload.stage === 'string' ? step.payload.stage : '';
+      const rawDelta = typeof step.payload.delta === 'string' ? step.payload.delta : '';
       const content =
         typeof step.payload.content === 'string'
           ? step.payload.content.trim()
           : typeof step.payload.text === 'string'
             ? step.payload.text.trim()
-            : '';
-      const stage = typeof step.payload.stage === 'string' ? step.payload.stage : '';
+            : rawDelta;
 
       // If this thought has no tool_calls attached and no tool_call follows it,
       // it is the final assistant answer (already rendered in the main message stream).
@@ -104,25 +106,45 @@ function buildTimeline(steps: RunStepEvent[]): TimelineItem[] {
         continue;
       }
 
-      if (!content && stage !== 'compact_check') continue;
+      if (stage === 'compact_check' && !content) continue;
+      if (!content) continue;
 
-      // Avoid consecutive identical reasoning lines
       const prev = items[items.length - 1];
       if (prev && prev.kind === 'thought') {
+        const prevStage = typeof prev.step.payload.stage === 'string' ? prev.step.payload.stage : '';
+        if (stage === 'reasoning' && prevStage === 'reasoning' && rawDelta) {
+          const existing =
+            typeof prev.step.payload.content === 'string'
+              ? prev.step.payload.content
+              : typeof prev.step.payload.delta === 'string'
+                ? prev.step.payload.delta
+                : '';
+          items[items.length - 1] = {
+            ...prev,
+            step: {
+              ...prev.step,
+              payload: {
+                ...prev.step.payload,
+                content: `${existing}${rawDelta}`,
+              },
+            },
+          };
+          continue;
+        }
         const prevContent =
           typeof prev.step.payload.content === 'string'
             ? prev.step.payload.content.trim()
             : typeof prev.step.payload.text === 'string'
               ? prev.step.payload.text.trim()
               : '';
-        if (prevContent && prevContent === content) continue;
+        if (prevContent && prevContent === content.trim()) continue;
       }
 
       items.push({
         kind: 'thought',
         id: `thought-${step.step_number}-${i}`,
         stepNumber: step.step_number,
-        step,
+        step: stage === 'reasoning' ? { ...step, payload: { ...step.payload, content } } : step,
         createdAt: step.created_at,
       });
       continue;
@@ -394,12 +416,12 @@ function StepStateMark({
             <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--text-muted)] opacity-50" />
           )
         ) : !ok ? (
-          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-rose-500/12 px-2 py-0.5 font-mono text-[10px] font-medium text-rose-400">
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--signal-vermilion)] px-2 py-0.5 font-mono text-[10px] font-medium text-white shadow-xs">
             <XCircle size={11} strokeWidth={2} />
             {exitCode !== undefined && exitCode !== null ? `exit ${exitCode}` : 'failed'}
           </span>
         ) : (
-          <Check size={13} strokeWidth={2} className="shrink-0 text-emerald-400/80" />
+          <Check size={13} strokeWidth={2} className="shrink-0 text-[var(--text-muted)]" />
         )}
       </motion.span>
     </AnimatePresence>
@@ -424,7 +446,7 @@ function ReasoningStep({ step }: { step: RunStepEvent }) {
   if (!content) return null;
 
   return (
-    <div className="group/thought relative py-0.5 text-[13px] leading-[1.6] text-[var(--text-muted)]">
+    <div className="group/thought relative py-0.5 text-[13px] leading-[1.6] text-[var(--text-secondary)]">
       <div
         onClick={isLong ? () => setExpanded((e) => !e) : undefined}
         className={isLong ? 'cursor-pointer select-none' : ''}
@@ -483,7 +505,7 @@ function CommandExecutionCard({
   };
 
   return (
-    <div className="w-full min-w-0 overflow-hidden rounded-[10px] border border-[var(--border)] bg-[color-mix(in_srgb,var(--text)_3%,transparent)] transition-colors hover:border-[var(--border-strong)]">
+    <div className="w-full min-w-0 overflow-hidden rounded-[12px] border border-[var(--panel-border)] bg-[var(--panel-bg)] backdrop-blur-md transition-colors hover:border-[var(--border-strong)]">
       {/* Compact single-line terminal bar */}
       <div
         role={canExpand ? 'button' : undefined}
@@ -504,7 +526,7 @@ function CommandExecutionCard({
         }`}
       >
         <div className="flex items-center gap-2 min-w-0 flex-1">
-          <span className="select-none font-semibold text-[var(--text-muted)]">$</span>
+          <span className="select-none font-semibold text-[var(--text-secondary)]">$</span>
           <span className="truncate text-[var(--text)]">{command || 'bash'}</span>
         </div>
 
@@ -632,7 +654,7 @@ function FileOperationCard({
   const hasDetails = Boolean(oldString || newString || previewText || outcome.errorText);
 
   return (
-    <div className="w-full min-w-0 overflow-hidden rounded-[10px] border border-[var(--border)] bg-[color-mix(in_srgb,var(--text)_3%,transparent)] transition-colors hover:border-[var(--border-strong)]">
+    <div className="w-full min-w-0 overflow-hidden rounded-[12px] border border-[var(--panel-border)] bg-[var(--panel-bg)] backdrop-blur-md transition-colors hover:border-[var(--border-strong)]">
       <button
         type="button"
         disabled={!hasDetails}
@@ -642,7 +664,7 @@ function FileOperationCard({
         }`}
       >
         <div className="flex items-center gap-2 min-w-0">
-          <span className="shrink-0 font-medium text-[var(--text-muted)]">{opLabel}</span>
+          <span className="shrink-0 font-medium text-[var(--text-secondary)]">{opLabel}</span>
           <span className="truncate font-mono text-[12px] text-[var(--text)]" title={path}>
             {path}
           </span>
@@ -776,7 +798,7 @@ function SandboxDocumentCard({
   };
 
   return (
-    <div className="w-full min-w-0 overflow-hidden rounded-[12px] border border-[var(--border-strong)] bg-[color-mix(in_srgb,var(--text)_4%,transparent)] p-3">
+    <div className="w-full min-w-0 overflow-hidden rounded-[12px] border border-[var(--panel-border)] bg-[var(--panel-bg)] p-3 backdrop-blur-md">
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] border border-[var(--border)] bg-[color-mix(in_srgb,var(--text)_7%,transparent)] text-[var(--text)]">
@@ -887,7 +909,7 @@ function WebSearchCard({
         : '';
 
   return (
-    <div className="w-full min-w-0 overflow-hidden rounded-[10px] border border-[var(--border)] bg-[color-mix(in_srgb,var(--text)_3%,transparent)] transition-colors hover:border-[var(--border-strong)]">
+    <div className="w-full min-w-0 overflow-hidden rounded-[12px] border border-[var(--panel-border)] bg-[var(--panel-bg)] backdrop-blur-md transition-colors hover:border-[var(--border-strong)]">
       <button
         type="button"
         disabled={!outputText}
@@ -897,7 +919,7 @@ function WebSearchCard({
         }`}
       >
         <div className="flex items-center gap-2 min-w-0">
-          <span className="shrink-0 font-medium text-[var(--text-muted)]">
+          <span className="shrink-0 font-medium text-[var(--text-secondary)]">
             {item.toolName.includes('fetch') || item.toolName.includes('contents')
               ? 'Fetched'
               : 'Searched'}
@@ -962,7 +984,7 @@ function GenericToolCard({
   const canExpand = hasArgs || hasResult;
 
   return (
-    <div className="w-full min-w-0 overflow-hidden rounded-[10px] border border-[var(--border)] bg-[color-mix(in_srgb,var(--text)_3%,transparent)] transition-colors hover:border-[var(--border-strong)]">
+    <div className="w-full min-w-0 overflow-hidden rounded-[12px] border border-[var(--panel-border)] bg-[var(--panel-bg)] backdrop-blur-md transition-colors hover:border-[var(--border-strong)]">
       <button
         type="button"
         disabled={!canExpand}
@@ -1022,7 +1044,7 @@ function getTimelineNodeIcon(item: TimelineItem) {
     return <Sparkles size={11} strokeWidth={1.75} className="text-[var(--text-muted)]" />;
   }
   if (item.kind === 'approval_required') {
-    return <ShieldAlert size={11} strokeWidth={1.75} className="text-amber-400" />;
+    return <ShieldAlert size={11} strokeWidth={1.75} className="text-[var(--text)]" />;
   }
   if (item.kind !== 'tool') {
     return <Archive size={11} strokeWidth={1.75} className="text-[var(--text-muted)]" />;
@@ -1057,7 +1079,7 @@ function getTimelineNodeIcon(item: TimelineItem) {
     return <ListChecks size={11} strokeWidth={1.75} className="text-[var(--text-muted)]" />;
   }
   if (toolName === 'ask_user') {
-    return <HelpCircle size={11} strokeWidth={1.75} className="text-amber-400" />;
+    return <HelpCircle size={11} strokeWidth={1.75} className="text-[var(--text)]" />;
   }
   if (toolName.startsWith('gmail')) {
     return <Mail size={11} strokeWidth={1.75} className="text-[var(--text-muted)]" />;
@@ -1152,8 +1174,27 @@ function renderTimelineItem(item: TimelineItem, active: boolean) {
 }
 
 export function ThinkingCapsule({ active, steps = [], summary, defaultOpen }: Props) {
+  const showReasoningDetails = useTheme((state) => state.showReasoningDetails);
   const items = useMemo(() => buildTimeline(steps), [steps]);
+  const approvalItems = useMemo(
+    () => items.filter((item) => item.kind === 'approval_required'),
+    [items],
+  );
   const [open, setOpen] = useState<boolean>(defaultOpen ?? active);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+
+  useEffect(() => {
+    if (!active) {
+      setElapsedSeconds(0);
+      return undefined;
+    }
+    const startedAt = Date.now();
+    setElapsedSeconds(0);
+    const id = window.setInterval(() => {
+      setElapsedSeconds(Math.floor((Date.now() - startedAt) / 1000));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [active]);
 
   if (!active && items.length === 0) return null;
 
@@ -1179,6 +1220,14 @@ export function ThinkingCapsule({ active, steps = [], summary, defaultOpen }: Pr
         } else {
           displaySummary = `Running ${latestItem.toolName.replace(/_/g, ' ')}...`;
         }
+      } else if (latestItem?.kind === 'tool' && latestItem.resultStep) {
+        displaySummary = 'Synthesizing response...';
+      } else if (
+        latestItem?.kind === 'thought' &&
+        latestItem.step.payload?.stage === 'reasoning' &&
+        toolCount === 0
+      ) {
+        displaySummary = 'Thinking...';
       } else {
         displaySummary =
           items.length > 0 ? `Working through ${items.length} steps...` : 'Thinking...';
@@ -1191,44 +1240,73 @@ export function ThinkingCapsule({ active, steps = [], summary, defaultOpen }: Pr
     }
   }
 
+  const pillSurfaceClass =
+    'group inline-flex max-w-full items-center gap-2 rounded-full border border-[var(--chrome-pill-border)] bg-[var(--chrome-pill-bg)] px-3.5 py-1.5 text-left text-[12.5px] font-medium text-[var(--text-secondary)] backdrop-blur-md transition-colors';
+
+  const pillContent = (
+    <>
+      {active ? (
+        <span className="thinking-dots shrink-0 text-[var(--text)]" aria-hidden="true">
+          <span />
+          <span />
+          <span />
+        </span>
+      ) : (
+        <Sparkles
+          size={12}
+          strokeWidth={1.75}
+          className="shrink-0 text-[var(--text-secondary)] transition-colors group-hover:text-[var(--text)]"
+        />
+      )}
+
+      <span className="truncate text-[var(--text)]">{displaySummary}</span>
+
+      {active && elapsedSeconds > 0 ? (
+        <span className="shrink-0 tabular-nums text-[var(--text-secondary)]">
+          · {elapsedSeconds}s
+        </span>
+      ) : null}
+
+      {showReasoningDetails && items.length > 0 ? (
+        <motion.span
+          animate={{ rotate: open ? 180 : 0 }}
+          transition={spring}
+          className="flex shrink-0 items-center justify-center text-[var(--text-secondary)]"
+        >
+          <ChevronDown size={13} strokeWidth={1.75} />
+        </motion.span>
+      ) : null}
+    </>
+  );
+
+  const visibleItems = showReasoningDetails ? items : approvalItems;
+  const showTimeline = showReasoningDetails ? open && visibleItems.length > 0 : visibleItems.length > 0;
+
   return (
     <div className="my-1.5 w-full max-w-2xl min-w-0" role="status" aria-live="polite">
-      {/* Clean, low-profile toggle pill */}
-      <button
-        type="button"
-        onClick={() => setOpen((o) => !o)}
-        aria-expanded={open}
-        aria-label={active ? 'Vigil is thinking' : displaySummary}
-        className="group inline-flex max-w-full cursor-pointer items-center gap-2 rounded-full border border-[var(--border)] bg-[color-mix(in_srgb,var(--text)_3.5%,transparent)] px-3 py-1.5 text-left text-[12.5px] font-medium text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text)]"
-      >
-        {active ? (
-          <span className="thinking-dots shrink-0 text-[var(--text)]" aria-hidden="true">
-            <span />
-            <span />
-            <span />
-          </span>
-        ) : (
-          <Sparkles size={12} strokeWidth={1.75} className="shrink-0 text-[var(--text-muted)] transition-colors group-hover:text-[var(--text)]" />
-        )}
-
-        {active && items.length === 0 ? null : (
-          <span className="truncate">{displaySummary}</span>
-        )}
-
-        {items.length > 0 ? (
-          <motion.span
-            animate={{ rotate: open ? 180 : 0 }}
-            transition={spring}
-            className="flex shrink-0 items-center justify-center text-[var(--text-muted)]"
-          >
-            <ChevronDown size={13} strokeWidth={1.75} />
-          </motion.span>
-        ) : null}
-      </button>
+      {/* Clean frosted toggle / status pill */}
+      {showReasoningDetails ? (
+        <button
+          type="button"
+          onClick={() => setOpen((o) => !o)}
+          aria-expanded={open}
+          aria-label={active ? 'Vigil is thinking' : displaySummary}
+          className={`${pillSurfaceClass} cursor-pointer hover:border-[var(--border-strong)] hover:text-[var(--text)]`}
+        >
+          {pillContent}
+        </button>
+      ) : (
+        <div
+          aria-label={active ? 'Vigil is thinking' : displaySummary}
+          className={pillSurfaceClass}
+        >
+          {pillContent}
+        </div>
+      )}
 
       {/* Clean Left-Rail Timeline (no heavy outer box) */}
       <AnimatePresence initial={false}>
-        {open && items.length > 0 ? (
+        {showTimeline ? (
           <motion.div
             initial={{ height: 0, opacity: 0 }}
             animate={{ height: 'auto', opacity: 1 }}
@@ -1236,9 +1314,9 @@ export function ThinkingCapsule({ active, steps = [], summary, defaultOpen }: Pr
             transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
             className="overflow-hidden"
           >
-            <ol className="relative mt-2.5 ml-3 space-y-2.5 border-l border-[var(--border)] pl-4">
+            <ol className="relative mt-2.5 ml-3 space-y-2.5 border-l border-[var(--border-strong)] pl-4">
               <AnimatePresence initial={false}>
-                {items.map((item) => (
+                {visibleItems.map((item) => (
                   <motion.li
                     key={item.id}
                     initial={{ opacity: 0, y: 8, scale: 0.985 }}
@@ -1249,7 +1327,7 @@ export function ThinkingCapsule({ active, steps = [], summary, defaultOpen }: Pr
                     {/* Timeline Node Icon sitting cleanly on the left rail */}
                     <span
                       aria-hidden="true"
-                      className="absolute -left-[25px] top-1.5 flex h-[18px] w-[18px] items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface-solid)]"
+                      className="absolute -left-[25px] top-1.5 flex h-[18px] w-[18px] items-center justify-center rounded-full border border-[var(--border-strong)] bg-[var(--surface-solid)]"
                     >
                       {getTimelineNodeIcon(item)}
                     </span>

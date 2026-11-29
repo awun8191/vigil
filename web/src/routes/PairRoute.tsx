@@ -1,16 +1,12 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowRight, Smartphone } from 'lucide-react';
 import { api, IS_MOCK } from '@/lib/api';
 import { userMessageOf } from '@/lib/errors';
 import { formatPairingCode, platformDeviceName } from '@/lib/format';
 import { useSession } from '@/store/useSession';
 
 /**
- * The pairing gate.
- *
- * Renders before the app shell whenever no token is available. Without this route a first-run user
- * has no surface at all: Settings lives behind the dock, and the dock requires auth.
+ * Desktop Welcome & Device Pairing gate matching Kite D07.
  */
 export default function PairRoute() {
   const navigate = useNavigate();
@@ -22,6 +18,10 @@ export default function PairRoute() {
   const [error, setError] = useState<string | null>(null);
 
   const canSubmit = code.length >= 6 && deviceName.trim().length > 0 && !submitting;
+  const hostLabel =
+    typeof window !== 'undefined' && window.location.host
+      ? window.location.host
+      : 'vigil · self-hosted';
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -46,24 +46,56 @@ export default function PairRoute() {
   };
 
   return (
-    <main className="flex min-h-dvh items-center justify-center px-5 py-16">
-      <div className="w-full max-w-[420px]">
-        <div className="mb-8 flex items-center gap-2">
-          <span className="text-[20px] font-bold tracking-[-0.02em]">Vigil</span>
+    <div className="relative flex min-h-dvh flex-col justify-between px-6 py-6 sm:px-10 sm:py-8">
+      {/* Top Status Strip (D07) */}
+      <header className="mx-auto flex w-full max-w-[1280px] items-center justify-between gap-4">
+        <div className="chrome-pill inline-flex h-9 items-center gap-2.5 rounded-full px-4 text-[12px] font-medium text-[var(--text)]">
+          <span aria-hidden="true" className="h-[7px] w-[7px] rounded-full bg-[var(--text)]" />
+          <span>{hostLabel}</span>
         </div>
+        <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--text-muted)]">
+          VIGIL SELF-HOSTED
+        </span>
+      </header>
 
-        <div
-          className="card rounded-[14px] p-6"
-        >
-          <h1 className="text-[22px] font-semibold tracking-[-0.015em]">Pair this device</h1>
-          <p className="mt-1.5 text-[14px] leading-relaxed text-[var(--text-muted)]">
-            Enter the code printed by the Vigil backend when it started.
+      {/* Center 2-Column Split */}
+      <main className="mx-auto my-10 grid w-full max-w-[960px] items-center gap-12 lg:grid-cols-[minmax(0,1fr)_420px]">
+        <div className="min-w-0">
+          <div
+            className="flex items-baseline gap-2 leading-none tracking-[-0.025em]"
+            style={{ fontFamily: 'var(--font-serif)' }}
+          >
+            <span className="text-[48px] font-medium text-[var(--text)]">vigil</span>
+            <span className="text-[46px] font-normal italic text-[var(--text-muted)]">agent</span>
+          </div>
+
+          <p className="mt-5 max-w-md text-[15.5px] leading-relaxed text-[var(--text-secondary)]">
+            Your proactive AI assistant with approval-gated sandboxed execution and local memory.
           </p>
 
-          <form onSubmit={submit} className="mt-6 space-y-4">
-            <div>
-              <label htmlFor="pairing-code" className="mb-1.5 block text-[13px] font-medium text-[var(--text)]">
-                Pairing code
+          <div className="mt-7 flex flex-wrap items-center gap-2.5">
+            <span className="chrome-pill inline-flex h-9 items-center rounded-full px-4 text-[12.5px] font-medium text-[var(--text)]">
+              LAN Ready
+            </span>
+            <span className="chrome-pill inline-flex h-9 items-center rounded-full px-4 text-[12.5px] font-medium text-[var(--text)]">
+              10m One-Time Code
+            </span>
+          </div>
+        </div>
+
+        {/* Right Pairing Card */}
+        <div className="hark-card w-full rounded-[28px] p-7">
+          <h1 className="text-[18px] font-semibold tracking-[-0.015em] text-[var(--text)]">
+            Pair this device
+          </h1>
+
+          <form onSubmit={submit} className="mt-5 space-y-3.5">
+            <div className="rounded-[20px] bg-[var(--panel-inset-strong)] px-5 py-4 text-center">
+              <label
+                htmlFor="pairing-code"
+                className="block text-[10.5px] font-semibold uppercase tracking-[0.12em] text-[var(--text-muted)]"
+              >
+                Pairing Code
               </label>
               <input
                 id="pairing-code"
@@ -74,12 +106,12 @@ export default function PairRoute() {
                 value={code}
                 onChange={(event) => setCode(formatPairingCode(event.target.value))}
                 placeholder="VIG-000000"
-                className="tabular w-full rounded-[10px] border border-[var(--border-strong)] bg-transparent px-3.5 py-2.5 font-mono text-[15px] tracking-[0.08em] text-[var(--text)] outline-none placeholder:text-[color-mix(in_srgb,var(--text)_35%,transparent)] focus-visible:border-[color-mix(in_srgb,var(--text)_45%,transparent)]"
+                className="tabular mt-2 w-full bg-transparent text-center font-mono text-[26px] font-semibold tracking-[0.14em] text-[var(--text)] outline-none placeholder:text-[color-mix(in_srgb,var(--text)_30%,transparent)]"
               />
             </div>
 
             <div>
-              <label htmlFor="device-name" className="mb-1.5 block text-[13px] font-medium text-[var(--text)]">
+              <label htmlFor="device-name" className="sr-only">
                 Device name
               </label>
               <input
@@ -87,12 +119,13 @@ export default function PairRoute() {
                 value={deviceName}
                 onChange={(event) => setDeviceName(event.target.value)}
                 maxLength={100}
-                className="w-full rounded-[10px] border border-[var(--border-strong)] bg-transparent px-3.5 py-2.5 text-[15px] text-[var(--text)] outline-none placeholder:text-[color-mix(in_srgb,var(--text)_35%,transparent)] focus-visible:border-[color-mix(in_srgb,var(--text)_45%,transparent)]"
+                placeholder="Device name"
+                className="w-full rounded-[16px] border border-[var(--border)] bg-[var(--panel-inset)] px-4 py-2.5 text-[13.5px] text-[var(--text)] outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--border-strong)]"
               />
             </div>
 
             {error ? (
-              <p role="alert" className="text-[13px] leading-relaxed text-[var(--text)]">
+              <p role="alert" className="text-[12.5px] leading-relaxed text-[var(--signal-vermilion)]">
                 {error}
               </p>
             ) : null}
@@ -100,33 +133,25 @@ export default function PairRoute() {
             <button
               type="submit"
               disabled={!canSubmit}
-              className="inline-flex w-full items-center justify-center gap-2 rounded-[10px] bg-[var(--btn-primary-bg)] px-4 py-2.5 text-[14px] font-medium text-[var(--btn-primary-ink)] transition-colors hover:opacity-90 disabled:opacity-40"
+              className="mt-1 inline-flex h-[50px] w-full items-center justify-center rounded-full bg-[var(--btn-primary-bg)] px-5 text-[14px] font-semibold text-[var(--btn-primary-ink)] transition-transform hover:scale-[1.01] active:scale-[0.99] disabled:opacity-45"
             >
-              {submitting ? 'Pairing...' : 'Pair device'}
-              <ArrowRight size={16} strokeWidth={1.75} aria-hidden="true" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => navigate('/', { replace: true })}
-              className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-[10px] border border-[var(--border)] px-4 py-2 text-[13px] font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text)] hover:bg-[color-mix(in_srgb,var(--text)_6%,transparent)]"
-            >
-              Skip to Canvas (Developer Mode)
+              {submitting ? 'Pairing...' : 'Pair Browser'}
             </button>
           </form>
 
-          <p className="mt-5 flex items-start gap-2 text-[12px] leading-relaxed text-[var(--text-muted)]">
-            <Smartphone size={14} strokeWidth={1.5} aria-hidden="true" className="mt-0.5 shrink-0" />
-            The code is single-use and rotates on every backend restart.
-          </p>
+          {IS_MOCK ? (
+            <p className="mt-4 text-center text-[11.5px] text-[var(--text-muted)]">
+              Simulation mode active. Any code will pair.
+            </p>
+          ) : null}
         </div>
+      </main>
 
-        {IS_MOCK ? (
-          <p className="mt-4 text-center text-[12px] text-[var(--text-muted)]">
-            Simulation mode is on. Any code will be accepted.
-          </p>
-        ) : null}
-      </div>
-    </main>
+      {/* Footer */}
+      <footer className="text-center text-[12px] text-[var(--text-muted)]">
+        Self-hosted on your machine. Connects via <strong className="font-semibold text-[var(--text)]">LAN</strong> or{' '}
+        <strong className="font-semibold text-[var(--text)]">Private Tunnel</strong>.
+      </footer>
+    </div>
   );
 }

@@ -63,6 +63,7 @@ export type ParsedWidget = z.infer<typeof widgetSchema>;
 export interface WidgetViewProps {
   widget: Widget;
   trailing?: ReactNode;
+  hideIcon?: boolean;
   onAskVigil?: (prompt?: string) => void;
   onRefreshPanel?: () => void;
 }
@@ -71,7 +72,13 @@ export interface WidgetViewProps {
  * One A2UI dashboard panel. Parses with safeParse and renders FallbackCard on
  * any failure, so a malformed row or unknown type never blanks the rail.
  */
-export function WidgetView({ widget, trailing, onAskVigil, onRefreshPanel }: WidgetViewProps) {
+export function WidgetView({
+  widget,
+  trailing,
+  hideIcon = false,
+  onAskVigil,
+  onRefreshPanel,
+}: WidgetViewProps) {
   const parsed = widgetSchema.safeParse({
     id: widget.id,
     title: widget.title,
@@ -91,10 +98,12 @@ export function WidgetView({ widget, trailing, onAskVigil, onRefreshPanel }: Wid
   return (
     <div>
       <div className="flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2 text-[13px] font-semibold text-[var(--text)]">
-          <span className="shrink-0 text-[var(--text-muted)]">
-            <Icon size={15} strokeWidth={1.6} />
-          </span>
+        <div className="flex min-w-0 items-center gap-2 text-[13.5px] font-semibold text-[var(--text)]">
+          {!hideIcon ? (
+            <span className="shrink-0 text-[var(--text-muted)]">
+              <Icon size={15} strokeWidth={1.6} />
+            </span>
+          ) : null}
           <span className="truncate">{parsed.data.title}</span>
         </div>
         {trailing ? <div className="flex shrink-0 items-center gap-0.5">{trailing}</div> : null}

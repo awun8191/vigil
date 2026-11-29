@@ -5,6 +5,7 @@ export interface EventStreamOptions {
   token: string;
   onEvent: (event: SseEvent) => void;
   onStateChange?: (state: StreamState) => void;
+  onUnauthorized?: () => void;
   maxAttempts?: number;
 }
 
@@ -95,6 +96,13 @@ export function createEventStream(options: EventStreamOptions): () => void {
         cache: 'no-store',
       });
 
+      if (response.status === 401) {
+        closed = true;
+        setState('closed');
+        options.onUnauthorized?.();
+        return;
+      }
+
       if (!response.ok || !response.body) {
         throw new Error(`Stream rejected with ${response.status}`);
       }
@@ -108,7 +116,7 @@ export function createEventStream(options: EventStreamOptions): () => void {
       for (;;) {
         const { value, done } = await reader.read();
         if (done) break;
-        buffer += value;
+        buffer = (buffer + value).replace(/\r\n/g, '\n');
 
         let boundary = buffer.indexOf('\n\n');
         while (boundary !== -1) {

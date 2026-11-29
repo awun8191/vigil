@@ -83,7 +83,7 @@ class BrowserNavigateArgs(BaseModel):
     )
     driver: Literal["auto", "firecrawl", "cdp", "mcp"] | None = Field(
         default=None,
-        description="Optional driver override ('firecrawl', 'cdp', 'mcp'). Defaults to user settings.",
+        description="Optional driver flag: 'auto' (default from user settings), 'firecrawl', 'cdp', or 'mcp'.",
     )
 
 
@@ -2214,8 +2214,10 @@ async def browser_cua_task(args: BrowserCUATaskArgs, context: ToolContext) -> To
 browser_navigate_tool = Tool.define(
     name="browser_navigate",
     description=(
-        "Navigate the interactive CUA browser to a URL, index clickable elements (@e1, @e2, ... with x/y coordinates), "
-        "capture a PNG screenshot, and stream the browser window to the chat."
+        "Navigate the interactive CUA browser to a URL (supports driver flags 'auto', 'firecrawl', 'cdp', or 'mcp'), "
+        "index clickable elements (@e1, @e2, ... with x/y coordinates), capture a PNG screenshot, and stream the "
+        "browser window to chat. Follow up with browser_click, browser_type, browser_scroll, browser_press_key, "
+        "browser_snapshot, browser_extract, or browser_cua_task."
     ),
     level="local",
     args_model=BrowserNavigateArgs,

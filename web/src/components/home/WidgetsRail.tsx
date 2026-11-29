@@ -1,58 +1,32 @@
-import { ArrowUpRight, CalendarDays, Gauge, Hash, Mail, MessageSquarePlus, PinOff, Plus, X } from 'lucide-react';
+import { MessageSquarePlus, PinOff, X } from 'lucide-react';
 import { motion, useReducedMotion } from 'framer-motion';
-import type { ComponentType } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useConnectors, useLimits } from '@/queries/settings';
+import { useConnectors } from '@/queries/settings';
 import { usePinnedWidgets } from '@/components/chat/ArtifactCard';
 import { useDeleteWidget, useWidgets, useWidgetsStream } from '@/queries/widgets';
 import { buildThemedMicroAppSrcDoc } from '@/components/widgets/microAppTheme';
 import { WidgetView } from '@/components/widgets/registry';
 
-type IconType = ComponentType<{ size?: number; strokeWidth?: number; className?: string }>;
-
 /** A quiet counterpoint to the briefing spring: slide, settle, then stay still. */
 function slideIn(reduced: boolean, delay: number) {
   return {
-    initial: reduced ? { opacity: 0 } : { opacity: 0, x: 18 },
-    animate: { opacity: 1, x: 0 },
-    transition: { duration: reduced ? 0.2 : 0.45, delay, ease: 'easeOut' as const },
+    initial: reduced ? { opacity: 0 } : { opacity: 0, y: 12 },
+    animate: { opacity: 1, y: 0 },
+    transition: { duration: reduced ? 0.2 : 0.4, delay, ease: 'easeOut' as const },
   };
 }
 
-const ICONS: Record<string, IconType> = {
-  mail: Mail,
-  gmail: Mail,
-  calendar: CalendarDays,
-  slack: Hash,
-  drive: Gauge,
-};
-
-function iconFor(connectorId: string): IconType {
-  const key = Object.keys(ICONS).find((k) => connectorId.toLowerCase().includes(k));
-  return key ? (ICONS[key] as IconType) : Gauge;
-}
-
-/** Backend connector status to a single indicator shade: status is verbal, the dot just marks it. */
+/** Backend connector status to a single 6px dot shade: status is verbal, the dot marks live state. */
 function toneFor(status: string): string {
   const s = status.toLowerCase();
   if (s === 'active' || s === 'connected' || s === 'ok') return 'var(--text)';
-  if (s === 'error' || s === 'revoked' || s === 'expired') return 'color-mix(in srgb, var(--text) 90%, transparent)';
+  if (s === 'error' || s === 'revoked' || s === 'expired') return 'var(--signal-vermilion)';
   return 'color-mix(in srgb, var(--text) 30%, transparent)';
-}
-
-function Stat({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="min-w-0 rounded-[16px] bg-[var(--panel-inset-strong)] px-4 py-3.5">
-      <div className="truncate text-[11.5px] font-medium text-[var(--text-muted)]">{label}</div>
-      <div className="mt-1.5 truncate text-[20px] font-medium tracking-heading">{value}</div>
-    </div>
-  );
 }
 
 export function WidgetsRail() {
   const navigate = useNavigate();
   const connectors = useConnectors();
-  const limits = useLimits();
   const { widgets, unpinWidget } = usePinnedWidgets();
   const reduced = useReducedMotion() ?? false;
 
@@ -63,20 +37,19 @@ export function WidgetsRail() {
   const deleteWidget = useDeleteWidget();
 
   return (
-    <aside aria-label="Widgets" className="flex flex-col gap-4">
-      <motion.section {...slideIn(reduced, 0.04)} className="hark-card rounded-[24px] p-5 sm:p-6">
+    <div aria-label="Widgets" className="flex flex-col gap-4">
+      <motion.section {...slideIn(reduced, 0.04)} className="hark-card rounded-[26px] p-5 sm:p-6">
         <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2 text-[16px] font-semibold">
+          <div className="text-[16px] font-semibold tracking-[-0.015em] text-[var(--text)]">
             Your panels
           </div>
-          {panelsQuery.isSuccess && panels.length > 0 ? (
-            <span className="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 font-mono text-[11px] font-medium text-[var(--text)]">
-              {panels.length}
-            </span>
-          ) : null}
+          <span
+            aria-hidden="true"
+            className="h-1.5 w-1.5 rounded-full bg-[var(--text)]"
+          />
         </div>
 
-        <div className="scroll-soft mt-4 max-h-[420px] space-y-3 overflow-y-auto pr-0.5">
+        <div className="scroll-soft mt-4 max-h-[420px] space-y-2.5 overflow-y-auto pr-0.5">
           {panelsQuery.isPending ? (
             <p className="rounded-[16px] bg-[var(--panel-inset-strong)] px-4 py-3.5 text-[13px] leading-relaxed text-[var(--text-muted)]">
               Loading panels...
@@ -96,7 +69,7 @@ export function WidgetsRail() {
             </div>
           ) : panels.length === 0 ? (
             <p className="rounded-[16px] bg-[var(--panel-inset-strong)] px-4 py-3.5 text-[13px] leading-relaxed text-[var(--text-muted)]">
-              No panels yet. Ask the model to create one from chat.
+              No panels yet. Ask Vigil to track something from chat.
             </p>
           ) : (
             panels.map((panel) => (
@@ -106,18 +79,19 @@ export function WidgetsRail() {
               >
                 <WidgetView
                   widget={panel}
+                  hideIcon
                   trailing={
                     <>
                       <button
                         type="button"
                         onClick={() =>
-                          navigate(
-                            `/agent/chat?prompt=${encodeURIComponent(`About my "${panel.title}" panel: `)}`,
-                          )
+                          navigate('/agent/chat', {
+                            state: { seed: `About my "${panel.title}" panel: ` },
+                          })
                         }
                         aria-label={`Ask Vigil about ${panel.title}`}
                         title="Ask Vigil about this panel"
-                        className="cursor-pointer rounded-full p-1 text-[var(--text-muted)] transition-colors hover:bg-[color-mix(in_srgb,var(--text)_8%,transparent)] hover:text-[var(--accent)]"
+                        className="cursor-pointer rounded-full p-1 text-[var(--text-muted)] transition-colors hover:bg-[color-mix(in_srgb,var(--text)_8%,transparent)] hover:text-[var(--text)]"
                       >
                         <MessageSquarePlus size={13} strokeWidth={1.75} />
                       </button>
@@ -136,11 +110,9 @@ export function WidgetsRail() {
                     </>
                   }
                   onAskVigil={(prompt) =>
-                    navigate(
-                      `/agent/chat?prompt=${encodeURIComponent(
-                        prompt || `About my "${panel.title}" panel: `,
-                      )}`,
-                    )
+                    navigate('/agent/chat', {
+                      state: { seed: prompt || `About my "${panel.title}" panel: ` },
+                    })
                   }
                   onRefreshPanel={() => void panelsQuery.refetch()}
                 />
@@ -149,18 +121,19 @@ export function WidgetsRail() {
           )}
         </div>
       </motion.section>
+
       {widgets.length > 0 ? (
-        <motion.section {...slideIn(reduced, 0.08)} className="hark-card rounded-[24px] p-5 sm:p-6">
+        <motion.section {...slideIn(reduced, 0.08)} className="hark-card rounded-[26px] p-5 sm:p-6">
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2 text-[16px] font-semibold">
+            <div className="text-[16px] font-semibold tracking-[-0.015em] text-[var(--text)]">
               Pinned Micro-Apps
             </div>
-            <span className="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 font-mono text-[11px] font-medium text-[var(--text)]">
+            <span className="text-[12px] font-medium tabular text-[var(--text-muted)]">
               {widgets.length}
             </span>
           </div>
 
-          <div className="mt-4 space-y-3">
+          <div className="mt-4 space-y-2.5">
             {widgets.map((widget) => (
               <div
                 key={widget.id}
@@ -197,89 +170,52 @@ export function WidgetsRail() {
           </div>
         </motion.section>
       ) : null}
-        <motion.section {...slideIn(reduced, 0.12)} className="hark-card rounded-[24px] p-5 sm:p-6">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2 text-[16px] font-semibold">
-              Limits
-            </div>
-            <span className="text-[12px] font-medium text-[var(--text-muted)]">Run budget</span>
-          </div>
-          <div className="mt-4 grid grid-cols-3 gap-3">
-            <Stat
-              label="Steps"
-              value={limits.data ? String(limits.data.max_steps_per_run) : '-'}
-            />
-            <Stat
-              label="Cost"
-              value={limits.data ? `$${limits.data.max_cost_usd_per_run.toFixed(2)}` : '-'}
-            />
-            <Stat
-              label="Timeout"
-              value={limits.data ? `${Math.round(limits.data.run_timeout_seconds / 60)}m` : '-'}
-            />
-          </div>
-        </motion.section>
 
-        <motion.section {...slideIn(reduced, 0.2)} className="hark-card rounded-[24px] p-5 sm:p-6">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2 text-[16px] font-semibold">
-              Vigil is watching
-            </div>
-            <button
-              type="button"
-              onClick={() => navigate('/agent/settings')}
-              className="rounded-full px-2 py-1 text-[12px] font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text)]"
-            >
-              Manage
-            </button>
+      <motion.section {...slideIn(reduced, 0.12)} className="hark-card rounded-[26px] p-5 sm:p-6">
+        <div className="flex items-center justify-between">
+          <div className="text-[16px] font-semibold tracking-[-0.015em] text-[var(--text)]">
+            Vigil is watching
           </div>
-
-          {accounts.length > 0 ? (
-            <ul className="mt-4 space-y-2">
-              {accounts.map((account) => {
-                const Icon = iconFor(account.connector_id);
-                return (
-                  <li
-                    key={account.id}
-                    className="flex items-center justify-between rounded-[16px] bg-[var(--panel-inset-strong)] px-4 py-3"
-                  >
-                    <span className="flex min-w-0 items-center gap-2.5 text-[13px] font-medium">
-                      <Icon
-                        size={15}
-                        strokeWidth={1.5}
-                        className="shrink-0 text-[var(--text-muted)]"
-                      />
-                      <span className="truncate">{account.account_label}</span>
-                    </span>
-                    <span
-                      className="h-1.5 w-1.5 shrink-0 rounded-full"
-                      style={{ background: toneFor(account.status) }}
-                      role="img"
-                      aria-label={account.status.replace(/_/g, ' ')}
-                    />
-                  </li>
-                );
-              })}
-            </ul>
-          ) : (
-            <p className="mt-4 rounded-[16px] bg-[var(--panel-inset-strong)] px-4 py-3.5 text-[13px] leading-relaxed text-[var(--text-muted)]">
-              {connectors.isLoading ? 'Checking connectors...' : 'No connectors linked yet.'}
-            </p>
-          )}
-        </motion.section>
-
-        <motion.div {...slideIn(reduced, 0.28)}>
           <button
             type="button"
-            onClick={() => navigate('/agent/chat')}
-            className="hark-card flex h-12 w-full items-center justify-center gap-2 rounded-[24px] text-[13px] font-medium text-[var(--text)] transition-opacity hover:opacity-80"
+            onClick={() => navigate('/agent/settings/connectors')}
+            className="text-[12px] font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text)]"
           >
-            <Plus size={16} strokeWidth={1.5} />
-            Ask Vigil for something
-            <ArrowUpRight size={14} strokeWidth={1.5} />
+            Manage
           </button>
-        </motion.div>
-    </aside>
+        </div>
+
+        {accounts.length > 0 ? (
+          <ul className="mt-4 space-y-2">
+            {accounts.map((account) => (
+              <li
+                key={account.id}
+                className="flex items-center justify-between gap-3 rounded-[16px] bg-[var(--panel-inset-strong)] px-4 py-3"
+              >
+                <span className="min-w-0">
+                  <span className="block truncate text-[13px] font-medium text-[var(--text)]">
+                    {account.account_label}
+                  </span>
+                </span>
+                <span className="flex shrink-0 items-center gap-2 text-[11.5px] font-medium text-[var(--text-muted)]">
+                  <span>{account.connector_id}</span>
+                  <span
+                    className="h-1.5 w-1.5 shrink-0 rounded-full"
+                    style={{ background: toneFor(account.status) }}
+                    role="img"
+                    aria-label={account.status.replace(/_/g, ' ')}
+                  />
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="mt-4 rounded-[16px] bg-[var(--panel-inset-strong)] px-4 py-3.5 text-[13px] leading-relaxed text-[var(--text-muted)]">
+            {connectors.isLoading ? 'Checking connectors...' : 'No connectors linked yet.'}
+          </p>
+        )}
+      </motion.section>
+    </div>
   );
 }
 

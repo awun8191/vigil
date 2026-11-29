@@ -356,8 +356,8 @@ MEMORY_TOOLS: tuple[Tool, ...] = (
         name="memory",
         description=(
             "Read or update persistent memory across sessions (USER.md, MEMORY.md, and SOUL.md). "
-            "Use target='user' to record who the user is (name, role, preferences, communication style) "
-            "and your candid, evolving opinion/impression of the user. "
+            "Use target='user' strictly for durable static facts (name, location/timezone, primary stack, "
+            "standing formatting rules) and evolving user impressions, never transient task chatter. "
             "Use target='memory' to save durable environment facts, project conventions, and lessons learned. "
             "Use target='soul' when the user asks to customize your personality, tone, or identity markdown. "
             "Pass changes in 'operations' ([{action: 'add'|'patch'|'remove'|'read', content?, old_text?}]). "
@@ -371,10 +371,11 @@ MEMORY_TOOLS: tuple[Tool, ...] = (
     Tool.define(
         name="memory_search",
         description=(
-            "Search your long-term memory and past conversations. Queries curated USER.md/MEMORY.md entries, "
-            "pgvector semantic memory chunks (with exponential time-decay ranking), and recent session transcripts. "
-            "Call this whenever the user references a prior conversation, past decision, or personal context "
-            "that is not already visible in the current turn."
+            "On-demand search across long-term memory and past conversations (curated USER.md/MEMORY.md, "
+            "pgvector semantic chunks with time decay, and recent session transcripts). "
+            "Semantic memory is NOT auto-injected into turns; explicitly call this tool whenever the user "
+            "references prior discussions, past decisions, unfamiliar project terms, or personal context "
+            "missing from the current turn."
         ),
         level="local",
         args_model=MemorySearchArgs,

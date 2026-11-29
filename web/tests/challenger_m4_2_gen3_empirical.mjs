@@ -101,7 +101,7 @@ test('InputPill: Renders idle state with all composer controls', () => {
   );
 
   assert.ok(html.includes('vigil-composer'), 'Textarea id="vigil-composer" present');
-  assert.ok(html.includes('Ask Vigil anything or assign a task...'), 'Placeholder present');
+  assert.ok(html.includes('Message Vigil'), 'Placeholder present');
   assert.ok(html.includes('Record voice'), 'Mic button has Record voice aria-label');
   assert.ok(html.includes('Attach a file'), 'Plus button has Attach a file aria-label');
   assert.ok(html.includes('Send'), 'Send button present');

@@ -123,7 +123,7 @@
   --accent-glow: rgba(255, 255, 255, 0.20);
   --text: #F5F7FA;
   --text-secondary: #C6CDD8;
-  --text-muted: #646E7D;
+  --text-muted: #9CA6BA;
   --glass: rgba(24, 30, 44, 0.56);
   --shadow: 0 20px 50px rgba(9, 12, 20, 0.55), 0 4px 14px rgba(9, 12, 20, 0.40);
 
@@ -155,13 +155,14 @@
   --composer-shadow: 0 18px 44px rgba(9, 12, 20, 0.45);
 
   /* Proactivity Tags: state color is functional, never decorative */
-  --tag-urgent-bg: rgba(239, 68, 68, 0.14);
-  --tag-urgent-text: #fca5a5;
-  --tag-urgent-border: rgba(239, 68, 68, 0.28);
+  --signal-vermilion: #E5532D;
+  --tag-urgent-bg: rgba(229, 83, 45, 0.14);
+  --tag-urgent-text: #E5532D;
+  --tag-urgent-border: rgba(229, 83, 45, 0.28);
 
-  --tag-decision-bg: rgba(245, 158, 11, 0.14);
-  --tag-decision-text: #fcd34d;
-  --tag-decision-border: rgba(245, 158, 11, 0.28);
+  --tag-decision-bg: rgba(255, 255, 255, 0.08);
+  --tag-decision-text: #F5F7FA;
+  --tag-decision-border: rgba(255, 255, 255, 0.18);
 
   --tag-autonomous-bg: rgba(255, 255, 255, 0.08);
   --tag-autonomous-text: #e5e5e5;
@@ -172,29 +173,29 @@
   --tag-proactive-border: rgba(255, 255, 255, 0.18);
 
   /* Urgency Rails (3px border indicator) */
-  --urgency-critical: #f87171;
-  --urgency-high: #fb923c;
-  --urgency-medium: #a3a3a3;
-  --urgency-low: #737373;
+  --urgency-critical: #E5532D;
+  --urgency-high: #E5532D;
+  --urgency-medium: #9CA6BA;
+  --urgency-low: #646E7D;
 
-  /* Verb Pills */
-  --btn-primary-bg: #000000;
-  --btn-primary-ink: #ffffff;
-  --verb-pill-bg: #fafafa;
-  --verb-pill-text: #0a0a0a;
-  --verb-pill-hover-bg: #ffffff;
+  /* Verb Pills & Primary CTA (Kite Dark: #FFFFFF surface, #141517 ink) */
+  --btn-primary-bg: #FFFFFF;
+  --btn-primary-ink: #141517;
+  --verb-pill-bg: #FFFFFF;
+  --verb-pill-text: #141517;
+  --verb-pill-hover-bg: #F5F5F7;
   --verb-pill-secondary-bg: rgba(255, 255, 255, 0.08);
-  --verb-pill-secondary-text: #fafafa;
+  --verb-pill-secondary-text: #F5F7FA;
   --verb-pill-secondary-border: rgba(255, 255, 255, 0.14);
-  --verb-pill-secondary-hover-bg: rgba(255, 255, 255, 0.12);
+  --verb-pill-secondary-hover-bg: rgba(255, 255, 255, 0.14);
 
-  /* Approval Surfaces */
-  --approval-bg: rgba(245, 158, 11, 0.08);
-  --approval-border: rgba(245, 158, 11, 0.25);
-  --approval-text: #fde68a;
-  --approval-text-muted: #fcd34d;
-  --surface-approval: rgba(245, 158, 11, 0.08);
-  --border-approval: rgba(245, 158, 11, 0.25);
+  /* Approval Surfaces (Canonical #15171C card, hairline border) */
+  --approval-bg: rgba(21, 23, 28, 0.92);
+  --approval-border: rgba(255, 255, 255, 0.12);
+  --approval-text: #F5F7FA;
+  --approval-text-muted: #9CA6BA;
+  --surface-approval: rgba(21, 23, 28, 0.92);
+  --border-approval: rgba(255, 255, 255, 0.12);
 
   /* Background atmosphere: twilight dusk slate lit by a low horizon */
   --cloud-1: rgba(255, 255, 255, 0.10);
@@ -288,13 +289,14 @@
   --composer-shadow: 0 18px 44px rgba(20, 21, 23, 0.10);
 
   /* Proactivity Tags */
-  --tag-urgent-bg: rgba(220, 38, 38, 0.08);
-  --tag-urgent-text: #b91c1c;
-  --tag-urgent-border: rgba(220, 38, 38, 0.20);
+  --signal-vermilion: #E5532D;
+  --tag-urgent-bg: rgba(229, 83, 45, 0.10);
+  --tag-urgent-text: #E5532D;
+  --tag-urgent-border: rgba(229, 83, 45, 0.22);
 
-  --tag-decision-bg: rgba(217, 119, 6, 0.08);
-  --tag-decision-text: #b45309;
-  --tag-decision-border: rgba(217, 119, 6, 0.20);
+  --tag-decision-bg: rgba(20, 21, 23, 0.06);
+  --tag-decision-text: #141517;
+  --tag-decision-border: rgba(20, 21, 23, 0.14);
 
   --tag-autonomous-bg: rgba(0, 0, 0, 0.05);
   --tag-autonomous-text: #262626;
@@ -305,29 +307,29 @@
   --tag-proactive-border: rgba(0, 0, 0, 0.14);
 
   /* Urgency Rails (3px border indicator) */
-  --urgency-critical: #dc2626;
-  --urgency-high: #ea580c;
-  --urgency-medium: #64748b;
-  --urgency-low: #94a3b8;
+  --urgency-critical: #E5532D;
+  --urgency-high: #E5532D;
+  --urgency-medium: #646E7D;
+  --urgency-low: #9CA6BA;
 
-  /* Verb Pills */
-  --btn-primary-bg: #0f172a;
-  --btn-primary-ink: #ffffff;
-  --verb-pill-bg: #0f172a;
-  --verb-pill-text: #ffffff;
-  --verb-pill-hover-bg: #1e293b;
-  --verb-pill-secondary-bg: rgba(15, 23, 42, 0.06);
-  --verb-pill-secondary-text: #0f172a;
-  --verb-pill-secondary-border: rgba(15, 23, 42, 0.12);
-  --verb-pill-secondary-hover-bg: rgba(15, 23, 42, 0.10);
+  /* Verb Pills & Primary CTA (Kite Light: #141517 Obsidian Ink, #FFFFFF ink) */
+  --btn-primary-bg: #141517;
+  --btn-primary-ink: #FFFFFF;
+  --verb-pill-bg: #141517;
+  --verb-pill-text: #FFFFFF;
+  --verb-pill-hover-bg: #25282e;
+  --verb-pill-secondary-bg: rgba(20, 21, 23, 0.05);
+  --verb-pill-secondary-text: #141517;
+  --verb-pill-secondary-border: rgba(20, 21, 23, 0.12);
+  --verb-pill-secondary-hover-bg: rgba(20, 21, 23, 0.09);
 
-  /* Approval Surfaces */
-  --approval-bg: rgba(217, 119, 6, 0.08);
-  --approval-border: rgba(217, 119, 6, 0.22);
-  --approval-text: #b45309;
-  --approval-text-muted: #92400e;
-  --surface-approval: rgba(217, 119, 6, 0.08);
-  --border-approval: rgba(217, 119, 6, 0.22);
+  /* Approval Surfaces (Canonical #FFFFFF card) */
+  --approval-bg: #FFFFFF;
+  --approval-border: rgba(255, 255, 255, 0.88);
+  --approval-text: #141517;
+  --approval-text-muted: #646E7D;
+  --surface-approval: #FFFFFF;
+  --border-approval: rgba(255, 255, 255, 0.88);
 
   /* Background atmosphere & clouds: misty day sky, low neutral horizon */
   --cloud-1: rgba(255, 255, 255, 0.94);
@@ -647,8 +649,10 @@ h6,
 .approval-surface {
   background: var(--approval-bg);
   border: 1px solid var(--approval-border);
-  border-radius: var(--r-squircle-md);
-  box-shadow: var(--shadow-rim);
+  border-radius: 24px;
+  box-shadow: var(--shadow), var(--shadow-rim);
+  -webkit-backdrop-filter: blur(24px);
+  backdrop-filter: blur(24px);
 }
 
 .scroll-soft {

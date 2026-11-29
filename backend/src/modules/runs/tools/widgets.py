@@ -239,7 +239,15 @@ WIDGET_TOOLS: tuple[Tool, ...] = (
         name="create_widget",
         description=(
             "Create a persistent A2UI (v0.9) dashboard panel for the user using catalog "
-            "'urn:vigil:a2ui:catalog:panels:v1' (flat components list + JSON Pointer data_model)."
+            "'urn:vigil:a2ui:catalog:panels:v1' (flat components list + JSON Pointer data_model). "
+            "ALWAYS use this tool (with widget_type='a2ui_surface') for dashboard panels or widgets, "
+            "never generate an .html file via deliver_file or generate_document. "
+            "Composition rules: use CheckList, ProgressBar, Metric, or KeyValueList instead of dumping "
+            "comma-separated lists or prose into Text; avoid unnecessary subtitles; never duplicate the "
+            "panel title inside a Text node; keep KeyValueList labels concise (1-3 words, <= 16 chars). "
+            "Anti-hallucination rule: never invent placeholder numbers, currency amounts, fake gigs, or "
+            "sample rows in data_model; use real connected/memory data, user-supplied values via ask_user "
+            "(with allow_other=True plus a 'Start empty' option), or truthful zero/empty defaults ('0', '-', [])."
         ),
         level="local",
         args_model=CreateWidgetArgs,

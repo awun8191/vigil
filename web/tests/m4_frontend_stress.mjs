@@ -91,7 +91,7 @@ it('InputPill: Renders initial default idle state with composer textarea and con
   );
 
   assert.ok(html.includes('vigil-composer'), 'Should contain vigil-composer textarea ID');
-  assert.ok(html.includes('Ask Vigil anything'), 'Should have placeholder text');
+  assert.ok(html.includes('Message Vigil'), 'Should have placeholder text');
   assert.ok(html.includes('Record voice'), 'Should have Record voice aria-label');
   assert.ok(html.includes('Attach a file'), 'Should have Attach a file button');
   assert.ok(html.includes('Send'), 'Should have Send button');

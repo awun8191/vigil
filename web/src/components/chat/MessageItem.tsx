@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { motion, useReducedMotion } from 'framer-motion';
 import {
@@ -94,16 +94,16 @@ function parseUserMessageContent(rawContent: string): {
 function AttachmentFormatIcon({ name, contentType }: { name: string; contentType: string }) {
   const ext = name.includes('.') ? (name.split('.').pop()?.toLowerCase() ?? '') : '';
   if (contentType.startsWith('image/') || ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg'].includes(ext)) {
-    return <ImageIcon size={13} strokeWidth={1.65} className="shrink-0 text-amber-400" />;
+    return <ImageIcon size={13} strokeWidth={1.65} className="shrink-0 text-[var(--text-muted)]" />;
   }
   if (['xlsx', 'xlsm', 'csv', 'tsv'].includes(ext)) {
-    return <FileSpreadsheet size={13} strokeWidth={1.65} className="shrink-0 text-emerald-400" />;
+    return <FileSpreadsheet size={13} strokeWidth={1.65} className="shrink-0 text-[var(--text-muted)]" />;
   }
   if (['html', 'htm', 'json', 'yaml', 'yml', 'py', 'ts', 'tsx', 'js', 'sh', 'sql'].includes(ext)) {
     return <FileCode2 size={13} strokeWidth={1.65} className="shrink-0 text-[var(--text-muted)]" />;
   }
   if (['pdf', 'docx', 'pptx', 'md', 'txt'].includes(ext)) {
-    return <FileText size={13} strokeWidth={1.65} className="shrink-0 text-rose-400" />;
+    return <FileText size={13} strokeWidth={1.65} className="shrink-0 text-[var(--text-muted)]" />;
   }
   return <Paperclip size={13} strokeWidth={1.65} className="shrink-0 text-[var(--text-muted)]" />;
 }
@@ -122,7 +122,11 @@ export function VigilSpark({ className = '' }: { className?: string }) {
   );
 }
 
-export function MessageItem({ message, divider, staggerIndex = 0 }: Props) {
+export const MessageItem = memo(function MessageItem({
+  message,
+  divider,
+  staggerIndex = 0,
+}: Props) {
   const mine = message.role === 'user';
   const time = metaTime(message.created_at);
   const reduced = useReducedMotion();
@@ -344,7 +348,7 @@ export function MessageItem({ message, divider, staggerIndex = 0 }: Props) {
             ) : null}
 
             {message.local_state === 'failed' && message.failure_reason ? (
-              <div className="mt-0.5 flex items-center gap-1.5 text-[12px] text-rose-400">
+              <div className="mt-0.5 flex items-center gap-1.5 text-[12px] text-[var(--signal-vermilion)]">
                 <AlertCircle size={13} strokeWidth={1.75} className="shrink-0" />
                 <span className="[overflow-wrap:anywhere]">{message.failure_reason}</span>
               </div>
@@ -403,7 +407,7 @@ export function MessageItem({ message, divider, staggerIndex = 0 }: Props) {
       )}
     </motion.div>
   );
-}
+});
 
 function MessageMeta({
   time,
@@ -441,8 +445,8 @@ function MessageMeta({
       >
         {copied ? (
           <>
-            <Check size={11} strokeWidth={2} className="text-emerald-500" />
-            <span className="text-emerald-500">Copied</span>
+            <Check size={11} strokeWidth={2} className="text-[var(--text)]" />
+            <span className="text-[var(--text)]">Copied</span>
           </>
         ) : (
           <>

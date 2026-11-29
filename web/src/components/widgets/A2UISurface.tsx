@@ -15,6 +15,7 @@ import {
   Mail,
   Music,
   Package,
+  Pencil,
   Sparkles,
   TrainFront,
   TrendingUp,
@@ -580,9 +581,9 @@ export function A2UISurface({
         const text = String(resolveBinding(props['text'], dataModel, ''));
         const emphasis = (props['emphasis'] as A2UIEmphasis | undefined) ?? 'primary';
         const styleMap: Record<A2UIEmphasis, string> = {
-          hero: 'text-[13.5px] font-semibold tracking-[-0.01em] text-[var(--text)]',
-          primary: 'text-[12px] leading-relaxed text-[var(--text-secondary)]',
-          secondary: 'text-[11.5px] leading-relaxed text-[var(--text-muted)]',
+          hero: 'text-[14.5px] font-semibold tracking-[-0.01em] text-[var(--text)]',
+          primary: 'text-[13.5px] font-semibold leading-snug text-[var(--text)]',
+          secondary: 'text-[12px] leading-relaxed text-[var(--text-muted)]',
           muted: 'text-[11px] leading-snug text-[var(--text-muted)]',
           mono: 'font-mono text-[11px] text-[var(--text-muted)]',
         };
@@ -661,24 +662,32 @@ export function A2UISurface({
                 {label}
               </label>
             ) : null}
-            <input
-              type="text"
-              value={currentValue}
-              disabled={disabled}
-              placeholder={placeholder}
-              onChange={(e) => {
-                if (pointerPath) {
-                  onUpdateDataModel?.(pointerPath, e.target.value);
-                }
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault();
-                  onEventAction?.('submit_answers');
-                }
-              }}
-              className="w-full rounded-[14px] border border-[var(--border)] bg-[color-mix(in_srgb,var(--text)_2.5%,transparent)] px-3.5 py-2.5 text-[12.5px] text-[var(--text)] placeholder:text-[var(--text-muted)] focus:border-[var(--text)] focus:outline-none disabled:opacity-60"
-            />
+            <div className="relative flex items-center">
+              <input
+                type="text"
+                value={currentValue}
+                disabled={disabled}
+                placeholder={placeholder}
+                onChange={(e) => {
+                  if (pointerPath) {
+                    onUpdateDataModel?.(pointerPath, e.target.value);
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    onEventAction?.('submit_answers');
+                  }
+                }}
+                className="w-full rounded-[14px] border border-[var(--border)] bg-[var(--panel-inset-strong)] py-2.5 pl-4 pr-9 text-[13px] text-[var(--text)] placeholder:text-[var(--text-muted)] focus:border-[var(--border-strong)] focus:outline-none disabled:opacity-60"
+              />
+              <Pencil
+                size={13}
+                strokeWidth={1.6}
+                aria-hidden="true"
+                className="pointer-events-none absolute right-3.5 text-[var(--text-muted)]"
+              />
+            </div>
           </div>
         );
       }
@@ -730,9 +739,9 @@ export function A2UISurface({
         return (
           <div key={node.id} className="space-y-2">
             {label ? (
-              <div className="text-[12.5px] font-medium text-[var(--text)]">{label}</div>
+              <div className="text-[13px] font-semibold text-[var(--text)]">{label}</div>
             ) : null}
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-2">
               {options.map((opt) => {
                 const isSelected = selectedList.includes(opt.label);
                 const isRecommended = opt.label.toLowerCase().includes('recommended');
@@ -742,37 +751,47 @@ export function A2UISurface({
                     type="button"
                     disabled={disabled}
                     onClick={() => toggleChoice(opt.label)}
-                    className={`flex cursor-pointer items-start gap-2.5 rounded-[14px] border px-3.5 py-2.5 text-left transition-all ${
+                    className={`flex cursor-pointer items-center justify-between gap-3 rounded-[14px] px-4 py-3 text-left transition-all ${
                       isSelected
-                        ? 'border-[var(--text)] bg-[color-mix(in_srgb,var(--text)_8%,transparent)] shadow-xs'
-                        : 'border-[var(--border)] bg-[color-mix(in_srgb,var(--text)_2.5%,transparent)] hover:border-[var(--border-strong)] hover:bg-[color-mix(in_srgb,var(--text)_5%,transparent)]'
+                        ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-ink)] shadow-xs'
+                        : 'bg-[var(--panel-inset-strong)] text-[var(--text)] hover:bg-[var(--card-hover)]'
                     } disabled:cursor-default disabled:opacity-60`}
                   >
-                    <span
-                      className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center border ${
-                        multiSelect ? 'rounded-[4px]' : 'rounded-full'
-                      } ${
-                        isSelected
-                          ? 'border-[var(--text)] bg-[var(--text)] text-[var(--surface-solid)]'
-                          : 'border-[var(--border-strong)]'
-                      }`}
-                    >
-                      {isSelected ? <Check size={11} strokeWidth={2.5} /> : null}
-                    </span>
                     <span className="min-w-0 flex-1">
-                      <span className="flex flex-wrap items-center gap-1.5 text-[12.5px] font-medium text-[var(--text)]">
+                      <span className="flex flex-wrap items-center gap-1.5 text-[13px] font-medium">
                         <span>{opt.label.replace(/\s*\(Recommended\)/i, '')}</span>
                         {isRecommended ? (
-                          <span className="rounded-full bg-[var(--panel-inset)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--text-muted)]">
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                              isSelected
+                                ? 'bg-white/15 text-current'
+                                : 'bg-[var(--panel-inset)] text-[var(--text-muted)]'
+                            }`}
+                          >
                             Recommended
                           </span>
                         ) : null}
                       </span>
                       {opt.description ? (
-                        <span className="mt-0.5 block text-[11.5px] leading-snug text-[var(--text-muted)]">
+                        <span
+                          className={`mt-0.5 block text-[11.5px] leading-snug ${
+                            isSelected ? 'opacity-75' : 'text-[var(--text-muted)]'
+                          }`}
+                        >
                           {opt.description}
                         </span>
                       ) : null}
+                    </span>
+                    <span
+                      className={`flex h-4 w-4 shrink-0 items-center justify-center ${
+                        multiSelect ? 'rounded-[4px]' : 'rounded-full'
+                      } ${
+                        isSelected
+                          ? 'text-current'
+                          : 'border border-[var(--border-strong)]'
+                      }`}
+                    >
+                      {isSelected ? <Check size={13} strokeWidth={2.5} /> : null}
                     </span>
                   </button>
                 );
@@ -791,10 +810,10 @@ export function A2UISurface({
         };
         const variantClasses =
           variant === 'primary'
-            ? 'h-9 w-full bg-[var(--btn-primary-bg)] text-[var(--btn-primary-ink)] hover:scale-[1.01] active:scale-[0.99]'
+            ? 'h-9 bg-[var(--btn-primary-bg)] px-5 text-[var(--btn-primary-ink)] hover:scale-[1.01] active:scale-[0.98]'
             : variant === 'ghost'
-              ? 'text-[var(--text-muted)] hover:text-[var(--text)]'
-              : 'border border-[var(--border)] bg-[var(--panel-inset)] text-[var(--text)] hover:bg-[var(--panel-inset-strong)]';
+              ? 'h-9 px-3 text-[var(--text-muted)] hover:text-[var(--text)]'
+              : 'h-9 border border-[var(--border)] bg-[var(--panel-inset-strong)] px-4 text-[var(--text)] hover:bg-[var(--card-hover)]';
 
         const handleClick = () => {
           if (disabled) return;

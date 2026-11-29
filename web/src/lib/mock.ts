@@ -7,6 +7,7 @@ import type {
   ChatMessage,
   ChatSession,
   ConnectorAccount,
+  ContextUsageResponse,
   HealthStatus,
   MCPDiscoveryResponse,
   MCPServerResponse,
@@ -630,6 +631,26 @@ export const mockApi: VigilApi = {
       if (!latest || createdAt > latest.createdAt) latest = { run: entry.run, createdAt };
     }
     return latest ? later({ ...latest.run }) : Promise.resolve(null);
+  },
+
+  getContextUsage(sessionId): Promise<ContextUsageResponse> {
+    return later({
+      session_id: sessionId ?? 'primary',
+      model: 'muse-spark-1.3-contributor',
+      context_limit_tokens: 64_000,
+      compaction_threshold_tokens: 44_800,
+      estimated_tokens: 13_420,
+      system_prompt_tokens: 980,
+      tool_schemas_tokens: 8_740,
+      tool_count: 27,
+      history_tokens: 3_700,
+      rolling_summary_tokens: 0,
+      uncompacted_turns: 8,
+      last_provider_prompt_tokens: 13_890,
+      last_run_id: null,
+      last_run_status: 'completed',
+      last_run_at: new Date().toISOString(),
+    });
   },
 
   getRunMessages(runId): Promise<RunMessageResponse[]> {

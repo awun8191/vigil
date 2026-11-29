@@ -11,6 +11,7 @@ import type {
   ChatMessage,
   ChatSession,
   ConnectorAccount,
+  ContextUsageResponse,
   HealthStatus,
   MCPDiscoveryResponse,
   MCPServerResponse,
@@ -100,6 +101,7 @@ export interface VigilApi {
   getArtifactText(artifactId: string): Promise<string>;
   /** Resolves the pinned server-side default agent config, creating it on the first call. */
   getDefaultAgentConfig(): Promise<AgentConfigResponse>;
+  getContextUsage(sessionId?: string): Promise<ContextUsageResponse>;
   cancelRun(runId: string, scope: string): Promise<RunCancelResponse>;
 
   /**

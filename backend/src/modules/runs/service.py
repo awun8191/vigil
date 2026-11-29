@@ -7,6 +7,7 @@ state machine and the journal in :mod:`state`, and the barrier invariant in
 """
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, AsyncIterator, Mapping, Sequence
@@ -26,12 +27,14 @@ from src.modules.runs.core_context import (
     compose_run_system_prompt,
 )
 from src.modules.runs.tools import TOOLS, Tool, ToolContext, openai_tool_declarations
+from src.modules.runs.data import ContextUsageResponse
 from src.modules.runs.loop import (
     CompactionProvider,
     LoopDependencyMissing,
     RunLoop,
     StageObserver,
     ToolExecutor,
+    estimate_tokens,
 )
 from src.modules.runs.repository import (
     AgentConfigDTO,
@@ -270,7 +273,12 @@ class RunsService:
             )
         ).scalar_one_or_none()
 
-    async def _load_runtime_mcp_tools(self, run: RunDTO | None = None) -> None:
+    async def _load_runtime_mcp_tools(
+        self,
+        run: RunDTO | None = None,
+        *,
+        owner_id: UUID | None = None,
+    ) -> None:
         """Hydrate Gmail and enabled MCP server tools into the run registry."""
         if self.session is None:
             return
@@ -287,9 +295,11 @@ class RunsService:
             connectors = ConnectorsService(session=self.session, settings=self.settings)
 
             # 1. Hydrate active Gmail account tools for the run owner
-            owner_id = await self._resolve_run_owner_id(run) if run is not None else None
-            if owner_id is not None:
-                accounts = await connectors.list_accounts(owner_id)
+            resolved_owner_id = owner_id
+            if resolved_owner_id is None and run is not None:
+                resolved_owner_id = await self._resolve_run_owner_id(run)
+            if resolved_owner_id is not None:
+                accounts = await connectors.list_accounts(resolved_owner_id)
                 gmail_accounts = [
                     acc for acc in accounts
                     if acc.connector_id == "gmail" and acc.status == "active"
@@ -1024,8 +1034,24 @@ class RunsService:
         self,
         run: RunDTO,
         config: AgentConfigDTO | None,
+        *,
+        include_proactivity: bool = False,
     ) -> str | None:
-        """Assemble the runtime system prompt with live SOUL.md, USER.md, MEMORY.md, and semantic auto-recall."""
+        """Assemble the runtime system prompt with live SOUL.md, USER.md, and MEMORY.md."""
+        return await self._assemble_system_prompt(
+            config,
+            project_id=run.project_id,
+            include_proactivity=include_proactivity,
+        )
+
+    async def _assemble_system_prompt(
+        self,
+        config: AgentConfigDTO | None,
+        *,
+        project_id: UUID | None = None,
+        include_proactivity: bool = False,
+    ) -> str | None:
+        """Build the effective system prompt for a config and optional project."""
         if config is None:
             return None
         try:
@@ -1034,45 +1060,6 @@ class RunsService:
             store = MemoryStore(settings=self.settings)
         except Exception:
             store = None
-
-        recalled_chunks: list[dict[str, Any]] = []
-        if self.session is not None:
-            try:
-                owner_id = await self._resolve_run_owner_id(run)
-                messages = await self.journal.list_messages(run.id)
-                latest_user = next(
-                    (
-                        m.content.strip()
-                        for m in reversed(messages)
-                        if m.role == "user" and m.content and m.content.strip()
-                    ),
-                    None,
-                )
-                if owner_id is not None and latest_user and len(latest_user) >= 4:
-                    from src.modules.memory.service import MemoryService
-
-                    memory_svc = MemoryService(session=self.session, settings=self.settings)
-                    scopes = list(config.memory_scopes or ["global"])
-                    results = await memory_svc.search_memory(
-                        user_id=owner_id,
-                        query=latest_user,
-                        scopes=scopes,
-                        top_n=4,
-                    )
-                    recalled_chunks = [
-                        {
-                            "id": str(item.id),
-                            "content": item.content,
-                            "summary": item.summary,
-                            "similarity": float(item.similarity),
-                            "age_days": float(item.age_days),
-                            "final_score": float(item.final_score),
-                        }
-                        for item in results
-                        if float(item.final_score) > 0
-                    ]
-            except Exception:
-                recalled_chunks = []
 
         disabled_skills: set[str] = set()
         enabled_registered: list[str] = []
@@ -1097,13 +1084,13 @@ class RunsService:
             merged_skills.append("vigil-agent")
 
         project_context: dict[str, Any] | None = None
-        if run.project_id is not None and self.session is not None:
+        if project_id is not None and self.session is not None:
             try:
                 from src.modules.projects.service import ProjectsService
 
                 project = await ProjectsService(
                     session=self.session, settings=self.settings
-                ).get_project(run.project_id)
+                ).get_project(project_id)
                 if project is not None:
                     project_context = {
                         "name": project.name,
@@ -1118,9 +1105,112 @@ class RunsService:
         return compose_run_system_prompt(
             config.system_prompt,
             store=store,
-            recalled_chunks=recalled_chunks,
+            recalled_chunks=None,
             skills=merged_skills,
             project_context=project_context,
+            include_proactivity=include_proactivity,
+        )
+
+    async def get_session_context_usage(
+        self,
+        session_id: UUID,
+        *,
+        user_id: UUID | None = None,
+    ) -> ContextUsageResponse:
+        """Compute live token sizing for the context sent to the model provider."""
+        await self._load_runtime_mcp_tools(owner_id=user_id)
+        config = await self.get_or_create_default_agent_config()
+        raw_declared = list(config.tools or [])
+        declared = self._expand_declared_tools(raw_declared)
+        schemas = self.resolve_tool_schemas(declared)
+
+        system_prompt = await self._assemble_system_prompt(config)
+        system_prompt_tokens = len(system_prompt or "") // 4
+        tool_schemas_tokens = len(json.dumps(schemas, default=str)) // 4 if schemas else 0
+
+        compaction_fn = getattr(self.journal, "get_session_compaction_state", None)
+        compaction_state = (
+            await compaction_fn(session_id) if callable(compaction_fn) else None
+        )
+        rolling_summary = (
+            getattr(compaction_state, "rolling_summary", None)
+            if compaction_state is not None
+            else None
+        )
+        rolling_summary_tokens = (
+            (4 + len(rolling_summary.strip()) // 4)
+            if isinstance(rolling_summary, str) and rolling_summary.strip()
+            else 0
+        )
+
+        history_fn = getattr(self.journal, "list_session_history", None)
+        history = (
+            await history_fn(session_id)
+            if callable(history_fn)
+            else await self.journal.list_messages(session_id)
+        )
+        history_tokens = estimate_tokens(history)
+        uncompacted_turns = len(history)
+
+        latest_run = await self.latest_run_for_session(session_id)
+        inflight_tokens = 0
+        last_provider_prompt_tokens: int | None = None
+        if latest_run is not None:
+            if latest_run.status in (
+                "queued",
+                "running",
+                "awaiting_approval",
+                "awaiting_background_job",
+            ):
+                run_msgs = await self.journal.list_messages(latest_run.id)
+                inflight_msgs = [
+                    m
+                    for m in run_msgs
+                    if m.role == "tool" or (m.role == "assistant" and bool(m.tool_calls))
+                ]
+                inflight_tokens = estimate_tokens(inflight_msgs)
+
+            usage_map = dict(latest_run.token_usage or {})
+            if "last_prompt" in usage_map and int(usage_map["last_prompt"]) > 0:
+                last_provider_prompt_tokens = int(usage_map["last_prompt"])
+            else:
+                steps = await self.journal.list_steps(latest_run.id)
+                for step in reversed(steps):
+                    if step.event_type == "thought":
+                        raw_pt = step.payload.get("prompt_tokens")
+                        if isinstance(raw_pt, (int, float)) and int(raw_pt) > 0:
+                            last_provider_prompt_tokens = int(raw_pt)
+                            break
+
+        estimated_tokens = (
+            system_prompt_tokens
+            + tool_schemas_tokens
+            + rolling_summary_tokens
+            + history_tokens
+            + inflight_tokens
+        )
+        context_limit = int(getattr(self.settings, "CONTEXT_TOKEN_LIMIT", 64_000))
+        compaction_threshold = int(context_limit * 0.7)
+        configured_model = (
+            getattr(self.settings, "REASONING_LLM_MODEL", "") or config.model
+        )
+
+        return ContextUsageResponse(
+            session_id=session_id,
+            model=configured_model,
+            context_limit_tokens=context_limit,
+            compaction_threshold_tokens=compaction_threshold,
+            estimated_tokens=estimated_tokens,
+            system_prompt_tokens=system_prompt_tokens,
+            tool_schemas_tokens=tool_schemas_tokens,
+            tool_count=len(schemas),
+            history_tokens=history_tokens + inflight_tokens,
+            rolling_summary_tokens=rolling_summary_tokens,
+            uncompacted_turns=uncompacted_turns,
+            last_provider_prompt_tokens=last_provider_prompt_tokens,
+            last_run_id=latest_run.id if latest_run is not None else None,
+            last_run_status=latest_run.status if latest_run is not None else None,
+            last_run_at=latest_run.started_at if latest_run is not None else None,
         )
 
     async def _sync_card_status(self, card_id: UUID | None, status: str) -> None:
