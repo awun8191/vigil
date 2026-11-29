@@ -144,10 +144,10 @@ HUMAN_TOOLS: tuple[Tool, ...] = (
     Tool.define(
         name="ask_user",
         description=(
-            "Ask the user one or more structured questions (supports stacked multiple-choice "
-            "questions via `questions` with `options`, `multi_select`, and `allow_other`). "
-            "Use this during brainstorming or before ambiguous actions. The run pauses until "
-            "the user submits their answers."
+            "Ask the user structured questions (supports stacked multiple-choice via `questions` with "
+            "`options`, `multi_select`, and `allow_other=True`). Invoke at most once per topic for initial "
+            "divergent choices; never re-ask already answered questions, and ask follow-ups as plain text in chat. "
+            "The run pauses until the user submits their answers."
         ),
         level="external",
         args_model=AskUserArgs,

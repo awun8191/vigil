@@ -9,11 +9,11 @@ export type BubbleVariant = 'user' | 'assistant' | 'default' | 'muted';
  * corner. The asymmetry is the only directional cue, so the palette stays calm.
  */
 const variants: Record<BubbleVariant, string> = {
-  user: 'bubble-user rounded-[20px] rounded-br-[7px]',
-  assistant: 'bubble-assistant rounded-[20px] rounded-bl-[7px]',
-  default: 'bubble-user rounded-[20px] rounded-br-[7px]',
+  user: 'bubble-user rounded-[22px] rounded-br-[8px]',
+  assistant: 'bubble-assistant rounded-[22px] rounded-bl-[8px]',
+  default: 'bubble-user rounded-[22px] rounded-br-[8px]',
   muted:
-    'rounded-[18px] rounded-tl-[6px] border border-[var(--border)] bg-[var(--panel-inset)]',
+    'rounded-[20px] rounded-tl-[8px] border border-[var(--border)] bg-[var(--panel-inset)]',
 };
 
 interface BubbleProps extends HTMLAttributes<HTMLDivElement> {
@@ -26,7 +26,7 @@ export function Bubble({ variant = 'user', className, children, ...props }: Bubb
     <div
       className={cn(
         variants[variant],
-        'min-w-0 max-w-full px-4 py-3 text-[14.5px] leading-[1.68] text-[var(--text)]',
+        'min-w-0 max-w-full px-4 py-3 text-[14px] leading-[1.6] text-[var(--text)]',
         className,
       )}
       {...props}

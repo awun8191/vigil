@@ -53,7 +53,7 @@ function MiniPill({ card, open }: { card: DemoCard; open: boolean }) {
       animate={{ opacity: 1, y: 0, scale: 1 }}
       exit={{ opacity: 0, y: -8, scale: 0.97 }}
       transition={pillSpring}
-      className="card rounded-[14px]"
+      className="hark-card rounded-[20px]"
     >
       <div className="flex items-center gap-3 px-4 py-3">
         <SourceAvatar size={30} source={source} />
@@ -90,8 +90,8 @@ function MiniPill({ card, open }: { card: DemoCard; open: boolean }) {
                       key={action.label}
                       className={
                         action.primary
-                          ? 'inline-flex h-7 items-center rounded-[8px] bg-[var(--text)] px-2.5 text-[11px] font-medium text-[var(--bg-from)]'
-                          : 'inline-flex h-7 items-center rounded-[8px] border border-[var(--border)] px-2.5 text-[11px] font-medium text-[var(--text-muted)]'
+                          ? 'inline-flex h-7 items-center rounded-full bg-[var(--btn-primary-bg)] px-3 text-[11px] font-semibold text-[var(--btn-primary-ink)]'
+                          : 'inline-flex h-7 items-center rounded-full bg-[var(--panel-inset-strong)] px-3 text-[11px] font-medium text-[var(--text-muted)]'
                       }
                     >
                       {action.label}

@@ -8,12 +8,9 @@ import {
   List,
   ListOrdered,
   Loader2,
-  Mail,
   Maximize2,
   Minimize2,
-  Pencil,
   Quote,
-  Send,
   X,
 } from 'lucide-react';
 import { MarkdownContent } from '@/components/chat/MarkdownContent';
@@ -181,20 +178,16 @@ export function HarkEmailCard({
 
   return (
     <div className={`my-2.5 w-full ${expanded ? 'max-w-4xl' : 'max-w-2xl'}`}>
-      <div className="hark-card overflow-hidden rounded-[22px] p-4 sm:p-5">
+      <div className="hark-card overflow-hidden rounded-[24px] p-5">
         {/* Card Header */}
-        <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] pb-3">
+        <div className="flex items-center justify-between gap-2 pb-3">
           <div className="flex min-w-0 items-center gap-2">
-            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--panel-inset)] text-[var(--text)]">
-              <Mail size={14} strokeWidth={1.8} />
-            </span>
-            <span className="truncate text-[13.5px] font-semibold text-[var(--text)]">
+            <span className="truncate text-[14.5px] font-semibold tracking-[-0.01em] text-[var(--text)]">
               {headerTitle}
             </span>
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
-
             <button
               type="button"
               onClick={() => setExpanded((e) => !e)}
@@ -206,105 +199,104 @@ export function HarkEmailCard({
           </div>
         </div>
 
-        {/* Email Headers (Editable when pending) */}
-        <div className="mt-3 space-y-2 text-[12.5px]">
-          <div className="flex items-center gap-2">
-            <span className="w-14 shrink-0 text-[var(--text-muted)]">To:</span>
-            {isReadOnly || !editing ? (
-              <span className="min-w-0 flex-1 truncate text-[var(--text)]">{toInput || '-'}</span>
-            ) : (
-              <input
-                type="text"
-                value={toInput}
-                onChange={(e) => setToInput(e.target.value)}
-                placeholder="recipient@example.com"
-                className="min-w-0 flex-1 rounded-[9px] border border-[var(--border)] bg-[var(--surface-solid)] px-2.5 py-1 text-[12.5px] text-[var(--text)] outline-none focus:border-[var(--text)]"
-              />
-            )}
-            {!isReadOnly && editing && !showCc ? (
-              <button
-                type="button"
-                onClick={() => setShowCc(true)}
-                className="shrink-0 text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text)]"
-              >
-                + Cc
-              </button>
-            ) : null}
-          </div>
-
-          {showCc ? (
+        {/* Inset Preview Container (Kite D02 / 00h) */}
+        <div className="rounded-[16px] bg-[var(--panel-inset-strong)] p-4">
+          <div className="space-y-1.5 text-[12.5px]">
             <div className="flex items-center gap-2">
-              <span className="w-14 shrink-0 text-[var(--text-muted)]">Cc:</span>
+              <span className="w-12 shrink-0 text-[var(--text-muted)]">To</span>
               {isReadOnly || !editing ? (
-                <span className="min-w-0 flex-1 truncate text-[var(--text)]">{ccInput || '-'}</span>
+                <span className="min-w-0 flex-1 truncate font-medium text-[var(--text)]">{toInput || '-'}</span>
               ) : (
                 <input
                   type="text"
-                  value={ccInput}
-                  onChange={(e) => setCcInput(e.target.value)}
-                  placeholder="cc@example.com"
+                  value={toInput}
+                  onChange={(e) => setToInput(e.target.value)}
+                  placeholder="recipient@example.com"
                   className="min-w-0 flex-1 rounded-[9px] border border-[var(--border)] bg-[var(--surface-solid)] px-2.5 py-1 text-[12.5px] text-[var(--text)] outline-none focus:border-[var(--text)]"
                 />
               )}
+              {!isReadOnly && editing && !showCc ? (
+                <button
+                  type="button"
+                  onClick={() => setShowCc(true)}
+                  className="shrink-0 text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text)]"
+                >
+                  + Cc
+                </button>
+              ) : null}
             </div>
-          ) : null}
 
-          <div className="flex items-center gap-2">
-            <span className="w-14 shrink-0 text-[var(--text-muted)]">Subject:</span>
-            {isReadOnly || !editing ? (
-              <span className="min-w-0 flex-1 font-medium text-[var(--text)]">{subjectInput || '-'}</span>
+            {showCc ? (
+              <div className="flex items-center gap-2">
+                <span className="w-12 shrink-0 text-[var(--text-muted)]">Cc</span>
+                {isReadOnly || !editing ? (
+                  <span className="min-w-0 flex-1 truncate text-[var(--text)]">{ccInput || '-'}</span>
+                ) : (
+                  <input
+                    type="text"
+                    value={ccInput}
+                    onChange={(e) => setCcInput(e.target.value)}
+                    placeholder="cc@example.com"
+                    className="min-w-0 flex-1 rounded-[9px] border border-[var(--border)] bg-[var(--surface-solid)] px-2.5 py-1 text-[12.5px] text-[var(--text)] outline-none focus:border-[var(--text)]"
+                  />
+                )}
+              </div>
+            ) : null}
+
+            <div className="flex items-center gap-2">
+              <span className="w-12 shrink-0 text-[var(--text-muted)]">Subject</span>
+              {isReadOnly || !editing ? (
+                <span className="min-w-0 flex-1 font-medium text-[var(--text)]">{subjectInput || '-'}</span>
+              ) : (
+                <input
+                  type="text"
+                  value={subjectInput}
+                  onChange={(e) => setSubjectInput(e.target.value)}
+                  placeholder="Subject line"
+                  className="min-w-0 flex-1 rounded-[9px] border border-[var(--border)] bg-[var(--surface-solid)] px-2.5 py-1 text-[12.5px] font-medium text-[var(--text)] outline-none focus:border-[var(--text)]"
+                />
+              )}
+            </div>
+          </div>
+
+          <div className="mt-3 border-t border-[var(--border)] pt-3">
+            {!isReadOnly && editing ? (
+              <>
+                <div className="mb-2 flex flex-wrap items-center gap-1">
+                  {[
+                    { icon: Bold, label: 'Bold', fn: () => applyFormat('**', '**', 'bold text') },
+                    { icon: Italic, label: 'Italic', fn: () => applyFormat('*', '*', 'italic text') },
+                    { icon: List, label: 'Bullet List', fn: () => applyFormat('\n- ', '', 'list item') },
+                    { icon: ListOrdered, label: 'Numbered List', fn: () => applyFormat('\n1. ', '', 'item') },
+                    { icon: Quote, label: 'Quote', fn: () => applyFormat('\n> ', '', 'quoted text') },
+                    { icon: Link2, label: 'Link', fn: () => applyFormat('[', '](https://example.com)', 'link text') },
+                    { icon: Code, label: 'Code', fn: () => applyFormat('`', '`', 'code') },
+                  ].map(({ icon: Icon, label, fn }) => (
+                    <button
+                      key={label}
+                      type="button"
+                      title={label}
+                      aria-label={label}
+                      onClick={fn}
+                      className="flex h-7 w-7 items-center justify-center rounded-[7px] text-[var(--text-muted)] transition-colors hover:bg-[var(--panel-inset)] hover:text-[var(--text)]"
+                    >
+                      <Icon size={13} strokeWidth={1.8} />
+                    </button>
+                  ))}
+                </div>
+                <textarea
+                  ref={textareaRef}
+                  value={bodyInput}
+                  onChange={(e) => setBodyInput(e.target.value)}
+                  rows={expanded ? 12 : 7}
+                  className="scroll-soft w-full resize-y bg-transparent text-[13px] leading-relaxed text-[var(--text)] outline-none"
+                  placeholder="Write your email in rich Markdown..."
+                />
+              </>
             ) : (
-              <input
-                type="text"
-                value={subjectInput}
-                onChange={(e) => setSubjectInput(e.target.value)}
-                placeholder="Subject line"
-                className="min-w-0 flex-1 rounded-[9px] border border-[var(--border)] bg-[var(--surface-solid)] px-2.5 py-1 text-[12.5px] font-medium text-[var(--text)] outline-none focus:border-[var(--text)]"
-              />
+              <MarkdownContent content={bodyInput || '_Empty message body_'} className="text-[13px] text-[var(--text-secondary)]" />
             )}
           </div>
-        </div>
-
-        {/* Rich Formatting Toolbar + Body */}
-        <div className="mt-3.5 overflow-hidden rounded-[14px] border border-[var(--border)] bg-[color-mix(in_srgb,var(--text)_3%,transparent)]">
-          {!isReadOnly && editing ? (
-            <>
-              <div className="flex flex-wrap items-center gap-1 border-b border-[var(--border)] bg-[color-mix(in_srgb,var(--text)_3.5%,transparent)] px-2.5 py-1.5">
-                {[
-                  { icon: Bold, label: 'Bold', fn: () => applyFormat('**', '**', 'bold text') },
-                  { icon: Italic, label: 'Italic', fn: () => applyFormat('*', '*', 'italic text') },
-                  { icon: List, label: 'Bullet List', fn: () => applyFormat('\n- ', '', 'list item') },
-                  { icon: ListOrdered, label: 'Numbered List', fn: () => applyFormat('\n1. ', '', 'item') },
-                  { icon: Quote, label: 'Quote', fn: () => applyFormat('\n> ', '', 'quoted text') },
-                  { icon: Link2, label: 'Link', fn: () => applyFormat('[', '](https://example.com)', 'link text') },
-                  { icon: Code, label: 'Code', fn: () => applyFormat('`', '`', 'code') },
-                ].map(({ icon: Icon, label, fn }) => (
-                  <button
-                    key={label}
-                    type="button"
-                    title={label}
-                    aria-label={label}
-                    onClick={fn}
-                    className="flex h-7 w-7 items-center justify-center rounded-[7px] text-[var(--text-muted)] transition-colors hover:bg-[var(--panel-inset)] hover:text-[var(--text)]"
-                  >
-                    <Icon size={13} strokeWidth={1.8} />
-                  </button>
-                ))}
-              </div>
-              <textarea
-                ref={textareaRef}
-                value={bodyInput}
-                onChange={(e) => setBodyInput(e.target.value)}
-                rows={expanded ? 12 : 7}
-                className="scroll-soft w-full resize-y bg-transparent p-3.5 text-[13px] leading-relaxed text-[var(--text)] outline-none"
-                placeholder="Write your email in rich Markdown..."
-              />
-            </>
-          ) : (
-            <div className="p-3.5">
-              <MarkdownContent content={bodyInput || '_Empty message body_'} />
-            </div>
-          )}
         </div>
 
         {/* Steering Input (Request Changes) */}
@@ -315,7 +307,7 @@ export function HarkEmailCard({
               value={steeringNote}
               onChange={(e) => setSteeringNote(e.target.value)}
               placeholder="Tell Vigil what to change (e.g. 'Make it shorter and remove Cc')..."
-              className="min-w-0 flex-1 rounded-full border border-[var(--border-strong)] bg-[var(--surface-solid)] px-3.5 py-2 text-[12.5px] text-[var(--text)] outline-none focus:border-[var(--text)]"
+              className="min-w-0 flex-1 rounded-full border border-[var(--border-strong)] bg-[var(--panel-inset-strong)] px-4 py-2 text-[12.5px] text-[var(--text)] outline-none focus:border-[var(--text)]"
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && steeringNote.trim()) {
                   handleReject(steeringNote);
@@ -336,61 +328,57 @@ export function HarkEmailCard({
         {/* Footer Actions */}
         {mode === 'approval' ? (
           <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5">
-            <span className="text-[11.5px] text-[var(--text-muted)]">
-              {status === 'approved' ? (
-                <span className="inline-flex items-center gap-1 font-medium text-emerald-500">
-                  <Check size={13} strokeWidth={2} /> Email sent
-                </span>
-              ) : status === 'rejected' ? (
-                <span className="inline-flex items-center gap-1 font-medium text-rose-500">
-                  <X size={13} strokeWidth={2} /> Cancelled / revision requested
-                </span>
-              ) : (
-                'Edit recipients or rich formatting before sending'
-              )}
-            </span>
-
             {status === 'pending' ? (
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex w-full flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => handleReject('User cancelled sending this email.')}
-                  disabled={isPending || !effectiveId}
-                  className="flex h-9 items-center gap-1.5 rounded-full border border-[var(--border-strong)] px-3.5 text-[12px] font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text)] disabled:opacity-50"
+                  onClick={handleSendApproval}
+                  disabled={isPending || !effectiveId || !toInput.trim()}
+                  className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-full bg-[var(--btn-primary-bg)] px-5 text-[13px] font-semibold text-[var(--btn-primary-ink)] transition-transform hover:scale-[1.01] active:scale-[0.98] disabled:opacity-50"
                 >
-                  <X size={13} strokeWidth={2} />
-                  Cancel
+                  {isPending && localDecision === 'approved' ? (
+                    <Loader2 size={13} className="animate-spin" />
+                  ) : (
+                    <Check size={14} strokeWidth={2} />
+                  )}
+                  Approve &amp; Send
                 </button>
                 <button
                   type="button"
                   onClick={() => setSteeringOpen((v) => !v)}
                   disabled={isPending || !effectiveId}
-                  className="flex h-9 items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--surface-solid)] px-3.5 text-[12px] font-semibold text-[var(--text)] transition-colors hover:bg-[var(--panel-inset)] disabled:opacity-50"
+                  className="flex h-10 items-center justify-center gap-1.5 rounded-full bg-[var(--verb-pill-secondary-bg)] px-4 text-[13px] font-medium text-[var(--verb-pill-secondary-text)] transition-colors hover:bg-[var(--verb-pill-secondary-hover-bg)] disabled:opacity-50"
                 >
-                  <Pencil size={12} strokeWidth={1.8} />
-                  Request Changes
+                  Edit Draft
                 </button>
                 <button
                   type="button"
-                  onClick={handleSendApproval}
-                  disabled={isPending || !effectiveId || !toInput.trim()}
-                  className="flex h-9 items-center gap-1.5 rounded-full bg-[var(--btn-primary-bg)] px-4 text-[12.5px] font-semibold text-[var(--btn-primary-ink)] transition-transform hover:scale-[1.03] active:scale-95 disabled:opacity-50"
+                  onClick={() => handleReject('User cancelled sending this email.')}
+                  disabled={isPending || !effectiveId}
+                  className="flex h-10 items-center justify-center gap-1.5 rounded-full bg-[var(--verb-pill-secondary-bg)] px-4 text-[13px] font-medium text-[var(--verb-pill-secondary-text)] transition-colors hover:bg-[var(--verb-pill-secondary-hover-bg)] disabled:opacity-50"
                 >
-                  {isPending && localDecision === 'approved' ? (
-                    <Loader2 size={13} className="animate-spin" />
-                  ) : (
-                    <Send size={13} strokeWidth={2} />
-                  )}
-                  Send Email
+                  Deny
                 </button>
               </div>
-            ) : null}
+            ) : (
+              <span className="text-[12px] font-medium text-[var(--text-muted)]">
+                {status === 'approved' ? (
+                  <span className="inline-flex items-center gap-1.5 text-[var(--text)]">
+                    <Check size={13} strokeWidth={2} /> Email sent
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 text-[var(--signal-vermilion)]">
+                    <X size={13} strokeWidth={2} /> Cancelled / revision requested
+                  </span>
+                )}
+              </span>
+            )}
           </div>
         ) : null}
       </div>
 
       {promptQuestion ? (
-        <div className="hark-card mt-2.5 rounded-xl p-3 text-[13px] leading-relaxed text-[var(--text-secondary)]">
+        <div className="hark-card mt-2.5 rounded-[20px] p-3.5 text-[13px] leading-relaxed text-[var(--text-secondary)]">
           {promptQuestion}
         </div>
       ) : null}

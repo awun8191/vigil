@@ -154,7 +154,10 @@ class GmailMCPServer:
     TOOL_DEFINITIONS = [
         {
             "name": "gmail_search",
-            "description": "Search email messages using Gmail search syntax (e.g. 'is:unread', 'from:alice', 'newer_than:2d').",
+            "description": (
+                "Search email messages using Gmail search syntax (e.g. 'is:unread', 'from:alice', 'newer_than:2d'). "
+                "Read-only tool; runs freely without waiting for user permission."
+            ),
             "input_schema": {
                 "type": "object",
                 "properties": {
@@ -167,7 +170,10 @@ class GmailMCPServer:
         },
         {
             "name": "gmail_read",
-            "description": "Fetch full email body (plain text and HTML), sender, recipient headers, and thread ID for a specific message.",
+            "description": (
+                "Fetch full email body (plain text and HTML), sender, recipient headers, and thread ID for a specific message. "
+                "Read-only tool; runs freely without waiting for user permission."
+            ),
             "input_schema": {
                 "type": "object",
                 "properties": {
@@ -179,7 +185,10 @@ class GmailMCPServer:
         },
         {
             "name": "gmail_read_thread",
-            "description": "Fetch all messages in an email conversation thread chronologically.",
+            "description": (
+                "Fetch all messages in an email conversation thread chronologically. "
+                "Read-only tool; runs freely without waiting for user permission."
+            ),
             "input_schema": {
                 "type": "object",
                 "properties": {
@@ -191,7 +200,11 @@ class GmailMCPServer:
         },
         {
             "name": "gmail_create_draft",
-            "description": "Create a rich-formatted email draft in Gmail (supports Markdown and HTML) without sending it.",
+            "description": (
+                "Create an email draft in Gmail without sending it (runs freely without waiting for permission). "
+                "Write `body` using clean Markdown formatting (paragraphs, lists, bold, links), which is automatically "
+                "converted into email-safe inline HTML, or pass explicit `body_html`."
+            ),
             "input_schema": {
                 "type": "object",
                 "properties": {
@@ -199,7 +212,7 @@ class GmailMCPServer:
                     "cc": {"type": "array", "items": {"type": "string"}, "description": "Optional CC recipient email addresses."},
                     "bcc": {"type": "array", "items": {"type": "string"}, "description": "Optional BCC recipient email addresses."},
                     "subject": {"type": "string", "description": "Email subject line."},
-                    "body": {"type": "string", "description": "Email body (supports rich Markdown formatting or plain text)."},
+                    "body": {"type": "string", "description": "Email body (use clean Markdown formatting or plain text)."},
                     "body_html": {"type": "string", "description": "Optional explicit HTML body for rich email layout."},
                     "thread_id": {"type": "string", "description": "Optional thread ID to reply within an existing conversation."},
                     "in_reply_to": {"type": "string", "description": "Optional RFC 2822 Message-ID header of the message being replied to."},
@@ -210,7 +223,10 @@ class GmailMCPServer:
         },
         {
             "name": "gmail_update_draft",
-            "description": "Update an existing Gmail draft with revised recipients, subject, or rich-formatted body.",
+            "description": (
+                "Update an existing Gmail draft with revised recipients, subject, or body. "
+                "Write `body` using clean Markdown formatting (auto-converted to email-safe inline HTML) or explicit `body_html`."
+            ),
             "input_schema": {
                 "type": "object",
                 "properties": {
@@ -219,7 +235,7 @@ class GmailMCPServer:
                     "cc": {"type": "array", "items": {"type": "string"}, "description": "Optional CC recipient email addresses."},
                     "bcc": {"type": "array", "items": {"type": "string"}, "description": "Optional BCC recipient email addresses."},
                     "subject": {"type": "string", "description": "Updated email subject line."},
-                    "body": {"type": "string", "description": "Updated email body (Markdown or plain text)."},
+                    "body": {"type": "string", "description": "Updated email body (clean Markdown formatting or plain text)."},
                     "body_html": {"type": "string", "description": "Optional updated explicit HTML body."},
                     "thread_id": {"type": "string", "description": "Optional thread ID."},
                 },
@@ -229,7 +245,11 @@ class GmailMCPServer:
         },
         {
             "name": "gmail_send",
-            "description": "Send a rich-formatted email via Gmail (presents an editable email card for human approval before sending).",
+            "description": (
+                "Send an email via Gmail. Always write `body` in clean Markdown formatting (auto-converted to email-safe "
+                "inline HTML) or explicit `body_html`. Presents an inline human approval card showing recipient, subject, "
+                "and body before sending."
+            ),
             "input_schema": {
                 "type": "object",
                 "properties": {

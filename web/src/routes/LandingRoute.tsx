@@ -20,7 +20,6 @@ import {
 } from 'lucide-react';
 import type { ComponentType, ReactNode } from 'react';
 import { HeroMockup } from '@/components/landing/HeroMockup';
-import { VigilSpark } from '@/components/chat/MessageItem';
 
 const bounce = { type: 'spring' as const, stiffness: 260, damping: 17 };
 const rise = { type: 'spring' as const, stiffness: 140, damping: 20 };
@@ -93,16 +92,17 @@ function LandingNav() {
       initial={{ opacity: 0, y: -16 }}
       animate={{ opacity: 1, y: 0 }}
       transition={rise}
-      className="fixed inset-x-0 top-0 z-40 border-b border-[var(--border)] bg-[color-mix(in_srgb,var(--bg-from)_85%,transparent)] backdrop-blur-xl"
+      className="fixed inset-x-0 top-0 z-40 px-4 py-4 sm:px-6"
     >
-      <div className="mx-auto flex h-14 w-full max-w-5xl items-center px-6">
-        <span className="flex items-center gap-2">
-          <span className="text-[15px] font-semibold tracking-heading">Vigil</span>
-          <span className="flex items-center text-[var(--accent)]" aria-hidden="true">
-            <VigilSpark className="h-4 w-4" />
-          </span>
+      <div className="chrome-pill mx-auto flex h-13 w-full max-w-5xl items-center rounded-full px-5">
+        <span
+          className="flex items-baseline gap-1"
+          style={{ fontFamily: 'var(--font-serif)' }}
+        >
+          <span className="text-[20px] font-medium text-[var(--text)]">vigil</span>
+          <span className="text-[19px] font-normal italic text-[var(--text-muted)]">agent</span>
         </span>
-        <nav aria-label="Site" className="ml-6 hidden items-center gap-5 md:flex">
+        <nav aria-label="Site" className="ml-8 hidden items-center gap-6 md:flex">
           {NAV_LINKS.map(([label, href]) => (
             <a
               key={href}
@@ -113,16 +113,16 @@ function LandingNav() {
             </a>
           ))}
         </nav>
-        <div className="ml-auto flex items-center gap-2.5">
+        <div className="ml-auto flex items-center gap-2">
           <Link
             to="/pair"
-            className="hidden h-9 items-center rounded-[8px] border border-[var(--border)] px-3 text-[13px] font-medium text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text)] sm:inline-flex"
+            className="hidden h-9 items-center rounded-full px-3.5 text-[13px] font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text)] sm:inline-flex"
           >
             Log in
           </Link>
           <Link
             to="/pair"
-            className="inline-flex h-9 items-center gap-1.5 rounded-[8px] bg-[var(--text)] px-3.5 text-[13px] font-medium text-[var(--bg-from)] transition-opacity hover:opacity-85"
+            className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[var(--btn-primary-bg)] px-4 text-[13px] font-semibold text-[var(--btn-primary-ink)] transition-transform hover:scale-[1.02]"
           >
             Pair a device
             <ArrowRight size={14} strokeWidth={1.75} />
@@ -195,7 +195,10 @@ function RotatingHeadline({ phrases }: { phrases: string[] }) {
 function Hero() {
   return (
     <section className="relative pt-32 text-center md:pt-40">
-      <h1 className="mx-auto max-w-5xl text-center text-[clamp(2.8rem,7.5vw,5.6rem)] font-semibold leading-[1.05] tracking-[-0.035em]">
+      <h1
+        className="mx-auto max-w-5xl text-center text-[clamp(2.8rem,7.2vw,5.2rem)] font-normal leading-[1.06] tracking-[-0.03em]"
+        style={{ fontFamily: 'var(--font-serif)' }}
+      >
         <RotatingHeadline phrases={HEADLINE_PHRASES} />
       </h1>
 
@@ -203,7 +206,7 @@ function Hero() {
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ ...rise, delay: 1.15 }}
-        className="mx-auto mt-6 max-w-[520px] px-6 text-[15px] leading-relaxed text-[var(--text-muted)] md:text-[16px]"
+        className="mx-auto mt-6 max-w-[520px] px-6 text-[15px] leading-relaxed text-[var(--text-secondary)] md:text-[16px]"
       >
         Vigil reads the signals your accounts give off, watches for the things you asked it to care
         about, and only speaks up when something needs you.
@@ -217,14 +220,14 @@ function Hero() {
       >
         <Link
           to="/pair"
-          className="inline-flex h-11 items-center gap-2 rounded-[10px] bg-[var(--text)] px-5 text-[14px] font-medium text-[var(--bg-from)] transition-opacity hover:opacity-85"
+          className="inline-flex h-11 items-center gap-2 rounded-full bg-[var(--btn-primary-bg)] px-6 text-[14px] font-semibold text-[var(--btn-primary-ink)] transition-transform hover:scale-[1.02]"
         >
           Pair a device
           <ArrowRight size={15} strokeWidth={1.75} />
         </Link>
         <a
           href="#how"
-          className="inline-flex h-11 items-center rounded-[10px] border border-[var(--border)] px-5 text-[14px] font-medium text-[var(--text)] transition-colors hover:border-[var(--border-strong)]"
+          className="chrome-pill inline-flex h-11 items-center rounded-full px-6 text-[14px] font-medium text-[var(--text)] transition-colors hover:border-[var(--border-strong)]"
         >
           How it works
         </a>
@@ -271,8 +274,8 @@ function HowItWorks() {
       <div className="mt-10 grid gap-4 md:grid-cols-3">
         {STEPS.map((step, index) => (
           <Reveal key={step.title} delay={index * 0.12}>
-            <motion.div whileHover={{ y: -4 }} className="card h-full rounded-[16px] p-6">
-              <span className="grid h-10 w-10 place-items-center rounded-full bg-[color-mix(in_srgb,var(--text)_8%,transparent)] text-[var(--text)]">
+            <motion.div whileHover={{ y: -4 }} className="hark-card h-full rounded-[26px] p-6">
+              <span className="grid h-10 w-10 place-items-center rounded-full bg-[var(--panel-inset-strong)] text-[var(--text)]">
                 <step.icon size={18} strokeWidth={1.5} />
               </span>
               <h3 className="mt-4 text-[17px] font-semibold tracking-[-0.01em]">
@@ -335,8 +338,8 @@ function WhatItWatches() {
       <div className="mt-10 grid gap-4 sm:grid-cols-2">
         {WATCHED.map((item, index) => (
           <Reveal key={item.title} delay={index * 0.1}>
-            <div className="card flex h-full items-start gap-4 rounded-[16px] p-6">
-              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[color-mix(in_srgb,var(--text)_8%,transparent)] text-[var(--text)]">
+            <div className="hark-card flex h-full items-start gap-4 rounded-[26px] p-6">
+              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[var(--panel-inset-strong)] text-[var(--text)]">
                 <item.icon size={18} strokeWidth={1.5} />
               </span>
               <div className="min-w-0">
@@ -442,8 +445,11 @@ function FinalCta() {
   return (
     <section className="pt-28 md:pt-36">
       <Reveal>
-        <div className="card relative overflow-hidden rounded-[20px] px-6 py-14 text-center md:py-16">
-          <h2 className="mx-auto max-w-2xl text-[clamp(1.9rem,4.5vw,2.8rem)] font-semibold leading-tight tracking-[-0.02em]">
+        <div className="hark-card relative overflow-hidden rounded-[28px] px-6 py-14 text-center md:py-16">
+          <h2
+            className="mx-auto max-w-2xl text-[clamp(1.9rem,4.5vw,2.8rem)] font-normal leading-tight tracking-[-0.02em]"
+            style={{ fontFamily: 'var(--font-serif)' }}
+          >
             Let it take the night shift.
           </h2>
           <p className="mx-auto mt-4 max-w-md text-[15px] leading-relaxed text-[var(--text-muted)]">
@@ -459,7 +465,7 @@ function FinalCta() {
           >
             <Link
               to="/pair"
-              className="inline-flex h-12 items-center gap-2 rounded-[10px] bg-[var(--text)] px-6 text-[15px] font-medium text-[var(--bg-from)] transition-opacity hover:opacity-85"
+              className="inline-flex h-12 items-center gap-2 rounded-full bg-[var(--btn-primary-bg)] px-7 text-[15px] font-semibold text-[var(--btn-primary-ink)] transition-transform hover:scale-[1.02]"
             >
               Pair a device
               <ArrowRight size={16} strokeWidth={1.75} />

@@ -133,6 +133,7 @@ export function useAgentChat(
   const cancelRunMutation = useCancelRun();
 
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
+  const [sendingRun, setSendingRun] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lastPrompt, setLastPrompt] = useState<string | null>(null);
   const [finalisedRunId, setFinalisedRunId] = useState<string | null>(null);
@@ -186,9 +187,9 @@ export function useAgentChat(
   }, [sessionId, queryClient]);
 
   const streaming =
-    activeRunId !== null &&
-    run !== null &&
-    !['completed', 'failed'].includes(run.status);
+    sendingRun ||
+    (activeRunId !== null &&
+      (run === null || !['completed', 'failed'].includes(run.status)));
   const awaitingApproval = run?.status === 'awaiting_approval';
 
   // Swallow a stale reader's writes into a different session.
@@ -200,6 +201,7 @@ export function useAgentChat(
       sessionIdRef.current = sessionId;
       if (prev !== null) {
         setActiveRunId(null);
+        setSendingRun(false);
         setFinalisedRunId(null);
         setError(null);
         setLastPrompt(null);
@@ -291,128 +293,133 @@ export function useAgentChat(
       let target = overrideSessionId ?? sessionIdRef.current;
       if (!trimmed && attachedFiles.length === 0) return;
 
-      if (!target) {
-        try {
-          const primary = await api.getPrimarySession();
-          target = primary.session_id;
-          sessionIdRef.current = target;
-          queryClient.setQueryData(PRIMARY_SESSION_KEY, primary);
-        } catch (cause) {
-          setError(userMessageOf(cause));
-          return;
-        }
-      } else if (sessionIdRef.current !== target) {
-        sessionIdRef.current = target;
-      }
-
-      let configId = defaultConfig.data?.id;
-      if (!configId) {
-        try {
-          const cfg = await api.getDefaultAgentConfig();
-          configId = cfg.id;
-        } catch (cause) {
-          setError(userMessageOf(cause));
-          return;
-        }
-      }
-
-      const optimisticAttachments: RunAttachmentItem[] = attachedFiles.map((f) => ({
-        name: f.name,
-        workspace_path: `/workspace/${f.name}`,
-        content_type: f.type || 'application/octet-stream',
-        size_bytes: f.size,
-      }));
-
-      const displayPrompt =
-        trimmed ||
-        (attachedFiles.length === 1
-          ? `Attached ${attachedFiles[0]?.name ?? 'file'}`
-          : `Attached ${attachedFiles.length} files`);
-
-      const localId = `local-user-${Date.now()}`;
-      optimisticIdRef.current = localId;
-      setLastPrompt(displayPrompt);
-      setError(null);
-      queryClient.setQueryData<StreamMessage[]>(messagesKey(target), (current) => {
-        const optimistic: StreamMessage = {
-          id: localId,
-          session_id: target!,
-          role: 'user',
-          content: trimmed,
-          created_at: new Date().toISOString(),
-          local_state: 'sending',
-          ...(optimisticAttachments.length > 0
-            ? { attachments: optimisticAttachments }
-            : {}),
-        };
-        return current ? [...current, optimistic] : [optimistic];
-      });
-
+      setSendingRun(true);
       try {
-        let uploadedAttachments: RunAttachmentItem[] = [];
-        if (attachedFiles.length > 0) {
-          const uploadRes = await api.uploadRunFiles(attachedFiles, {
-            sessionId: target,
-            projectId,
-          });
-          uploadedAttachments = uploadRes.files;
-          if (projectId) {
-            void queryClient.invalidateQueries({
-              queryKey: projectDetailKey(projectId),
-            });
+        if (!target) {
+          try {
+            const primary = await api.getPrimarySession();
+            target = primary.session_id;
+            sessionIdRef.current = target;
+            queryClient.setQueryData(PRIMARY_SESSION_KEY, primary);
+          } catch (cause) {
+            setError(userMessageOf(cause));
+            return;
+          }
+        } else if (sessionIdRef.current !== target) {
+          sessionIdRef.current = target;
+        }
+
+        let configId = defaultConfig.data?.id;
+        if (!configId) {
+          try {
+            const cfg = await api.getDefaultAgentConfig();
+            configId = cfg.id;
+          } catch (cause) {
+            setError(userMessageOf(cause));
+            return;
           }
         }
 
-        const run = await api.createRun(
-          {
-            config_id: configId,
-            session_id: target,
-            initial_prompt: trimmed || null,
-            project_id: projectId ?? null,
-            ...(uploadedAttachments.length > 0
-              ? { attachments: uploadedAttachments }
+        const optimisticAttachments: RunAttachmentItem[] = attachedFiles.map((f) => ({
+          name: f.name,
+          workspace_path: `/workspace/${f.name}`,
+          content_type: f.type || 'application/octet-stream',
+          size_bytes: f.size,
+        }));
+
+        const displayPrompt =
+          trimmed ||
+          (attachedFiles.length === 1
+            ? `Attached ${attachedFiles[0]?.name ?? 'file'}`
+            : `Attached ${attachedFiles.length} files`);
+
+        const localId = `local-user-${Date.now()}`;
+        optimisticIdRef.current = localId;
+        setLastPrompt(displayPrompt);
+        setError(null);
+        queryClient.setQueryData<StreamMessage[]>(messagesKey(target), (current) => {
+          const optimistic: StreamMessage = {
+            id: localId,
+            session_id: target!,
+            role: 'user',
+            content: trimmed,
+            created_at: new Date().toISOString(),
+            local_state: 'sending',
+            ...(optimisticAttachments.length > 0
+              ? { attachments: optimisticAttachments }
               : {}),
-          },
-          `chat:send:${target}:${Date.now()}`,
-        );
-        setActiveRunId(run.id);
-        queryClient.setQueryData(runKey(run.id), run);
-        if (target) {
-          queryClient.setQueryData<StreamMessage[]>(messagesKey(target), (current) =>
-            current
-              ? current.map((m) =>
-                  m.id === localId
-                    ? {
-                        ...m,
-                        run_id: run.id,
-                        local_state: undefined,
-                        ...(uploadedAttachments.length > 0
-                          ? { attachments: uploadedAttachments }
-                          : {}),
-                      }
-                    : m,
-                )
-              : current,
+          };
+          return current ? [...current, optimistic] : [optimistic];
+        });
+
+        try {
+          let uploadedAttachments: RunAttachmentItem[] = [];
+          if (attachedFiles.length > 0) {
+            const uploadRes = await api.uploadRunFiles(attachedFiles, {
+              sessionId: target,
+              projectId,
+            });
+            uploadedAttachments = uploadRes.files;
+            if (projectId) {
+              void queryClient.invalidateQueries({
+                queryKey: projectDetailKey(projectId),
+              });
+            }
+          }
+
+          const run = await api.createRun(
+            {
+              config_id: configId,
+              session_id: target,
+              initial_prompt: trimmed || null,
+              project_id: projectId ?? null,
+              ...(uploadedAttachments.length > 0
+                ? { attachments: uploadedAttachments }
+                : {}),
+            },
+            `chat:send:${target}:${Date.now()}`,
           );
+          setActiveRunId(run.id);
+          queryClient.setQueryData(runKey(run.id), run);
+          if (target) {
+            queryClient.setQueryData<StreamMessage[]>(messagesKey(target), (current) =>
+              current
+                ? current.map((m) =>
+                    m.id === localId
+                      ? {
+                          ...m,
+                          run_id: run.id,
+                          local_state: undefined,
+                          ...(uploadedAttachments.length > 0
+                            ? { attachments: uploadedAttachments }
+                            : {}),
+                        }
+                      : m,
+                  )
+                : current,
+            );
+          }
+          if (optimisticIdRef.current) {
+            clearOptimisticFlag(optimisticIdRef.current);
+          }
+        } catch (cause: unknown) {
+          optimisticIdRef.current = null;
+          if (target) {
+            const reason = userMessageOf(cause);
+            queryClient.setQueryData<StreamMessage[]>(messagesKey(target), (current) =>
+              current
+                ? current.map((m) =>
+                    m.id === localId
+                      ? { ...m, local_state: 'failed', failure_class: 'network', failure_reason: reason }
+                      : m,
+                  )
+                : current,
+            );
+          }
+          setError(userMessageOf(cause));
         }
-        if (optimisticIdRef.current) {
-          clearOptimisticFlag(optimisticIdRef.current);
-        }
-      } catch (cause: unknown) {
-        optimisticIdRef.current = null;
-        if (target) {
-          const reason = userMessageOf(cause);
-          queryClient.setQueryData<StreamMessage[]>(messagesKey(target), (current) =>
-            current
-              ? current.map((m) =>
-                  m.id === localId
-                    ? { ...m, local_state: 'failed', failure_class: 'network', failure_reason: reason }
-                    : m,
-                )
-              : current,
-          );
-        }
-        setError(userMessageOf(cause));
+      } finally {
+        setSendingRun(false);
       }
     },
     [defaultConfig.data, queryClient, clearOptimisticFlag, projectId],

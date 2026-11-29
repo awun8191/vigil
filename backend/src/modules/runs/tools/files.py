@@ -730,7 +730,11 @@ async def edit(args: EditArgs, context: ToolContext) -> ToolResult:
 FILE_TOOLS: tuple[Tool, ...] = (
     Tool.define(
         name="read",
-        description="Read a file from the workspace (plain text or auto-extracted document/archive).",
+        description=(
+            "Read source code, .md, .txt, and config files from the workspace (including files listed under "
+            "[Attached Files in /workspace]). For PDF, Office, CSV, JSON, or archives use read_document; "
+            "for images use view_image."
+        ),
         level="local",
         args_model=ReadArgs,
         handler=read,
@@ -738,9 +742,10 @@ FILE_TOOLS: tuple[Tool, ...] = (
     Tool.define(
         name="read_document",
         description=(
-            "Extract text, tables, slides, or metadata from a document, archive, or image "
-            "(.pdf, .docx, .xlsx, .pptx, .csv, .tsv, .json, .zip, .tar.gz, .png, .jpg, .webp, .gif, .svg, .md, .txt) "
-            "in the workspace. Use this for PDF, Word, Excel, PowerPoint, CSV, JSON, archives, and image files."
+            "Extract text, tables, slides, or metadata from a document or archive in /workspace "
+            "(.pdf, .docx, .xlsx, .pptx, .csv, .tsv, .json, .zip, .tar.gz, .md, .txt). "
+            "Use this before answering on attached files with those extensions; use view_image for raster images "
+            "and read for plain source code or config files."
         ),
         level="local",
         args_model=ReadDocumentArgs,
@@ -749,8 +754,8 @@ FILE_TOOLS: tuple[Tool, ...] = (
     Tool.define(
         name="view_image",
         description=(
-            "View an image (.png, .jpg, .jpeg, .webp, .gif) with a vision model and answer a "
-            "question about its content. Use this to read screenshots, photos, charts, and scans. "
+            "View an image (.png, .jpg, .jpeg, .webp, .gif) in /workspace with a vision model and answer a "
+            "question about its content. Use this to inspect attached images, screenshots, photos, charts, and scans. "
             "Use read_document for PDF, Word, Excel, and PowerPoint files."
         ),
         level="local",

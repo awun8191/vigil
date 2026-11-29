@@ -25,6 +25,7 @@ from src.modules.projects.state import (
 )
 from src.modules.runs.data import (
     AgentConfigResponse,
+    ContextUsageResponse,
     RunAttachmentItem,
     RunCancelResponse,
     RunCreateRequest,
@@ -97,6 +98,43 @@ def build_runs_router(settings: Settings) -> APIRouter:
         if run is None:
             raise NotFoundError(f"Chat session {session_id} has no runs")
         return RunResponse.model_validate(run)
+
+    @router.get(
+        "/context",
+        response_model=ContextUsageResponse,
+        status_code=status.HTTP_200_OK,
+        summary="Get Live Context Window Size Sent To Model Provider",
+    )
+    async def get_context_usage(
+        session_id: UUID | None = Query(default=None),
+        service: RunsService = Depends(get_runs_service),
+        chat: ChatService = Depends(get_chat_service),
+        user: UserDTO = Depends(get_current_user),
+        _device: DeviceDTO = Depends(get_current_device),
+    ) -> ContextUsageResponse:
+        """Return token breakdown of the active session context sent to the model provider."""
+        if session_id is not None:
+            thread = await chat.get_session(session_id)
+            if thread is None or thread.user_id != user.id:
+                raise NotFoundError(f"Chat session {session_id} not found")
+            target_session_id = session_id
+        else:
+            getter = getattr(chat, "get_or_create_primary_session", None)
+            if callable(getter):
+                session = await getter(user.id)
+            else:
+                existing = await chat.list_user_sessions(user.id, limit=1)
+                session = (
+                    existing[0]
+                    if existing
+                    else await chat.create_session(user.id, title="Primary Stream")
+                )
+            target_session_id = session.session_id
+
+        return await service.get_session_context_usage(
+            target_session_id,
+            user_id=user.id,
+        )
 
     @router.post(
         "/uploads",

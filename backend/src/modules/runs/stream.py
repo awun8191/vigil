@@ -16,7 +16,7 @@ from uuid import UUID
 from src.modules.runs.repository import RunStepDTO, RunsRepository
 
 
-POLL_INTERVAL_SECONDS = 0.5
+POLL_INTERVAL_SECONDS = 0.2
 """Pause between two cursor reads of the step store."""
 
 KEEPALIVE_INTERVAL_SECONDS = 15.0

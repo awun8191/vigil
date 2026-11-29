@@ -88,8 +88,10 @@ SHELL_TOOLS: tuple[Tool, ...] = (
     Tool.define(
         name="bash",
         description=(
-            "Run one command in the sandbox. The default timeout is 120 seconds "
-            "and the output cap is 256 KB. The command gets no stdin."
+            "Run one command in the sandbox (120s default timeout, 256 KB output cap, no stdin). "
+            "Always pass non-interactive flags for CLI scaffolds or package managers "
+            "(e.g. 'npm create -y', '--no-interactive', 'CI=true'), and never leave a dev server "
+            "running in the foreground."
         ),
         level="local",
         args_model=BashArgs,

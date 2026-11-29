@@ -12,13 +12,13 @@ interface Props {
 /** Every id here must be a real section in SettingsPage, or the link falls back to Appearance. */
 const GROUPS = [
   [
-    { id: 'profile', label: 'Profile', Icon: User },
-    { id: 'connectors', label: 'Accounts & Vault', Icon: Globe },
-    { id: 'usage', label: 'Usage', Icon: CreditCard },
+    { id: 'memory', label: 'Memory & Identity', Icon: User },
+    { id: 'connectors', label: 'Connectors & MCP', Icon: Globe },
+    { id: 'usage', label: 'Usage & Runtime', Icon: CreditCard },
   ],
   [
     { id: 'appearance', label: 'System Preferences', Icon: Sliders },
-    { id: 'security', label: 'Security', Icon: Shield },
+    { id: 'security', label: 'Approvals & Sandbox', Icon: Shield },
   ],
 ];
 
@@ -38,13 +38,13 @@ export function HarkProfileSheet({ open, onClose, onNavigate, onSignOut }: Props
             className="fixed inset-0 bg-black/40 backdrop-blur-xl"
           />
 
-          {/* Centered Floating Profile Sheet (Screenshot 7) */}
+          {/* Centered Floating Profile Sheet */}
           <motion.div
             initial={{ opacity: 0, scale: 0.94, y: 16 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.94, y: 16 }}
             transition={{ type: 'spring', stiffness: 450, damping: 32 }}
-            className="relative z-10 w-full max-w-sm rounded-[24px] border border-[var(--border-strong)] bg-[var(--surface-solid)] p-5 shadow-2xl"
+            className="hark-card relative z-10 w-full max-w-sm rounded-[26px] p-5"
           >
             {/* Identity header */}
             <div className="flex items-start justify-between gap-3 pb-4">

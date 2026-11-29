@@ -91,11 +91,13 @@ class Settings(BaseSettings):
     FAST_LLM_BASE_URL: str = "https://api.openai.com/v1"
     FAST_LLM_API_KEY: str = ""
     FAST_LLM_MODEL: str = "gpt-4o-mini"
+    FAST_LLM_EFFORT: str = ""
 
     # Tier 3: Reasoning LLM (Agent event loop execution & complex synthesis)
     REASONING_LLM_BASE_URL: str = "https://api.openai.com/v1"
     REASONING_LLM_API_KEY: str = ""
     REASONING_LLM_MODEL: str = "muse-spark-1.3-contributor"
+    REASONING_LLM_EFFORT: str = ""
     CONTEXT_TOKEN_LIMIT: int = 64_000
     COMPACTION_INTERACTION_BARRIER: int = Field(default=8, ge=5, le=20)
     COMPACTION_OVERFLOW_INTERACTIONS: int = Field(default=4, ge=1, le=20)
@@ -199,6 +201,13 @@ class Settings(BaseSettings):
     # the API cannot create sandbox containers, so every run it claims fails.
     # Set true only for single-process local development.
     EMBED_WORKER: bool = False
+
+    # --- Scheduled Ambient Proactivity Worker ---
+    AMBIENT_PROACTIVITY_ENABLED: bool = True
+    AMBIENT_PROACTIVITY_INTERVAL_SECONDS: int = Field(default=900, ge=60)
+    AMBIENT_QUIET_HOURS_START: int = Field(default=22, ge=0, le=23)
+    AMBIENT_QUIET_HOURS_END: int = Field(default=7, ge=0, le=23)
+    AMBIENT_QUIET_HOURS_TIMEZONE: str = "UTC"
 
     # --- Notifications Subsystem ---
     NTFY_BASE_URL: str = "https://ntfy.sh"

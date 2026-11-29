@@ -1,12 +1,17 @@
 import { useEffect, useState } from 'react';
 import {
   AlertCircle,
+  ChevronLeft,
+  ChevronRight,
   ExternalLink,
   Eye,
   Globe,
   Hand,
+  Lock,
   Maximize2,
+  Minimize2,
   MousePointerClick,
+  RotateCw,
   X,
 } from 'lucide-react';
 import { api } from '@/lib/api';
@@ -339,49 +344,69 @@ export function LiveBrowserCard({
 
   return (
     <>
-      <div className="hark-card my-2.5 w-full max-w-[560px] overflow-hidden rounded-squircle-md">
-        <div className="flex h-9 items-center gap-2.5 border-b border-[var(--border)] px-3">
-          <div className="flex shrink-0 gap-1.5" aria-hidden="true">
-            {[0, 1, 2].map((dot) => (
-              <span
-                key={dot}
-                className="h-2 w-2 rounded-full bg-[color-mix(in_srgb,var(--text)_14%,transparent)]"
-              />
-            ))}
+      <div className="hark-card my-2.5 w-full max-w-[620px] overflow-hidden rounded-[24px]">
+        {/* Kite 00f Minimal Pop-up Browser Chrome: < > ↻ | Pill URL | Full screen */}
+        <div className="flex h-12 items-center justify-between gap-2.5 border-b border-[var(--border)] bg-[var(--surface-solid)] px-3.5">
+          <div className="flex shrink-0 items-center gap-0.5 text-[var(--text-muted)]">
+            <span className="flex h-7 w-7 items-center justify-center rounded-full">
+              <ChevronLeft size={14} strokeWidth={1.75} />
+            </span>
+            <span className="flex h-7 w-7 items-center justify-center rounded-full opacity-40">
+              <ChevronRight size={14} strokeWidth={1.75} />
+            </span>
+            <span className="flex h-7 w-7 items-center justify-center rounded-full">
+              <RotateCw size={12} strokeWidth={1.75} />
+            </span>
           </div>
-          <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-[var(--text-muted)]">
-            {preview.url || host}
-          </span>
-          {preview.elementCount > 0 ? (
-            <span className="hidden shrink-0 items-center gap-1 rounded bg-[color-mix(in_srgb,var(--text)_7%,transparent)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)] sm:inline-flex">
-              <MousePointerClick size={10} />
-              {preview.elementCount}
+
+          <div className="flex h-8 min-w-0 max-w-sm flex-1 items-center justify-center gap-1.5 rounded-full bg-[var(--panel-inset-strong)] px-3.5">
+            <Lock size={11} className="shrink-0 text-[var(--text-muted)]" />
+            <span className="truncate text-[12px] font-medium text-[var(--text)]">
+              {preview.url ? preview.url.replace(/^https?:\/\//i, '') : host || 'about:blank'}
             </span>
-          ) : null}
-          {canTakeControl ? (
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedStepId(null);
-                setTakeControl((v) => !v);
-              }}
-              className={`inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold transition-colors ${
-                takeControl
-                  ? 'bg-emerald-500/20 text-emerald-400'
-                  : 'bg-[color-mix(in_srgb,var(--text)_8%,transparent)] text-[var(--text-muted)] hover:text-[var(--text)]'
-              }`}
-            >
-              {takeControl ? <Hand size={10} /> : <Eye size={10} />}
-              {takeControl ? 'Interactive' : 'Take Control'}
-            </button>
-          ) : showLive ? (
-            <span className="shrink-0 text-[10px] font-semibold uppercase tracking-[0.08em] text-emerald-400">
-              Live
-            </span>
-          ) : null}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            {preview.elementCount > 0 ? (
+              <span className="hidden items-center gap-1 rounded-full bg-[var(--panel-inset)] px-2 py-0.5 font-mono text-[10px] text-[var(--text-muted)] sm:inline-flex">
+                <MousePointerClick size={10} />
+                {preview.elementCount}
+              </span>
+            ) : null}
+            {canTakeControl ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedStepId(null);
+                  setTakeControl((v) => !v);
+                }}
+                className={`inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold transition-colors ${
+                  takeControl
+                    ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-ink)]'
+                    : 'bg-[var(--panel-inset-strong)] text-[var(--text-muted)] hover:text-[var(--text)]'
+                }`}
+              >
+                {takeControl ? <Hand size={10} /> : <Eye size={10} />}
+                {takeControl ? 'Interactive' : 'Control'}
+              </button>
+            ) : null}
+            {canExpand ? (
+              <button
+                type="button"
+                onClick={() => setExpanded(true)}
+                aria-label="Full screen browser preview"
+                className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full bg-[var(--btn-primary-bg)] px-3 text-[11.5px] font-medium text-[var(--btn-primary-ink)] transition-transform hover:scale-[1.02] active:scale-95"
+              >
+                <Maximize2 size={11} strokeWidth={2} />
+                <span className="hidden sm:inline">Full screen</span>
+              </button>
+            ) : (
+              <StatusPill status={preview.status} label={statusLabel} />
+            )}
+          </div>
         </div>
 
-        <div className="relative h-[280px] bg-[var(--surface-solid)] sm:h-[340px]">
+        <div className="relative h-[260px] bg-[var(--surface-solid)] sm:h-[310px]">
           {showLive && inlineLiveUrl ? (
             <iframe
               src={inlineLiveUrl}
@@ -398,7 +423,7 @@ export function LiveBrowserCard({
             <div className="flex h-full flex-col items-center justify-center gap-2 px-8 text-center">
               {preview.status === 'error' ? (
                 <>
-                  <AlertCircle size={18} strokeWidth={1.7} className="text-[#DC2626]" />
+                  <AlertCircle size={18} strokeWidth={1.7} className="text-[var(--signal-vermilion)]" />
                   <p className="text-[12px] leading-relaxed text-[var(--text-muted)]">
                     {preview.error ?? 'The browser could not open this page.'}
                   </p>
@@ -414,24 +439,15 @@ export function LiveBrowserCard({
             </div>
           )}
 
-          <div className="absolute bottom-3 right-3 flex items-center gap-1.5">
-            <StatusPill status={preview.status} label={statusLabel} />
-            {canExpand ? (
-              <button
-                type="button"
-                onClick={() => setExpanded(true)}
-                aria-label="Expand browser preview"
-                title="Expand browser preview"
-                className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full bg-[var(--hark-card-fg)] text-[var(--hark-card-bg)] transition-transform hover:scale-105 active:scale-95"
-              >
-                <Maximize2 size={12} strokeWidth={2} />
-              </button>
-            ) : null}
-          </div>
+          {canExpand && preview.status === 'running' ? (
+            <div className="absolute bottom-3 right-3">
+              <StatusPill status={preview.status} label={statusLabel} />
+            </div>
+          ) : null}
         </div>
 
         {preview.history.length > 1 ? (
-          <div className="flex items-center gap-1.5 overflow-x-auto border-t border-[var(--border)] px-3 py-2">
+          <div className="flex items-center gap-1.5 overflow-x-auto border-t border-[var(--border)] px-3.5 py-2">
             {preview.history.map((step, index) => {
               const isSelected = selectedStepId
                 ? selectedStepId === step.id
@@ -443,10 +459,10 @@ export function LiveBrowserCard({
                   onClick={() =>
                     setSelectedStepId(index === preview.history.length - 1 ? null : step.id)
                   }
-                  className={`shrink-0 cursor-pointer rounded-md px-2 py-0.5 font-mono text-[10px] transition-colors ${
+                  className={`shrink-0 cursor-pointer rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
                     isSelected
-                      ? 'bg-[var(--text)] text-[var(--surface)]'
-                      : 'bg-[color-mix(in_srgb,var(--text)_6%,transparent)] text-[var(--text-muted)] hover:text-[var(--text)]'
+                      ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-ink)]'
+                      : 'bg-[var(--panel-inset-strong)] text-[var(--text-muted)] hover:text-[var(--text)]'
                   }`}
                 >
                   {index + 1}. {step.label}
@@ -462,55 +478,67 @@ export function LiveBrowserCard({
           role="dialog"
           aria-modal="true"
           aria-label={`Browser preview: ${preview.url}`}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-3 backdrop-blur-sm sm:p-6"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-3 backdrop-blur-md sm:p-6"
           onClick={() => setExpanded(false)}
         >
           <div
-            className="hark-card flex h-[min(90dvh,900px)] w-full max-w-6xl flex-col overflow-hidden rounded-squircle-lg"
+            className="hark-card flex h-[min(90dvh,900px)] w-full max-w-6xl flex-col overflow-hidden rounded-[26px]"
             onClick={(event) => event.stopPropagation()}
           >
-            <div className="flex h-12 shrink-0 items-center gap-2.5 border-b border-[var(--border)] px-4">
-              <Globe size={14} strokeWidth={1.7} className="shrink-0 text-[var(--text-muted)]" />
-              <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-[var(--text)]">
-                {preview.url || host}
-              </span>
-              {canTakeControl ? (
+            <div className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--surface-solid)] px-4">
+              <div className="flex min-w-0 max-w-lg flex-1 items-center gap-2 rounded-full bg-[var(--panel-inset-strong)] px-3.5 py-1.5">
+                <Lock size={12} className="shrink-0 text-[var(--text-muted)]" />
+                <span className="truncate text-[12.5px] font-medium text-[var(--text)]">
+                  {preview.url ? preview.url.replace(/^https?:\/\//i, '') : host}
+                </span>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {canTakeControl ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedStepId(null);
+                      setTakeControl((v) => !v);
+                    }}
+                    className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3 text-[11.5px] font-semibold transition-colors ${
+                      takeControl
+                        ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-ink)]'
+                        : 'bg-[var(--panel-inset-strong)] text-[var(--text-muted)] hover:text-[var(--text)]'
+                    }`}
+                  >
+                    {takeControl ? <Hand size={12} /> : <Eye size={12} />}
+                    {takeControl ? 'Interactive Control' : 'Take Control'}
+                  </button>
+                ) : null}
+                {expandedLiveUrl ? (
+                  <a
+                    href={expandedLiveUrl}
+                    target="_blank"
+                    rel="noreferrer noopener"
+                    aria-label="Open browser view in a new tab"
+                    title="Open in new tab"
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--panel-inset-strong)] text-[var(--text-muted)] transition-colors hover:text-[var(--text)]"
+                  >
+                    <ExternalLink size={14} strokeWidth={1.7} />
+                  </a>
+                ) : null}
                 <button
                   type="button"
-                  onClick={() => {
-                    setSelectedStepId(null);
-                    setTakeControl((v) => !v);
-                  }}
-                  className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold transition-colors ${
-                    takeControl
-                      ? 'bg-emerald-500/20 text-emerald-400'
-                      : 'bg-[color-mix(in_srgb,var(--text)_8%,transparent)] text-[var(--text-muted)] hover:text-[var(--text)]'
-                  }`}
+                  onClick={() => setExpanded(false)}
+                  className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-[var(--panel-inset-strong)] px-3.5 text-[12px] font-medium text-[var(--text)] transition-colors hover:bg-[var(--card-hover)]"
                 >
-                  {takeControl ? <Hand size={12} /> : <Eye size={12} />}
-                  {takeControl ? 'Interactive Control' : 'Take Control'}
+                  <Minimize2 size={12} strokeWidth={1.75} />
+                  <span>Exit full screen</span>
                 </button>
-              ) : null}
-              {expandedLiveUrl ? (
-                <a
-                  href={expandedLiveUrl}
-                  target="_blank"
-                  rel="noreferrer noopener"
-                  aria-label="Open browser view in a new tab"
-                  title="Open in new tab"
-                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] text-[var(--text-muted)] transition-colors hover:bg-[color-mix(in_srgb,var(--text)_8%,transparent)] hover:text-[var(--text)]"
+                <button
+                  type="button"
+                  onClick={() => setExpanded(false)}
+                  aria-label="Close browser preview"
+                  className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[var(--panel-inset-strong)] text-[var(--text-muted)] transition-colors hover:text-[var(--text)]"
                 >
-                  <ExternalLink size={15} strokeWidth={1.7} />
-                </a>
-              ) : null}
-              <button
-                type="button"
-                onClick={() => setExpanded(false)}
-                aria-label="Close browser preview"
-                className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-[8px] text-[var(--text-muted)] transition-colors hover:bg-[color-mix(in_srgb,var(--text)_8%,transparent)] hover:text-[var(--text)]"
-              >
-                <X size={16} strokeWidth={1.7} />
-              </button>
+                  <X size={15} strokeWidth={1.75} />
+                </button>
+              </div>
             </div>
 
             <div className="min-h-0 flex-1 bg-[var(--surface-solid)]">

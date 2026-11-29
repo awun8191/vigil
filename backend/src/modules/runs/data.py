@@ -143,3 +143,23 @@ class RunCancelResponse(BaseModel):
     run_id: UUID
     status: str
     cancelled_at: datetime
+
+
+class ContextUsageResponse(BaseModel):
+    """Live estimate and last reported size of the context sent to the model provider."""
+
+    session_id: UUID
+    model: str
+    context_limit_tokens: int
+    compaction_threshold_tokens: int
+    estimated_tokens: int
+    system_prompt_tokens: int
+    tool_schemas_tokens: int
+    tool_count: int
+    history_tokens: int
+    rolling_summary_tokens: int
+    uncompacted_turns: int
+    last_provider_prompt_tokens: int | None = None
+    last_run_id: UUID | None = None
+    last_run_status: str | None = None
+    last_run_at: datetime | None = None

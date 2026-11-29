@@ -2,12 +2,22 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { releaseIdempotencyKey } from '@/lib/idempotency';
-import type { AgentConfigResponse, Artifact, Run, RunStatus, RunStep, RunStepEvent } from '@/types';
+import type {
+  AgentConfigResponse,
+  Artifact,
+  ContextUsageResponse,
+  Run,
+  RunStatus,
+  RunStep,
+  RunStepEvent,
+} from '@/types';
 
 export const runKey = (runId: string) => ['runs', runId] as const;
 export const runStepsKey = (runId: string) => ['runs', runId, 'steps'] as const;
 export const runArtifactsKey = (runId: string) => ['runs', runId, 'artifacts'] as const;
 export const RUN_CONFIG_KEY = ['runs', 'default-config'] as const;
+export const contextUsageKey = (sessionId?: string | null) =>
+  ['runs', 'context', sessionId ?? 'primary'] as const;
 
 /** The pinned server-side default agent config, created on the first call, cached for the
  *  session. Every run creator (chat sends, card run actions) keys off the same row. */
@@ -111,15 +121,14 @@ export function useRun(runId: string | null): RunSubscription {
       .getRunSteps(runId)
       .then((history: RunStep[]) => {
         if (cancelled) return;
-        setSteps(
-          history.map((step) => ({
-            run_id: step.run_id,
-            step_number: step.step_number,
-            event_type: step.event_type,
-            payload: step.payload,
-            created_at: step.created_at,
-          })),
-        );
+        const mapped: RunStepEvent[] = history.map((step) => ({
+          run_id: step.run_id,
+          step_number: step.step_number,
+          event_type: step.event_type,
+          payload: step.payload,
+          created_at: step.created_at,
+        }));
+        setSteps((current) => mergeSteps(current, mapped));
       })
       .catch(() => {
         // The stream replays from the cursor anyway, an unreachable history is not fatal.
@@ -169,6 +178,7 @@ export function useRun(runId: string | null): RunSubscription {
       const status: RunStatus = terminal.event_type === 'run_completed' ? 'completed' : 'failed';
       return { ...current, status };
     });
+    void queryClient.invalidateQueries({ queryKey: ['runs', 'context'] });
   }, [runId, steps, queryClient]);
 
   return { run: runQuery.data ?? null, steps, connection };
@@ -231,5 +241,15 @@ export function useRunArtifacts(runId: string | null) {
     queryKey: runArtifactsKey(runId ?? 'none'),
     queryFn: () => api.listRunArtifacts(runId as string),
     enabled: Boolean(runId),
+  });
+}
+
+export function useContextUsage(sessionId?: string | null) {
+  return useQuery<ContextUsageResponse>({
+    queryKey: contextUsageKey(sessionId),
+    queryFn: () => api.getContextUsage(sessionId ?? undefined),
+    staleTime: 5_000,
+    refetchInterval: 15_000,
+    refetchOnWindowFocus: true,
   });
 }

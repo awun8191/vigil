@@ -48,6 +48,9 @@ WIDGET_SWEEP_INTERVAL_SECONDS = 60
 CONNECTOR_SWEEP_INTERVAL_SECONDS = 120
 """The worker sweeps active connector accounts for polling on this fixed interval."""
 
+AMBIENT_PROACTIVITY_INTERVAL_SECONDS = 900
+"""The worker runs the scheduled ambient proactivity sweep on this fixed interval."""
+
 
 class UnknownJobTypeError(RuntimeError):
     """Raised when the queue holds a job type with no registered handler."""
@@ -635,6 +638,130 @@ async def sweep_due_widget_refreshes(
     return enqueued
 
 
+async def handle_ambient_proactivity(job: JobDTO, context: JobContext) -> None:
+    """Run one scheduled ambient proactivity pass for a user (Home cards only)."""
+    from src.modules.jobs.proactivity import run_ambient_proactivity_pass
+
+    payload = _payload(job)
+    raw_user_id = payload.get("user_id")
+    if not raw_user_id:
+        raise PermanentJobError("ambient_proactivity payload has no user_id")
+    try:
+        user_id = UUID(str(raw_user_id))
+    except ValueError as exc:
+        raise PermanentJobError(f"invalid user_id {raw_user_id!r}: {exc}") from exc
+
+    llm = context.llm
+    if llm is None:
+        try:
+            llm = get_llm_client(context.settings)
+        except Exception:
+            llm = None
+
+    await run_ambient_proactivity_pass(
+        user_id=user_id,
+        session=context.session,
+        settings=context.settings,
+        llm=llm,
+        force=bool(payload.get("force")),
+    )
+
+
+async def _has_pending_ambient_proactivity(
+    jobs_service: Any, user_id: UUID
+) -> bool:
+    """Return True when a pending ambient_proactivity job already exists for this user."""
+    seen: list[Any] = []
+    is_db_active = False
+    is_active = getattr(jobs_service, "_is_db_session_active", None)
+    if callable(is_active):
+        try:
+            is_db_active = bool(is_active())
+        except Exception:
+            is_db_active = False
+    if not is_db_active:
+        store = getattr(jobs_service, "_jobs", None)
+        if isinstance(store, dict):
+            seen = list(store.values())
+    else:
+        session = getattr(jobs_service, "session", None)
+        if session is None:
+            return False
+        try:
+            from sqlalchemy import select
+            from src.schemas.system import JobModel
+
+            rows = (
+                await session.execute(
+                    select(JobModel).where(
+                        JobModel.type == "ambient_proactivity",
+                        JobModel.status == "pending",
+                    )
+                )
+            ).scalars().all()
+            seen = list(rows)
+        except Exception:
+            return False
+    for job in seen:
+        payload = job.payload if isinstance(job.payload, dict) else {}
+        if (
+            job.type == "ambient_proactivity"
+            and payload.get("user_id") == str(user_id)
+            and getattr(job, "status", None) == "pending"
+        ):
+            return True
+    return False
+
+
+async def sweep_ambient_proactivity(
+    session: Any,
+    settings: Any,
+    *,
+    now: datetime | None = None,
+    limit: int = 20,
+) -> int:
+    """Enqueue one ambient_proactivity job per user outside quiet hours."""
+    if not getattr(settings, "AMBIENT_PROACTIVITY_ENABLED", True):
+        return 0
+    if session is None:
+        return 0
+
+    from sqlalchemy import select
+    from src.modules.jobs.proactivity import (
+        is_within_quiet_hours,
+        resolve_user_quiet_hours,
+    )
+    from src.schemas.identity import UserModel
+
+    try:
+        users = (
+            await session.execute(select(UserModel).limit(limit))
+        ).scalars().all()
+    except Exception:
+        return 0
+
+    jobs_service = JobsService(session=session, settings=settings)
+    enqueued = 0
+    for user in users:
+        enabled, start_hour, end_hour, tz_name = resolve_user_quiet_hours(
+            getattr(user, "settings", None), settings
+        )
+        if enabled and is_within_quiet_hours(
+            now, start_hour=start_hour, end_hour=end_hour, tz_name=tz_name
+        ):
+            continue
+        if await _has_pending_ambient_proactivity(jobs_service, user.id):
+            continue
+        await jobs_service.enqueue(
+            JobCreateDTO(
+                type="ambient_proactivity",
+                payload={"user_id": str(user.id)},
+            )
+        )
+        enqueued += 1
+    return enqueued
+
+
 JOB_HANDLERS: dict[str, JobHandler] = {
     "resume_run": handle_resume_run,
     "execute_run": handle_execute_run,
@@ -649,6 +776,7 @@ JOB_HANDLERS: dict[str, JobHandler] = {
 
 EXTRA_JOB_HANDLERS: dict[str, JobHandler] = {
     "discover_mcp_tools": handle_discover_mcp_tools,
+    "ambient_proactivity": handle_ambient_proactivity,
 }
 
 UNWIRED_JOB_TYPES: frozenset[str] = frozenset(
@@ -924,6 +1052,7 @@ async def run_worker(
     last_idle_sweep = 0.0
     last_widget_sweep = 0.0
     last_connector_sweep = 0.0
+    last_proactivity_sweep = 0.0
 
     # Main worker poll loop
     while not stop_event.is_set():
@@ -948,6 +1077,13 @@ async def run_worker(
         )
         if should_sweep_connectors:
             last_connector_sweep = now_monotonic
+        should_sweep_proactivity = reap_is_due(
+            now_monotonic,
+            last_proactivity_sweep,
+            float(getattr(settings, "AMBIENT_PROACTIVITY_INTERVAL_SECONDS", AMBIENT_PROACTIVITY_INTERVAL_SECONDS)),
+        )
+        if should_sweep_proactivity:
+            last_proactivity_sweep = now_monotonic
 
         try:
             async for session in get_db_session(settings):
@@ -999,6 +1135,16 @@ async def run_worker(
                             "Enqueued connector poll jobs", count=connector_jobs
                         )
 
+                # 2d. Enqueue one ambient_proactivity job per eligible user outside quiet hours.
+                if should_sweep_proactivity:
+                    proactivity_jobs = await sweep_ambient_proactivity(
+                        session=session, settings=settings
+                    )
+                    if proactivity_jobs:
+                        logger.info(
+                            "Enqueued ambient proactivity jobs", count=proactivity_jobs
+                        )
+
                 # 3. Claim the next job.
                 job = await jobs_service.claim_next_job(worker_id=worker_id)
                 if job is None:
@@ -1033,7 +1179,7 @@ async def run_worker(
             logger.error("Worker loop exception", error=str(exc))
 
         # Wait before next poll or until stop_event is set
-        poll_sleep = min(float(settings.JOB_POLL_INTERVAL_SECONDS), 1.0)
+        poll_sleep = min(float(settings.JOB_POLL_INTERVAL_SECONDS), 0.25)
         try:
             await asyncio.wait_for(stop_event.wait(), timeout=poll_sleep)
         except asyncio.TimeoutError:

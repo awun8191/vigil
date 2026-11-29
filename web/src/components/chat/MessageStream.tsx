@@ -139,7 +139,7 @@ export function MessageStream({ messages, streamedText, streaming, trailing, emp
                 {trailing ? <div className="w-full min-w-0">{trailing}</div> : null}
 
                 {smoothStreamedText ? (
-                  <div className="bubble-assistant min-w-0 rounded-[20px] rounded-bl-[7px] px-4 py-3">
+                  <div className="bubble-assistant w-fit max-w-full min-w-0 rounded-[20px] rounded-bl-[7px] px-4 py-3">
                     <MarkdownContent content={smoothStreamedText} />
                     <span
                       aria-hidden="true"

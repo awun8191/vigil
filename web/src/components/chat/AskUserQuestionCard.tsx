@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Check, HelpCircle, X } from 'lucide-react';
+import { Check, X } from 'lucide-react';
 import {
   A2UISurface,
   setJsonPointerValue,
@@ -190,7 +190,7 @@ function buildAskUserA2UISurface(
     id: 'btn_submit',
     component: 'Button',
     props: {
-      label: isPending ? 'Submitting...' : questions.length > 1 ? 'Submit answers' : 'Submit',
+      label: isPending ? 'Confirming...' : questions.length > 1 ? 'Confirm answers' : 'Confirm',
       variant: 'primary',
       action: { event: { name: 'submit_answers' } },
     },
@@ -356,36 +356,28 @@ export function AskUserQuestionCard({ approvalId, initialData, initialApproval }
   }
 
   return (
-    <div className="hark-card my-2.5 overflow-hidden rounded-[22px] p-4 sm:p-5">
-      <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] pb-3">
-        <div className="flex items-center gap-2">
-          <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[var(--panel-inset)] text-[var(--text)]">
-            <HelpCircle size={15} strokeWidth={1.8} />
-          </span>
-          <div>
-            <h3 className="text-[13.5px] font-semibold text-[var(--text)]">
-              {questions.length > 1
-                ? `Quick Clarification (${questions.length} questions)`
-                : 'Quick Clarification'}
-            </h3>
-            {contextText ? (
-              <p className="mt-0.5 text-[12px] text-[var(--text-muted)]">{contextText}</p>
-            ) : null}
-          </div>
+    <div className="hark-card my-2.5 overflow-hidden rounded-[24px] p-5">
+      {(contextText || status !== 'pending') ? (
+        <div className="mb-3 flex items-center justify-between gap-2">
+          {contextText ? (
+            <p className="text-[12.5px] text-[var(--text-muted)]">{contextText}</p>
+          ) : (
+            <span />
+          )}
+
+          {status === 'approved' ? (
+            <span className="inline-flex items-center gap-1 rounded-full bg-[var(--panel-inset-strong)] px-2.5 py-1 text-[11px] font-medium text-[var(--text)]">
+              <Check size={12} strokeWidth={2.2} /> Answered
+            </span>
+          ) : status === 'rejected' ? (
+            <span className="inline-flex items-center gap-1 rounded-full bg-[var(--panel-inset-strong)] px-2.5 py-1 text-[11px] font-medium text-[var(--signal-vermilion)]">
+              <X size={12} strokeWidth={2.2} /> Skipped
+            </span>
+          ) : null}
         </div>
+      ) : null}
 
-        {status === 'approved' ? (
-          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/12 px-2.5 py-1 text-[11px] font-medium text-emerald-500">
-            <Check size={12} strokeWidth={2.2} /> Answered
-          </span>
-        ) : status === 'rejected' ? (
-          <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/12 px-2.5 py-1 text-[11px] font-medium text-rose-500">
-            <X size={12} strokeWidth={2.2} /> Skipped
-          </span>
-        ) : null}
-      </div>
-
-      <div className="mt-4">
+      <div>
         {status !== 'pending' && savedAnswers ? (
           <div className="space-y-2.5">
             {questions.map((q) => {

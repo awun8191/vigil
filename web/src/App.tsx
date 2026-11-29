@@ -40,8 +40,8 @@ function AppShell() {
 
 /**
  * The shell must never render unauthenticated. A 401 anywhere lands here exactly once, because
- * `setAuthFailureHandler` is debounced per token in `lib/api.ts`. The landing page at `/` stays
- * public: unpaired visitors read it, paired users are sent straight to `/agent`.
+ * `setAuthFailureHandler` is debounced per token in `lib/api.ts`. `/pair` and `/landing` stay
+ * accessible when unpaired; every authenticated route ejects unauthenticated visitors to `/pair`.
  */
 function AuthGate({ children }: { children: ReactNode }) {
   const status = useSession((state) => state.status);
@@ -50,10 +50,19 @@ function AuthGate({ children }: { children: ReactNode }) {
   const location = useLocation();
 
   useEffect(() => {
-    setAuthFailureHandler(() => expire());
+    setAuthFailureHandler(() => {
+      queryClient.clear();
+      expire();
+    });
     void hydrate(() => api.me());
     return () => setAuthFailureHandler(null);
   }, [hydrate, expire]);
+
+  useEffect(() => {
+    if (status === 'unauthed') {
+      queryClient.clear();
+    }
+  }, [status]);
 
   if (status === 'loading') {
     return (
@@ -64,9 +73,10 @@ function AuthGate({ children }: { children: ReactNode }) {
   }
 
   if (status === 'unauthed') {
-    if (location.pathname === '/pair') return <>{children}</>;
-    // Allow dev/guest access directly to the living canvas
-    return <>{children}</>;
+    if (location.pathname === '/pair' || location.pathname === '/landing') {
+      return <>{children}</>;
+    }
+    return <Navigate to="/pair" replace />;
   }
 
   if (location.pathname === '/pair') {
@@ -94,7 +104,7 @@ export default function App() {
                 <Route path="/agent/chat/:sessionId" element={<ChatRoute />} />
                 <Route
                   path="/agent/settings"
-                  element={<Navigate to="/agent/settings/appearance" replace />}
+                  element={<Navigate to="/agent/settings/memory" replace />}
                 />
                 <Route path="/agent/settings/:section" element={<SettingsRoute />} />
               </Route>

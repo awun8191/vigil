@@ -122,6 +122,7 @@ class LLMStreamChunkDTO(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     delta_content: str | None = Field(None, description="Delta text token")
+    delta_reasoning: str | None = Field(None, description="Delta reasoning/thinking token")
     tool_call_chunks: list[dict[str, Any]] | None = Field(
         None,
         description="Incremental tool call fragments",

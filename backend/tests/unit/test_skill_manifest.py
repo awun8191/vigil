@@ -234,10 +234,12 @@ def test_bundled_skills_have_valid_manifests_and_core_context_embeds_philosophy(
 
     store = MemoryStore(home_dir=tmp_path)
     prompt = build_core_system_prompt(skills=DEFAULT_BUNDLED_SKILLS, store=store)
-    assert "Think Before Coding" in prompt
-    assert "Simplicity First" in prompt
-    assert "Surgical Changes" in prompt
-    assert "Goal-Driven Execution" in prompt
+    assert "Verify before asserting" in prompt
+    assert "Read primary sources, not just previews" in prompt
+    assert "Do the unblocked work first, then ask once" in prompt
+    assert "Current conversation always overrides stored memory" in prompt
+    assert "Talk like a capable peer, not a template" in prompt
+    assert "Audit before replying" in prompt
     assert "Conversational Voice" in prompt
     assert "Never use em dashes" in prompt
     assert "\u2014" not in prompt

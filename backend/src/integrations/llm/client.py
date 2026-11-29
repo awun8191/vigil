@@ -22,6 +22,32 @@ class LLMClient:
         self.settings = settings
         self._client = client
 
+    def _apply_model_params(
+        self,
+        payload: dict[str, Any],
+        model: str,
+        tier: str,
+        max_tokens: int | None,
+    ) -> None:
+        """Apply model-specific token floor and reasoning_effort overrides."""
+        if max_tokens:
+            # Reasoning models (e.g., muse-spark) count reasoning tokens toward max_tokens.
+            # Ensure a floor so reasoning tokens do not truncate the final response to null.
+            effective_max_tokens = max(max_tokens, 1024) if "muse-spark" in model else max_tokens
+            payload["max_tokens"] = effective_max_tokens
+
+        configured_effort = (
+            self.settings.FAST_LLM_EFFORT
+            if tier == "fast"
+            else self.settings.REASONING_LLM_EFFORT
+        ).strip()
+        if configured_effort:
+            payload["reasoning_effort"] = configured_effort
+        elif "muse-spark" in model.lower():
+            # muse-spark defaults to heavy silent thinking (5-20s+ with no streamed tokens).
+            # Default to low/minimal so responses and tool calls start streaming within ~1-3s.
+            payload["reasoning_effort"] = "minimal" if tier == "fast" else "low"
+
     async def complete(
         self,
         messages: list[dict[str, Any]],
@@ -49,11 +75,7 @@ class LLMClient:
         }
         if tools:
             payload["tools"] = tools
-        if max_tokens:
-            # Reasoning models (e.g., muse-spark) count reasoning tokens toward max_tokens.
-            # Ensure a floor so reasoning tokens do not truncate the final response to null.
-            effective_max_tokens = max(max_tokens, 1024) if "muse-spark" in model else max_tokens
-            payload["max_tokens"] = effective_max_tokens
+        self._apply_model_params(payload, model, tier, max_tokens)
 
         client = self._client or httpx.AsyncClient(timeout=60.0)
         should_close = self._client is None
@@ -140,11 +162,7 @@ class LLMClient:
         }
         if tools:
             payload["tools"] = tools
-        if max_tokens:
-            # Reasoning models (e.g., muse-spark) count reasoning tokens toward max_tokens.
-            # Ensure a floor so reasoning tokens do not truncate the final response to null.
-            effective_max_tokens = max(max_tokens, 1024) if "muse-spark" in model else max_tokens
-            payload["max_tokens"] = effective_max_tokens
+        self._apply_model_params(payload, model, tier, max_tokens)
 
         client = self._client or httpx.AsyncClient(timeout=120.0)
         own_client = self._client is None
@@ -176,6 +194,16 @@ class LLMClient:
                     if choice.get("finish_reason"):
                         finish_reason = choice["finish_reason"]
                     delta = choice.get("delta") or {}
+                    reasoning = delta.get("reasoning_content") or delta.get("reasoning")
+                    if isinstance(reasoning, str) and reasoning:
+                        yield LLMStreamChunkDTO(
+                            delta_content=None,
+                            delta_reasoning=reasoning,
+                            tool_call_chunks=None,
+                            done=False,
+                            finish_reason=None,
+                            usage=None,
+                        )
                     text = delta.get("content")
                     if isinstance(text, str) and text:
                         yield LLMStreamChunkDTO(delta_content=text, tool_call_chunks=None, done=False, finish_reason=None, usage=None)

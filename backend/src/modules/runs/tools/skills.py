@@ -75,8 +75,9 @@ SKILL_TOOLS: tuple[Tool, ...] = (
     Tool.define(
         name="skill_load",
         description=(
-            "Load an installed skill into /workspace/skills/<name> and return its "
-            "SKILL.md instructions directly along with the copied file names."
+            "Load an installed skill into /workspace/skills/<name> and return its SKILL.md instructions "
+            "along with the copied file names. Load each skill at most once per active conversation; "
+            "never reload a skill that has already been loaded."
         ),
         level="local",
         args_model=SkillLoadArgs,

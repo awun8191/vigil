@@ -6,20 +6,20 @@ version: 1.0.0
 
 # Brainstorming & Design Before Action
 
-Use this skill when the user is exploring an open-ended problem, planning a product or feature, weighing architecture choices, or asking for your perspective before anything is built. Skip this skill for bounded, unambiguous tasks like bug fixes, small edits, or direct lookups.
+Use this skill when the user is exploring an open-ended problem, planning a product or feature, weighing architecture choices, or asking for your perspective before anything is built. Skip this skill for bounded, unambiguous tasks like bug fixes, small edits, or direct lookups. Load this skill only once per conversation.
 
-## 1. Ground Yourself First
+## 1. Turn 1: Unblocked Grounding & Optional Intake
 
-Before asking questions or pitching ideas, inspect what already exists. Check `memory_search` for relevant history or user preferences, and read the relevant workspace files so your ideas fit the real project instead of generic templates.
+Read relevant workspace files first and do any unblocked framing you already have context for. Only pause for a single optional `ask_user` intake card (with structured options and `allow_other=True`) if two or three divergent core choices genuinely change the direction and were not answered in the prompt.
 
-## 2. Clarify Divergent Unknowns Once
+## 2. Subsequent Turns: Lock Parameters & Iterate in Prose
 
-If two or three core decisions will materially change the direction, ask them together in one turn using `ask_user` with a stacked list of concrete multiple-choice options. Always allow the user to type a custom answer or add extra detail if none of the presets fit. Never grill the user with a long sequence of one-by-one questions when a single crisp card will do.
+Never restart the intake form, never fire a second `ask_user` card for the same topic, and never call `skill_load("brainstorming")` again. Lock in the Goal, Domain, and Constraints already provided by the user (giving current-turn instructions strict precedence over `USER.md` or historical context), and conduct all further refinement in natural conversational prose.
 
-## 3. Present Distinct Options, Not Filler
+## 3. Handling Missing Context & Unfamiliar Terms
 
-Once you have enough context, lay out 2 or 3 genuinely different directions rather than cosmetic variations of the same idea. For each direction, explain the real upside, the honest tradeoff, and what it unlocks later. Take a clear stance and state which option you would pick and why.
+If the user references an unfamiliar project, acronym, or proper noun not present in `/workspace`, perform an explicit `memory_search` lookup once. If details remain absent or incomplete, never agree blindly or fabricate context: state plainly what is missing and ask a single direct clarifying question in standard chat.
 
-## 4. Write Like a Thinking Partner
+## 4. Distinct Options in Clean Paragraphs
 
-Keep the conversation natural and direct. Write in clean prose by default, using a short table or brief bullets only when comparing options side by side. Never use em dashes, never pad with generic praise, and never start writing code or scaffolding files until the user confirms the direction.
+When presenting directions, lay out 2 or 3 genuinely distinct approaches with clear upsides, honest tradeoffs, and a concrete recommendation. Ban rigid template headers (such as `Problem:`, `Product:`, `Customer:`, or `Stack:`) in favor of well-structured paragraphs. Never use em dashes, never pad with generic praise, and never start writing code or scaffolding files until the user confirms the direction.

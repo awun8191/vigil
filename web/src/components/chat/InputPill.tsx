@@ -34,18 +34,18 @@ function formatBytes(bytes: number): string {
 function FileChipIcon({ name, mimeType }: { name: string; mimeType: string }) {
   const ext = name.includes('.') ? (name.split('.').pop()?.toLowerCase() ?? '') : '';
   if (mimeType.startsWith('image/') || ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg'].includes(ext)) {
-    return <ImageIcon size={13} strokeWidth={1.65} className="shrink-0 text-amber-400" />;
+    return <ImageIcon size={13} strokeWidth={1.65} className="shrink-0 text-[var(--text-muted)]" />;
   }
   if (['xlsx', 'xlsm', 'csv', 'tsv'].includes(ext)) {
-    return <FileSpreadsheet size={13} strokeWidth={1.65} className="shrink-0 text-emerald-400" />;
+    return <FileSpreadsheet size={13} strokeWidth={1.65} className="shrink-0 text-[var(--text-muted)]" />;
   }
   if (['html', 'htm', 'json', 'yaml', 'yml', 'py', 'ts', 'tsx', 'js', 'sh', 'sql'].includes(ext)) {
     return <FileCode2 size={13} strokeWidth={1.65} className="shrink-0 text-[var(--text-muted)]" />;
   }
   if (['pdf', 'docx', 'pptx', 'md', 'txt'].includes(ext)) {
-    return <FileText size={13} strokeWidth={1.65} className="shrink-0 text-rose-400" />;
+    return <FileText size={13} strokeWidth={1.65} className="shrink-0 text-[var(--text-muted)]" />;
   }
-  return <Paperclip size={12} strokeWidth={1.5} className="shrink-0" />;
+  return <Paperclip size={12} strokeWidth={1.5} className="shrink-0 text-[var(--text-muted)]" />;
 }
 
 /**
@@ -418,7 +418,7 @@ export function InputPill({
           phase={phase}
           analyser={recording ? analyser : null}
           palette="mono"
-          radius={20}
+          radius={28}
           className={`composer-black ${dragActive ? 'ring-2 ring-[var(--text)]/40' : ''}`}
           phaseLabels={{
             idle: 'Ready',
@@ -427,7 +427,7 @@ export function InputPill({
             speaking: 'Vigil is replying',
           }}
         >
-          <div className="flex items-end gap-1.5 p-2">
+          <div className="flex items-end gap-1.5 py-2 pl-4 pr-2">
             <input
               ref={fileRef}
               type="file"
@@ -439,19 +439,10 @@ export function InputPill({
                 e.target.value = '';
               }}
             />
-            <button
-              type="button"
-              aria-label="Attach a file"
-              onClick={() => fileRef.current?.click()}
-              disabled={disabled}
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[color-mix(in_srgb,var(--text)_8%,transparent)] hover:text-[var(--text)] active:scale-95 disabled:opacity-40"
-            >
-              <Plus size={18} strokeWidth={1.5} />
-            </button>
 
-            <div className="flex min-h-11 flex-1 items-center">
+            <div className="flex min-h-10 flex-1 items-center">
               {recording ? (
-                <div className="flex items-center gap-3 px-2 text-[13px] text-[var(--text-muted)]">
+                <div className="flex items-center gap-3 px-1 text-[13px] text-[var(--text-muted)]">
                   <span className="relative flex h-2 w-2">
                     <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[var(--text)] opacity-60" />
                     <span className="relative inline-flex h-2 w-2 rounded-full bg-[var(--text)]" />
@@ -479,14 +470,24 @@ export function InputPill({
                   }}
                   placeholder={
                     files.length > 0
-                      ? 'Add a message about your attached file(s), or press Enter to send...'
-                      : 'Ask Vigil anything, or drop/paste files...'
+                      ? 'Add a message about your attached file(s)...'
+                      : 'Message Vigil'
                   }
                   disabled={disabled}
-                  className="max-h-[160px] w-full resize-none bg-transparent px-2 py-2 text-[15px] leading-relaxed text-[var(--text)] outline-none placeholder:text-[color-mix(in_srgb,var(--text)_52%,transparent)] disabled:opacity-60"
+                  className="max-h-[160px] w-full resize-none bg-transparent py-1.5 text-[14.5px] leading-relaxed text-[var(--text)] outline-none placeholder:text-[color-mix(in_srgb,var(--text)_48%,transparent)] disabled:opacity-60"
                 />
               )}
             </div>
+
+            <button
+              type="button"
+              aria-label="Attach a file"
+              onClick={() => fileRef.current?.click()}
+              disabled={disabled}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[color-mix(in_srgb,var(--text)_8%,transparent)] hover:text-[var(--text)] active:scale-95 disabled:opacity-40"
+            >
+              <Plus size={18} strokeWidth={1.6} />
+            </button>
 
             <button
               type="button"
@@ -494,7 +495,7 @@ export function InputPill({
               aria-pressed={recording}
               onClick={toggleRecording}
               disabled={disabled}
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[color-mix(in_srgb,var(--text)_8%,transparent)] hover:text-[var(--text)] active:scale-95 disabled:opacity-40"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[color-mix(in_srgb,var(--text)_8%,transparent)] hover:text-[var(--text)] active:scale-95 disabled:opacity-40"
               style={
                 recording
                   ? {
@@ -504,7 +505,7 @@ export function InputPill({
                   : undefined
               }
             >
-              <Mic size={18} strokeWidth={1.5} />
+              <Mic size={17} strokeWidth={1.6} />
             </button>
 
             <button
@@ -512,17 +513,17 @@ export function InputPill({
               aria-label={isStreaming ? 'Stop generating' : 'Send'}
               disabled={!isStreaming && !canSend}
               onClick={isStreaming ? () => onStop?.() : submit}
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-transform duration-200 ease-spring active:scale-95 disabled:opacity-45"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-transform duration-200 ease-spring active:scale-95 disabled:opacity-45"
               style={
                 isStreaming
                   ? {
-                      background: 'var(--hark-control-bg)',
-                      color: 'var(--hark-control-fg)',
+                      background: 'var(--btn-primary-bg)',
+                      color: 'var(--btn-primary-ink)',
                     }
                   : canSend
                     ? {
-                        background: 'var(--hark-control-bg)',
-                        color: 'var(--hark-control-fg)',
+                        background: 'var(--btn-primary-bg)',
+                        color: 'var(--btn-primary-ink)',
                       }
                     : {
                         background: 'color-mix(in srgb, var(--text) 8%, transparent)',
@@ -531,9 +532,9 @@ export function InputPill({
               }
             >
               {isStreaming ? (
-                <Square size={15} strokeWidth={2} />
+                <Square size={14} strokeWidth={2} />
               ) : (
-                <ArrowUp size={18} strokeWidth={1.75} />
+                <ArrowUp size={17} strokeWidth={1.85} />
               )}
             </button>
           </div>

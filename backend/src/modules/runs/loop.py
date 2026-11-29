@@ -986,25 +986,37 @@ class RunLoop:
         parts: list[str] = []
         pending: list[str] = []
         pending_chars = 0
+        reasoning_pending: list[str] = []
+        reasoning_chars = 0
         pending_since: float | None = None
         tool_calls: list[LLMToolCallDTO] = []
         usage: dict[str, Any] = {}
         finish_reason = "stop"
 
         async def flush() -> None:
-            """Write the buffered fragments as one delta step.
+            """Write the buffered content/reasoning fragments as step events.
 
-            The helper is idempotent: an empty batch is a no-op, so every exit
+            The helper is idempotent: empty batches are a no-op, so every exit
             path may call it without checking.
             """
-            nonlocal pending, pending_chars, pending_since
-            if not pending:
+            nonlocal pending, pending_chars, reasoning_pending, reasoning_chars, pending_since
+            if not pending and not reasoning_pending:
                 return
-            delta = "".join(pending)
-            pending = []
-            pending_chars = 0
+            if reasoning_pending:
+                r_delta = "".join(reasoning_pending)
+                reasoning_pending = []
+                reasoning_chars = 0
+                await self._record_step(
+                    run.id,
+                    "thought",
+                    {"stage": "reasoning", "delta": r_delta},
+                )
+            if pending:
+                delta = "".join(pending)
+                pending = []
+                pending_chars = 0
+                await self._record_step(run.id, "message_delta", {"delta": delta})
             pending_since = None
-            await self._record_step(run.id, "message_delta", {"delta": delta})
 
         def batch_timeout() -> float:
             """Return the seconds left before the open batch must be flushed."""
@@ -1048,7 +1060,17 @@ class RunLoop:
                 if item is end_of_stream:
                     break
                 chunk = item
+                delta_reasoning = getattr(chunk, "delta_reasoning", None)
+                if delta_reasoning:
+                    reasoning_pending.append(delta_reasoning)
+                    reasoning_chars += len(delta_reasoning)
+                    if pending_since is None:
+                        pending_since = time.monotonic()
+                    if reasoning_chars >= STREAM_DELTA_BATCH_CHARS:
+                        await flush()
                 if chunk.delta_content:
+                    if reasoning_pending:
+                        await flush()
                     parts.append(chunk.delta_content)
                     pending.append(chunk.delta_content)
                     pending_chars += len(chunk.delta_content)
@@ -1120,6 +1142,7 @@ class RunLoop:
             {
                 "content": response.content,
                 "tool_call_ids": [call["id"] for call in calls],
+                "prompt_tokens": response.prompt_tokens,
                 "total_tokens": response.total_tokens,
             },
         )
@@ -1214,7 +1237,12 @@ class RunLoop:
         )
         # Some providers leave total_tokens at zero. The total is the sum of the
         # two counters, so derive it instead of trusting a missing field.
-        return {"prompt": prompt, "completion": completion, "total": prompt + completion}
+        return {
+            "prompt": prompt,
+            "completion": completion,
+            "total": prompt + completion,
+            "last_prompt": int(response.prompt_tokens),
+        }
 
     async def _record_step(
         self, run_id: UUID, event_type: str, payload: dict[str, Any]
