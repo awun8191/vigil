@@ -290,7 +290,8 @@ async def test_skill_load_copies_files(
     result = await invoke_tool("skill_load", {"name": "demo"}, context)
 
     assert result.ok is True
-    assert sorted(result.content) == ["SKILL.md", "scripts/run.py"]
+    assert sorted(result.content["files"]) == ["SKILL.md", "scripts/run.py"]
+    assert result.content["skill_md"] == SKILL_MANIFEST.strip()
     assert runner.files["/workspace/skills/demo/SKILL.md"] == SKILL_MANIFEST.encode(
         "utf-8"
     )
