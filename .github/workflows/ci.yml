@@ -45,8 +45,8 @@ jobs:
       - name: Install Python and dependencies
         working-directory: backend
         run: |
-          uv python install 3.12
-          uv sync --locked --python 3.12
+          uv python install 3.14
+          uv sync --locked --python 3.14
 
       - name: Migrate test database
         working-directory: backend
