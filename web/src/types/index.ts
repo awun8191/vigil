@@ -73,6 +73,8 @@ export interface Approval {
 export interface ApprovalDecisionRequest {
   decision: 'approved' | 'rejected';
   decision_note?: string | null;
+  answers?: Record<string, unknown> | null;
+  updated_arguments?: Record<string, unknown> | null;
 }
 
 export interface ApprovalDecisionResponse {
@@ -89,6 +91,10 @@ export interface ChatSession {
   created_at: string;
   updated_at: string;
   message_count: number;
+  kind?: string;
+  rolling_summary?: string | null;
+  compacted_through_message_id?: string | null;
+  compacted_through_at?: string | null;
 }
 
 export interface ChatMessage {
@@ -100,6 +106,20 @@ export interface ChatMessage {
   run_id?: string | null;
 }
 
+export interface RunAttachmentItem {
+  name: string;
+  workspace_path: string;
+  host_path?: string | null;
+  content_type: string;
+  size_bytes: number;
+  sha256?: string | null;
+  preview?: string | null;
+}
+
+export interface RunUploadResponse {
+  files: RunAttachmentItem[];
+}
+
 /** A message rendered in the stream, including optimistic and streaming-local entries.
  *  The local states are produced by `queries/chat.ts` and rendered by `MessageItem`. */
 export interface StreamMessage extends ChatMessage {
@@ -107,6 +127,7 @@ export interface StreamMessage extends ChatMessage {
   failure_reason?: string;
   failure_class?: FailureClass;
   idempotency_scope?: string;
+  attachments?: RunAttachmentItem[];
 }
 
 export type FailureClass = 'network' | 'rejected' | 'replayed';
@@ -126,6 +147,44 @@ export interface RunCreateRequest {
   initial_prompt?: string | null;
   /** Chat session that owns the run; the session receives a memory index job on completion. */
   session_id?: string | null;
+  /** Optional scoped project workspace attached to this run. */
+  project_id?: string | null;
+  /** Optional uploaded file attachments staged in /workspace for this run. */
+  attachments?: RunAttachmentItem[];
+}
+
+export interface Project {
+  id: string;
+  user_id: string;
+  name: string;
+  slug: string;
+  description: string | null;
+  workspace_path: string;
+  instructions: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProjectCreateRequest {
+  name: string;
+  description?: string | null;
+  instructions?: string | null;
+}
+
+export interface ProjectUpdateRequest {
+  name?: string | null;
+  description?: string | null;
+  instructions?: string | null;
+}
+
+export interface ProjectFile {
+  path: string;
+  size_bytes: number;
+  updated_at: string;
+}
+
+export interface ProjectDetail extends Project {
+  files: ProjectFile[];
 }
 
 /** Response of GET /runs/configs/default, the server-side default agent configuration,
@@ -153,6 +212,7 @@ export interface Run {
   id: string;
   config_id: string;
   card_id: string | null;
+  project_id?: string | null;
   parent_run_id: string | null;
   depth: number;
   status: RunStatus;
@@ -225,12 +285,16 @@ export interface PairingResponse {
   user_id: string;
 }
 
+export type BrowserDriverChoice = 'auto' | 'cdp' | 'firecrawl' | 'mcp' | 'disabled';
+
 export interface UserSettings {
   user_id: string;
   spending_cap_usd_monthly: number;
   polling_interval_seconds: number;
   approval_defaults: Record<string, string>;
   preferred_model_tier: string;
+  default_browser_driver?: BrowserDriverChoice;
+  disabled_browser_drivers?: string[];
 }
 
 export interface ConnectorAccount {
@@ -311,6 +375,18 @@ export interface MCPDiscoveryResponse {
   status: string;
 }
 
+export interface MCPToolResponse {
+  server_name: string;
+  name: string;
+  description: string;
+  level: 'read' | 'local' | 'external' | string;
+  input_schema: Record<string, unknown>;
+}
+
+export interface UpdateMCPToolLevelRequest {
+  level: 'read' | 'local' | 'external';
+}
+
 /* -------------------------------------------------------------------------------------------
    Settings mutations and the settings-page audit view.
    ------------------------------------------------------------------------------------------- */
@@ -320,6 +396,8 @@ export interface UserSettingsUpdateRequest {
   polling_interval_seconds?: number;
   approval_defaults?: Record<string, string>;
   preferred_model_tier?: string;
+  default_browser_driver?: BrowserDriverChoice;
+  disabled_browser_drivers?: string[];
 }
 
 export interface AuditLogEntry {
@@ -352,6 +430,75 @@ export interface VaultValidationResult {
   message: string;
 }
 
+export interface PersonalizationUsage {
+  current: number;
+  limit: number;
+}
+
+export interface PersonalizationPresetItem {
+  id: string;
+  name: string;
+  description: string;
+  content: string;
+}
+
+export interface PersonalizationResponse {
+  display_name: string;
+  soul_md: string;
+  soul_usage: PersonalizationUsage;
+  user_md: string;
+  user_entries: string[];
+  user_usage: PersonalizationUsage;
+  memory_md: string;
+  memory_entries: string[];
+  memory_usage: PersonalizationUsage;
+  presets: PersonalizationPresetItem[];
+}
+
+export interface PersonalizationUpdateRequest {
+  display_name?: string | null;
+  soul_md?: string | null;
+  reset_soul?: boolean;
+  user_md?: string | null;
+  user_entries?: string[] | null;
+  memory_md?: string | null;
+  memory_entries?: string[] | null;
+}
+
+export interface MemoryChunk {
+  id: string;
+  user_id: string;
+  scope: string;
+  content: string;
+  summary: string | null;
+  source_message_ids: string[];
+  embedding_model: string;
+  excluded: boolean;
+  created_at: string;
+}
+
+export interface MemoryChunkListResponse {
+  items: MemoryChunk[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface MemorySearchResultItem {
+  id: string;
+  content: string;
+  summary: string | null;
+  similarity: number;
+  age_days: number;
+  final_score: number;
+}
+
+export interface MemorySearchResponse {
+  results: MemorySearchResultItem[];
+  query: string;
+  path: string | null;
+}
+
 
 /* -------------------------------------------------------------------------------------------
    Server-sent events. The transport is fetch plus a body reader, never EventSource, because
@@ -382,7 +529,7 @@ export type StreamState = 'idle' | 'connecting' | 'open' | 'reconnecting' | 'clo
    Dashboard widgets. Shapes mirror backend/src/modules/widgets/data.py caps.
    ------------------------------------------------------------------------------------------- */
 
-export type WidgetType = 'metric_card' | 'data_table' | 'task_list' | 'status_feed';
+export type WidgetType = 'a2ui_surface';
 
 export interface Widget {
   id: string;

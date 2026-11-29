@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { Check, Loader2, ShieldAlert, X } from 'lucide-react';
 import { useApproval, useDecideApproval } from '@/queries/approvals';
+import { AskUserQuestionCard } from './AskUserQuestionCard';
+import { HarkEmailCard } from '@/components/hark/HarkEmailCard';
 import type { Approval } from '@/types';
 
 interface Props {
@@ -30,6 +32,41 @@ export function InlineApprovalCard({ approvalId, initialData, initialApproval }:
 
   const status = localDecision || approval?.status || 'pending';
   const isPending = decideMutation.isPending;
+
+  const isAskUser =
+    toolName === 'ask_user' ||
+    typeof args.question === 'string' ||
+    (Array.isArray(args.questions) && args.questions.length > 0);
+
+  if (isAskUser) {
+    return (
+      <AskUserQuestionCard
+        approvalId={effectiveId}
+        initialData={initialData}
+        initialApproval={approval}
+      />
+    );
+  }
+
+  if (approvalQuery.isLoading && !initialData?.tool_name && Object.keys(args).length === 0) {
+    return (
+      <div className="approval-surface my-2 flex items-center gap-2.5 p-4 text-[12.5px] text-[var(--text-muted)]">
+        <Loader2 size={14} className="animate-spin" />
+        <span>Loading prompt...</span>
+      </div>
+    );
+  }
+
+  if (toolName === 'gmail_send') {
+    return (
+      <HarkEmailCard
+        mode="approval"
+        approvalId={effectiveId}
+        initialData={initialData}
+        initialApproval={approval}
+      />
+    );
+  }
 
   const handleDecision = (decision: 'approved' | 'rejected') => {
     if (!effectiveId) return;

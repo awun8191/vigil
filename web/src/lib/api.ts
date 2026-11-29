@@ -13,13 +13,21 @@ import type {
   HealthStatus,
   MCPDiscoveryResponse,
   MCPServerResponse,
+  MCPToolResponse,
   PairingResponse,
+  Project,
+  ProjectCreateRequest,
+  ProjectDetail,
+  ProjectFile,
+  ProjectUpdateRequest,
   RegisterMCPServerRequest,
+  UpdateMCPToolLevelRequest,
   Run,
   RunCancelResponse,
   RunCreateRequest,
   RunMessageResponse,
   RunStep,
+  RunUploadResponse,
   AgentConfigResponse,
   SkillInstallRequest,
   SkillResponse,
@@ -30,6 +38,10 @@ import type {
   VaultSecretDTO,
   SetVaultSecretRequest,
   VaultValidationResult,
+  PersonalizationResponse,
+  PersonalizationUpdateRequest,
+  MemoryChunkListResponse,
+  MemorySearchResponse,
   Widget,
 } from '@/types';
 
@@ -239,6 +251,43 @@ const liveApi: VigilApi = {
     });
   },
 
+  async uploadRunFiles(files, opts) {
+    const formData = new FormData();
+    for (const file of files) {
+      formData.append('files', file, file.name);
+    }
+    if (opts?.sessionId) formData.append('session_id', opts.sessionId);
+    if (opts?.projectId) formData.append('project_id', opts.projectId);
+
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    const effectiveToken = getEffectiveBearerToken();
+    if (effectiveToken) headers['Authorization'] = `Bearer ${effectiveToken}`;
+
+    let response: Response;
+    try {
+      response = await fetch(buildUrl('/runs/uploads'), {
+        method: 'POST',
+        headers,
+        body: formData,
+      });
+    } catch (error) {
+      throw new NetworkError(error instanceof Error ? error.message : 'Network request failed');
+    }
+
+    const text = await response.text();
+    const payload = text ? parseJson(text) : null;
+    if (!response.ok) {
+      const envelope =
+        payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : null;
+      if (response.status === 401) {
+        notifyAuthFailure();
+        throw new AuthError(401, envelope as never);
+      }
+      throw new ApiError(response.status, envelope as never);
+    }
+    return payload as RunUploadResponse;
+  },
+
   getRun(runId) {
     return request<Run>(`/runs/${runId}`);
   },
@@ -353,6 +402,10 @@ const liveApi: VigilApi = {
     });
   },
 
+  getPrimarySession() {
+    return request<ChatSession>('/chat/primary');
+  },
+
   listSessions() {
     return request<ChatSession[]>('/chat/sessions');
   },
@@ -365,8 +418,13 @@ const liveApi: VigilApi = {
     });
   },
 
-  listMessages(sessionId) {
-    return request<ChatMessage[]>(`/chat/sessions/${sessionId}/messages`);
+  listMessages(sessionId, opts) {
+    return request<ChatMessage[]>(`/chat/sessions/${sessionId}/messages`, {
+      query: {
+        limit: opts?.limit,
+        before_id: opts?.beforeId,
+      },
+    });
   },
 
   sendMessage(sessionId, content, scope) {
@@ -404,6 +462,19 @@ const liveApi: VigilApi = {
   syncConnector(accountId, scope) {
     return request<SyncTrigger>(`/connectors/accounts/${accountId}/sync`, {
       method: 'POST',
+      scope,
+    });
+  },
+
+  authorizeGoogleConnector(connectorId = 'gmail') {
+    return request<{ authorization_url: string }>('/connectors/google/authorize', {
+      query: { connector_id: connectorId },
+    });
+  },
+
+  deleteConnectorAccount(accountId, scope) {
+    return request<void>(`/connectors/accounts/${accountId}`, {
+      method: 'DELETE',
       scope,
     });
   },
@@ -453,6 +524,33 @@ const liveApi: VigilApi = {
     });
   },
 
+  listMCPServerTools(name) {
+    return request<MCPToolResponse[]>(
+      `/connectors/mcp-servers/${encodeURIComponent(name)}/tools`,
+    );
+  },
+
+  updateMCPToolLevel(serverName, toolName, body: UpdateMCPToolLevelRequest, scope: string) {
+    return request<MCPToolResponse>(
+      `/connectors/mcp-servers/${encodeURIComponent(serverName)}/tools/${encodeURIComponent(toolName)}`,
+      {
+        method: 'PATCH',
+        body,
+        scope,
+      },
+    );
+  },
+
+  refreshMCPServer(name, scope) {
+    return request<MCPDiscoveryResponse>(
+      `/connectors/mcp-servers/${encodeURIComponent(name)}/refresh`,
+      {
+        method: 'POST',
+        scope,
+      },
+    );
+  },
+
   listVaultSecrets() {
     return request<VaultSecretDTO[]>('/settings/vault');
   },
@@ -485,6 +583,114 @@ const liveApi: VigilApi = {
       `/settings/vault/${encodeURIComponent(key)}/validate`,
       { method: 'POST', scope },
     );
+  },
+
+  getPersonalization() {
+    return request<PersonalizationResponse>('/memory/personalization');
+  },
+
+  updatePersonalization(body: PersonalizationUpdateRequest, scope: string) {
+    return request<PersonalizationResponse>('/memory/personalization', {
+      method: 'PUT',
+      body,
+      scope,
+    });
+  },
+
+  listMemoryChunks(params) {
+    return request<MemoryChunkListResponse>('/memory/chunks', {
+      query: {
+        limit: params?.limit ?? 50,
+        offset: params?.offset ?? 0,
+        include_excluded: params?.include_excluded ?? true,
+      },
+    });
+  },
+
+  searchMemory(query: string, topN = 10) {
+    return request<MemorySearchResponse>('/memory/search', {
+      query: { q: query, top_n: topN },
+    });
+  },
+
+  excludeMemoryChunk(chunkId: string, excluded: boolean, scope: string) {
+    return request<{ excluded: boolean }>(`/memory/chunks/${chunkId}/exclude`, {
+      method: 'PATCH',
+      body: { excluded },
+      scope,
+    });
+  },
+
+  deleteMemoryChunk(chunkId: string, scope: string) {
+    return request<void>(`/memory/chunks/${chunkId}`, {
+      method: 'DELETE',
+      scope,
+    });
+  },
+
+  listProjects() {
+    return request<Project[]>('/projects');
+  },
+
+  createProject(body: ProjectCreateRequest, scope: string) {
+    return request<Project>('/projects', {
+      method: 'POST',
+      body,
+      scope,
+    });
+  },
+
+  getProject(projectId: string) {
+    return request<ProjectDetail>(`/projects/${projectId}`);
+  },
+
+  updateProject(projectId: string, body: ProjectUpdateRequest, scope: string) {
+    return request<Project>(`/projects/${projectId}`, {
+      method: 'PATCH',
+      body,
+      scope,
+    });
+  },
+
+  async uploadProjectFiles(projectId: string, files: File[]) {
+    const formData = new FormData();
+    for (const file of files) {
+      formData.append('files', file, file.name);
+    }
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    const effectiveToken = getEffectiveBearerToken();
+    if (effectiveToken) headers['Authorization'] = `Bearer ${effectiveToken}`;
+
+    let response: Response;
+    try {
+      response = await fetch(buildUrl(`/projects/${projectId}/files`), {
+        method: 'POST',
+        headers,
+        body: formData,
+      });
+    } catch (error) {
+      throw new NetworkError(error instanceof Error ? error.message : 'Network request failed');
+    }
+
+    const text = await response.text();
+    const payload = text ? parseJson(text) : null;
+    if (!response.ok) {
+      const envelope =
+        payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : null;
+      if (response.status === 401) {
+        notifyAuthFailure();
+        throw new AuthError(401, envelope as never);
+      }
+      throw new ApiError(response.status, envelope as never);
+    }
+    return payload as ProjectFile[];
+  },
+
+  deleteProject(projectId: string, scope: string) {
+    return request<void>(`/projects/${projectId}`, {
+      method: 'DELETE',
+      scope,
+    });
   },
 };
 

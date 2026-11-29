@@ -144,6 +144,48 @@ class SqlMemoryIndexStore:
             )
         return messages
 
+    async def fetch_recent_indexed(
+        self, session_id: UUID, limit: int = 2
+    ) -> list[IndexableMessage]:
+        """Return up to `limit` latest already-indexed user/assistant turns in chronological order."""
+        if limit <= 0:
+            return []
+        statement = (
+            select(
+                MessageModel.id,
+                MessageModel.session_id,
+                ThreadModel.user_id,
+                MessageModel.role,
+                MessageModel.content,
+            )
+            .join(ThreadModel, ThreadModel.id == MessageModel.session_id)
+            .where(
+                MessageModel.session_id == session_id,
+                MessageModel.indexed_at.is_not(None),
+                MessageModel.role.in_(("user", "assistant")),
+                MessageModel.content.is_not(None),
+            )
+            .order_by(MessageModel.created_at.desc(), MessageModel.id.desc())
+            .limit(limit)
+        )
+        rows = list((await self.session.execute(statement)).all())
+        rows.reverse()
+        messages: list[IndexableMessage] = []
+        for row in rows:
+            content = row[4]
+            if not content or not content.strip():
+                continue
+            messages.append(
+                IndexableMessage(
+                    id=row[0],
+                    session_id=row[1],
+                    user_id=row[2],
+                    role=row[3],
+                    content=content,
+                )
+            )
+        return messages
+
     async def add_chunks(self, chunks: Sequence[MemoryChunkCreateDTO]) -> int:
         if not chunks:
             return 0
@@ -348,12 +390,27 @@ class MemoryService:
             return IndexResult(messages_indexed=0, chunks_created=0, windows=0, skipped=True)
 
         message_ids = [message.id for message in messages]
+        new_id_set = set(message_ids)
         indexed_at = datetime.now(timezone.utc)
+
+        overlap_messages: list[IndexableMessage] = []
+        recent_fn = getattr(index_store, "fetch_recent_indexed", None)
+        if callable(recent_fn):
+            overlap_messages = [
+                m
+                for m in await recent_fn(session_id, 2)
+                if m.id not in new_id_set
+            ]
+
         turns = [
             MemoryTurn(message_id=message.id, role=message.role, content=message.content)
-            for message in messages
+            for message in [*overlap_messages, *messages]
         ]
-        windows = self._chunker_for(model).segment(turns)
+        windows = [
+            window
+            for window in self._chunker_for(model).segment(turns)
+            if any(mid in new_id_set for mid in window.source_message_ids)
+        ]
         if not windows:
             await index_store.mark_indexed(message_ids, indexed_at)
             await index_store.commit()
@@ -537,6 +594,41 @@ class MemoryService:
             )
         ).scalar_one_or_none()
         return self._to_dto(row) if row is not None else None
+
+    async def list_chunks(
+        self,
+        user_id: UUID,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+        include_excluded: bool = True,
+    ) -> tuple[list[MemoryChunkDTO], int]:
+        """List stored memory chunks for a user, newest first."""
+        if not self._session_bound:
+            matching = [
+                chunk
+                for chunk in self._chunks.values()
+                if chunk.user_id == user_id and (include_excluded or not chunk.excluded)
+            ]
+            matching.sort(key=lambda c: c.created_at, reverse=True)
+            return matching[offset : offset + limit], len(matching)
+
+        filters = [MemoryChunkModel.user_id == user_id]
+        if not include_excluded:
+            filters.append(MemoryChunkModel.excluded.is_(False))
+
+        total_stmt = select(func.count()).select_from(MemoryChunkModel).where(*filters)
+        total = int((await self.session.execute(total_stmt)).scalar() or 0)
+
+        rows_stmt = (
+            select(MemoryChunkModel)
+            .where(*filters)
+            .order_by(MemoryChunkModel.created_at.desc())
+            .offset(offset)
+            .limit(limit)
+        )
+        rows = (await self.session.execute(rows_stmt)).scalars().all()
+        return [self._to_dto(row) for row in rows], total
 
     async def set_excluded(self, chunk_id: UUID, excluded: bool) -> bool:
         """Toggle the excluded flag. The row stays for inspection."""

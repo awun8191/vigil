@@ -14,13 +14,21 @@ import type {
   HealthStatus,
   MCPDiscoveryResponse,
   MCPServerResponse,
+  MCPToolResponse,
   PairingResponse,
+  Project,
+  ProjectCreateRequest,
+  ProjectDetail,
+  ProjectFile,
+  ProjectUpdateRequest,
   RegisterMCPServerRequest,
+  UpdateMCPToolLevelRequest,
   Run,
   RunCancelResponse,
   RunCreateRequest,
   RunMessageResponse,
   RunStep,
+  RunUploadResponse,
   SseEvent,
   SkillInstallRequest,
   SkillResponse,
@@ -32,6 +40,10 @@ import type {
   VaultSecretDTO,
   SetVaultSecretRequest,
   VaultValidationResult,
+  PersonalizationResponse,
+  PersonalizationUpdateRequest,
+  MemoryChunkListResponse,
+  MemorySearchResponse,
   Widget,
 } from '@/types';
 
@@ -74,6 +86,10 @@ export interface VigilApi {
    * before dispatching.
    */
   createRun(body: RunCreateRequest, scope: string): Promise<Run>;
+  uploadRunFiles(
+    files: File[],
+    opts?: { sessionId?: string | null; projectId?: string | null },
+  ): Promise<RunUploadResponse>;
   getRun(runId: string): Promise<Run>;
   /** Newest run whose messages carry the session, for re-subscription after a reload. */
   getLatestRun(sessionId: string): Promise<Run | null>;
@@ -104,9 +120,13 @@ export interface VigilApi {
     scope: string,
   ): Promise<ApprovalDecisionResponse>;
 
+  getPrimarySession(): Promise<ChatSession>;
   listSessions(): Promise<ChatSession[]>;
   createSession(title: string | undefined, scope: string): Promise<ChatSession>;
-  listMessages(sessionId: string): Promise<ChatMessage[]>;
+  listMessages(
+    sessionId: string,
+    opts?: { limit?: number; beforeId?: string },
+  ): Promise<ChatMessage[]>;
   sendMessage(sessionId: string, content: string, scope: string): Promise<ChatMessage>;
 
   health(): Promise<HealthStatus>;
@@ -115,6 +135,8 @@ export interface VigilApi {
   getLimits(): Promise<SystemLimits>;
   listConnectors(): Promise<ConnectorAccount[]>;
   syncConnector(accountId: string, scope: string): Promise<SyncTrigger>;
+  authorizeGoogleConnector(connectorId?: string): Promise<{ authorization_url: string }>;
+  deleteConnectorAccount(accountId: string, scope: string): Promise<void>;
 
   /* Skills. Mirrors the backend verbs: install and enable/disable are POST routes that take
      no toggle body, so the caller passes the desired state and the hook picks the route. */
@@ -128,6 +150,14 @@ export interface VigilApi {
   listMCPServers(): Promise<MCPServerResponse[]>;
   registerMCPServer(body: RegisterMCPServerRequest, scope: string): Promise<MCPDiscoveryResponse>;
   unregisterMCPServer(name: string, scope: string): Promise<void>;
+  listMCPServerTools(name: string): Promise<MCPToolResponse[]>;
+  updateMCPToolLevel(
+    serverName: string,
+    toolName: string,
+    body: UpdateMCPToolLevelRequest,
+    scope: string,
+  ): Promise<MCPToolResponse>;
+  refreshMCPServer(name: string, scope: string): Promise<MCPDiscoveryResponse>;
 
   /* Key Vault */
   listVaultSecrets(): Promise<VaultSecretDTO[]>;
@@ -137,5 +167,38 @@ export interface VigilApi {
   testVaultSecret(body: SetVaultSecretRequest, scope: string): Promise<VaultValidationResult>;
   /** Check an already-stored key against its provider. */
   validateVaultSecret(key: string, scope: string): Promise<VaultValidationResult>;
+
+  /* Personalization & Hermes-style Memory (SOUL.md, USER.md, MEMORY.md) */
+  getPersonalization(): Promise<PersonalizationResponse>;
+  updatePersonalization(
+    body: PersonalizationUpdateRequest,
+    scope: string,
+  ): Promise<PersonalizationResponse>;
+
+  /* Long-term Semantic Memory Chunks */
+  listMemoryChunks(params?: {
+    limit?: number;
+    offset?: number;
+    include_excluded?: boolean;
+  }): Promise<MemoryChunkListResponse>;
+  searchMemory(query: string, topN?: number): Promise<MemorySearchResponse>;
+  excludeMemoryChunk(
+    chunkId: string,
+    excluded: boolean,
+    scope: string,
+  ): Promise<{ excluded: boolean }>;
+  deleteMemoryChunk(chunkId: string, scope: string): Promise<void>;
+
+  /* Scoped Project Workspaces */
+  listProjects(): Promise<Project[]>;
+  createProject(body: ProjectCreateRequest, scope: string): Promise<Project>;
+  getProject(projectId: string): Promise<ProjectDetail>;
+  updateProject(
+    projectId: string,
+    body: ProjectUpdateRequest,
+    scope: string,
+  ): Promise<Project>;
+  uploadProjectFiles(projectId: string, files: File[]): Promise<ProjectFile[]>;
+  deleteProject(projectId: string, scope: string): Promise<void>;
 }
 

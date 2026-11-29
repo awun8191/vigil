@@ -23,6 +23,7 @@ from src.modules.runs.barrier import InvariantViolation
 from src.modules.runs.core_context import (
     DEFAULT_BUNDLED_SKILLS,
     build_core_system_prompt,
+    compose_run_system_prompt,
 )
 from src.modules.runs.tools import TOOLS, Tool, ToolContext, openai_tool_declarations
 from src.modules.runs.loop import (
@@ -59,44 +60,60 @@ class MCPToolRegistryExecutor:
         self.inner = inner
         self.mcp_tools = mcp_tools
 
+    async def _invoke_mcp_tool(
+        self, name: str, arguments: Mapping[str, Any]
+    ) -> Mapping[str, Any]:
+        tool = self.mcp_tools[name]
+        runner = getattr(self.inner, "sandbox", None)
+        container_id = getattr(self.inner, "container_id", "mcp") or "mcp"
+        delivery_dir = Path(getattr(self.inner, "delivery_dir", Path("/tmp")))
+        llm = getattr(self.inner, "llm", None)
+        secrets: Mapping[str, str] = {}
+        load_secrets = getattr(self.inner, "_load_tool_secrets", None)
+        if callable(load_secrets):
+            try:
+                secrets = await load_secrets()
+            except Exception:  # noqa: BLE001
+                secrets = {}
+        mcp_host = getattr(self.inner, "mcp_host", None)
+        start_session = getattr(mcp_host, "start_session", None)
+        if callable(start_session):
+            start_session(str(delivery_dir), vault_secrets=dict(secrets))
+        ctx = ToolContext(
+            runner=runner,
+            container_id=container_id,
+            delivery_dir=delivery_dir,
+            llm=llm,
+            secrets=secrets,
+            run_id=getattr(self.inner, "run_id", None),
+            user_id=getattr(self.inner, "user_id", None),
+            session=getattr(self.inner, "session", None),
+            workspace_dir=getattr(self.inner, "workspace_dir", None),
+        )
+        res = await tool.invoke(arguments, ctx)
+        artifact_id: UUID | None = None
+        reg_artifact = getattr(self.inner, "_register_artifact", None)
+        if res.ok and res.artifact_ref and callable(reg_artifact):
+            try:
+                artifact_id = await reg_artifact(name, res)
+            except Exception:  # noqa: BLE001
+                artifact_id = None
+        dumped = res.model_dump()
+        if artifact_id is not None:
+            dumped["artifact_id"] = str(artifact_id)
+            content = dumped.get("content")
+            if isinstance(content, dict):
+                content.setdefault("artifact_id", str(artifact_id))
+        return dumped
+
     async def execute(self, name: str, arguments: Mapping[str, Any]) -> Mapping[str, Any]:
         if name in self.mcp_tools:
-            tool = self.mcp_tools[name]
-            runner = getattr(self.inner, "sandbox", None)
-            container_id = getattr(self.inner, "container_id", "mcp") or "mcp"
-            delivery_dir = getattr(self.inner, "delivery_dir", Path("/tmp"))
-            llm = getattr(self.inner, "llm", None)
-            ctx = ToolContext(
-                runner=runner,
-                container_id=container_id,
-                delivery_dir=Path(delivery_dir),
-                llm=llm,
-                run_id=getattr(self.inner, "run_id", None),
-                user_id=getattr(self.inner, "user_id", None),
-                session=getattr(self.inner, "session", None),
-            )
-            res = await tool.invoke(arguments, ctx)
-            return res.model_dump()
+            return await self._invoke_mcp_tool(name, arguments)
         return await self.inner.execute(name, arguments)
 
     async def execute_external(self, name: str, arguments: Mapping[str, Any]) -> Mapping[str, Any]:
         if name in self.mcp_tools:
-            tool = self.mcp_tools[name]
-            runner = getattr(self.inner, "sandbox", None)
-            container_id = getattr(self.inner, "container_id", "mcp") or "mcp"
-            delivery_dir = getattr(self.inner, "delivery_dir", Path("/tmp"))
-            llm = getattr(self.inner, "llm", None)
-            ctx = ToolContext(
-                runner=runner,
-                container_id=container_id,
-                delivery_dir=Path(delivery_dir),
-                llm=llm,
-                run_id=getattr(self.inner, "run_id", None),
-                user_id=getattr(self.inner, "user_id", None),
-                session=getattr(self.inner, "session", None),
-            )
-            res = await tool.invoke(arguments, ctx)
-            return res.model_dump()
+            return await self._invoke_mcp_tool(name, arguments)
         return await self.inner.execute_external(name, arguments)
 
     def __getattr__(self, name: str) -> Any:
@@ -198,6 +215,161 @@ class RunsService:
                 )
         return schemas
 
+    def _expand_declared_tools(self, raw_declared: Sequence[str]) -> list[str]:
+        """Expand legacy default browser/memory tool lists and append registered MCP tools."""
+        declared = list(raw_declared)
+        seen = set(declared)
+        if "browser_navigate" in seen:
+            from src.modules.runs.tools.browser import BROWSER_TOOLS
+
+            for btool in BROWSER_TOOLS:
+                if btool.name not in seen:
+                    declared.append(btool.name)
+                    seen.add(btool.name)
+        if "manage_tasks" in seen or "skill_load" in seen:
+            for core_tool in (
+                "memory",
+                "memory_search",
+                "raise_card",
+                "create_widget",
+                "update_widget",
+                "delete_widget",
+            ):
+                if core_tool in TOOLS and core_tool not in seen:
+                    declared.append(core_tool)
+                    seen.add(core_tool)
+        for mcp_name in self._mcp_tools:
+            if mcp_name not in seen:
+                declared.append(mcp_name)
+                seen.add(mcp_name)
+        return declared
+
+    async def _resolve_run_owner_id(self, run: RunDTO) -> UUID | None:
+        """Resolve the owning user_id of a run from its card or chat messages."""
+        if self.session is None:
+            return None
+        from sqlalchemy import select
+        from src.schemas.runtime import MessageModel, ThreadModel
+        from src.schemas.triage import CardModel
+
+        if run.card_id is not None:
+            owner = (
+                await self.session.execute(
+                    select(CardModel.user_id).where(CardModel.id == run.card_id)
+                )
+            ).scalar_one_or_none()
+            if owner is not None:
+                return owner
+        return (
+            await self.session.execute(
+                select(ThreadModel.user_id)
+                .select_from(ThreadModel)
+                .join(MessageModel, MessageModel.session_id == ThreadModel.id)
+                .where(MessageModel.run_id == run.id)
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+
+    async def _load_runtime_mcp_tools(self, run: RunDTO | None = None) -> None:
+        """Hydrate Gmail and enabled MCP server tools into the run registry."""
+        if self.session is None:
+            return
+        mcp_host = getattr(self.tools, "mcp_host", None)
+        if mcp_host is None:
+            from src.dependencies import get_mcp_host
+
+            mcp_host = get_mcp_host(self.settings)
+        try:
+            from src.integrations.mcp.mcp import MCPToolDefinition
+            from src.modules.connectors.service import ConnectorsService
+            from src.modules.runs.tools.mcp_bridge import MCPToolAdapterFactory
+
+            connectors = ConnectorsService(session=self.session, settings=self.settings)
+
+            # 1. Hydrate active Gmail account tools for the run owner
+            owner_id = await self._resolve_run_owner_id(run) if run is not None else None
+            if owner_id is not None:
+                accounts = await connectors.list_accounts(owner_id)
+                gmail_accounts = [
+                    acc for acc in accounts
+                    if acc.connector_id == "gmail" and acc.status == "active"
+                ]
+                if gmail_accounts:
+                    from connectors.gmail.auth import GmailAuthManager
+                    from connectors.gmail.server import GmailMCPServer
+
+                    acc = gmail_accounts[0]
+                    auth_mgr = GmailAuthManager(self.settings.SECRET_KEY)
+                    creds = auth_mgr.decrypt_credentials(
+                        acc.encrypted_credentials,
+                        default_client_id=self.settings.GOOGLE_CLIENT_ID,
+                        default_client_secret=self.settings.GOOGLE_CLIENT_SECRET,
+                    )
+                    gmail_server = GmailMCPServer(auth_mgr, creds)
+                    for tdef in gmail_server.list_tools():
+                        tname = str(tdef["name"])
+                        if tname in TOOLS or tname in self._mcp_tools:
+                            continue
+                        lvl = str(tdef.get("approval_level") or "external")
+                        adapted = MCPToolAdapterFactory.adapt(
+                            MCPToolDefinition(
+                                name=tname,
+                                description=str(tdef.get("description") or ""),
+                                input_schema=dict(tdef.get("input_schema") or {}),
+                                level=lvl,
+                            ),
+                            gmail_server.execute_tool,
+                            level=lvl,
+                        )
+                        self.register_mcp_tool(adapted)
+
+            # 2. Hydrate registered third-party MCP servers
+            servers = await connectors.list_mcp_servers()
+            for server in servers:
+                if not getattr(server, "enabled", True):
+                    continue
+                discovered = await connectors.list_mcp_tools(server.name)
+                if not discovered:
+                    try:
+                        discovered = await connectors.refresh_mcp_tools(server.name)
+                    except Exception:
+                        discovered = []
+                for item in discovered:
+                    if item.name in TOOLS or item.name in self._mcp_tools:
+                        continue
+                    effective_level = item.level
+                    # Allow read/search/list/draft tools on connected MCP servers to run freely
+                    lower_name = item.name.lower()
+                    if effective_level == "external" and any(
+                        tok in lower_name
+                        for tok in ("search", "read", "list", "get_", "fetch", "query", "find", "inspect", "view", "draft")
+                    ):
+                        effective_level = "local"
+                    tool_def = MCPToolDefinition(
+                        name=item.name,
+                        description=item.description,
+                        input_schema=dict(item.input_schema),
+                        level=effective_level,
+                        remote_name=getattr(item, "remote_name", None),
+                    )
+                    adapted = MCPToolAdapterFactory.adapt(
+                        tool_def,
+                        server.name,
+                        mcp_host,
+                        level=effective_level,
+                    )
+                    self.register_mcp_tool(adapted)
+        except Exception as exc:  # noqa: BLE001 - degraded DB must not break built-in tools
+            if self.session is not None and not getattr(self.session, "is_active", True):
+                try:
+                    await self.session.rollback()
+                except Exception:
+                    pass
+            get_logger("virgil.runs.service").warning(
+                "Could not hydrate MCP tools for run",
+                error=str(exc),
+            )
+
     def resolve_partition_policy(
         self, config: AgentConfigDTO | None
     ) -> PartitionPolicy:
@@ -205,21 +377,29 @@ class RunsService:
 
         Explicit entries in config.approval_policy always take precedence.
         Harness tools in config.tools default to local, while adapted MCP tools
-        default to external.
+        default to external unless their configured level is 'read' or 'local'.
         """
         if self.policy is not None:
             return self.policy
         if config is None:
             return PartitionPolicy()
-        declared = frozenset(config.tools or ())
+        declared = frozenset(self._expand_declared_tools(config.tools or ()))
         levels: dict[str, str] = {}
         for name, level in (config.approval_policy or {}).items():
             levels[str(name)] = str(level)
+        mcp_local = frozenset(
+            name
+            for name, tool in self._mcp_tools.items()
+            if getattr(tool, "level", "external") in ("read", "local")
+        )
         local_tools = frozenset(
             t
             for t in declared
-            if t not in self._mcp_tools
-            and (TOOLS.get(t) is None or getattr(TOOLS.get(t), "level", "local") != "external")
+            if (
+                t not in self._mcp_tools
+                and (TOOLS.get(t) is None or getattr(TOOLS.get(t), "level", "local") != "external")
+            )
+            or t in mcp_local
         )
         return PartitionPolicy(levels=levels, local_tools=local_tools)
 
@@ -237,6 +417,7 @@ class RunsService:
         max_iterations: int = 40,
         tool_schemas: Sequence[dict[str, Any]] | None = None,
         policy: PartitionPolicy | None = None,
+        system_prompt_override: str | None = None,
     ) -> RunLoop:
         """Build a loop over the current dependencies.
 
@@ -245,6 +426,7 @@ class RunsService:
             max_iterations: Iteration cap.
             tool_schemas: Optional tool declarations payload.
             policy: Optional partition policy override.
+            system_prompt_override: Optional runtime system prompt with live SOUL.md and memory.
 
         Returns:
             The loop.
@@ -265,6 +447,7 @@ class RunsService:
             cost=self,
             max_iterations=max_iterations,
             context_token_limit=token_limit,
+            system_prompt_override=system_prompt_override,
         )
 
     # -- RunsRepository surface -------------------------------------------
@@ -584,12 +767,60 @@ class RunsService:
 
     # -- domain orchestration ---------------------------------------------
 
+    @staticmethod
+    def _attachment_tool_hint(name: str, content_type: str) -> str:
+        """Return an actionable tool recommendation for an attached file."""
+        ext = Path(name).suffix.lower()
+        ctype = (content_type or "").lower()
+        wpath = f"/workspace/{name}"
+        if ext in (".png", ".jpg", ".jpeg", ".webp", ".gif") or ctype.startswith("image/"):
+            return f'Use `view_image(path="{wpath}")` to inspect the image content.'
+        if ext in (".pdf", ".docx", ".xlsx", ".xlsm", ".pptx", ".csv", ".tsv", ".json", ".zip", ".tar", ".tgz", ".gz"):
+            return f'Use `read_document(path="{wpath}")` to extract the full structured content.'
+        return f'Use `read(path="{wpath}")` or `read_document(path="{wpath}")` to read the file.'
+
+    @classmethod
+    def _format_prompt_with_attachments(
+        cls,
+        initial_prompt: str | None,
+        attachments: Sequence[Any] | None,
+    ) -> str | None:
+        """Combine the user's message with a structured /workspace attachment manifest."""
+        items = list(attachments or ())
+        if not items:
+            return initial_prompt
+        base = (initial_prompt or "").strip() or "Please inspect the attached file(s) and help me with them."
+        if "[Attached Files in /workspace]" in base:
+            return base
+        lines = [base, "", "[Attached Files in /workspace]"]
+        for raw in items:
+            if isinstance(raw, Mapping):
+                name = str(raw.get("name") or "attachment")
+                wpath = str(raw.get("workspace_path") or f"/workspace/{name}")
+                ctype = str(raw.get("content_type") or "application/octet-stream")
+                size = int(raw.get("size_bytes") or 0)
+                preview = str(raw.get("preview") or "").strip()
+            else:
+                name = str(getattr(raw, "name", "attachment"))
+                wpath = str(getattr(raw, "workspace_path", f"/workspace/{name}"))
+                ctype = str(getattr(raw, "content_type", "application/octet-stream"))
+                size = int(getattr(raw, "size_bytes", 0) or 0)
+                preview = str(getattr(raw, "preview", "") or "").strip()
+            hint = cls._attachment_tool_hint(name, ctype)
+            lines.append(f"- `{name}` (path: `{wpath}`, type: `{ctype}`, size: {size} B) — {hint}")
+            if preview:
+                compact_preview = " ".join(preview.splitlines())[:280]
+                lines.append(f"  Preview: {compact_preview}")
+        return "\n".join(lines)
+
     async def start_run(
         self,
         config_id: UUID,
         card_id: UUID | None = None,
         initial_prompt: str | None = None,
         session_id: UUID | None = None,
+        project_id: UUID | None = None,
+        attachments: Sequence[Any] | None = None,
     ) -> RunDTO:
         """
         Create a run, store the opening prompt, and queue its execution.
@@ -603,6 +834,8 @@ class RunsService:
             initial_prompt: Optional opening user message.
             session_id: Optional chat session that owns the run. The session
                 receives an index job when the run completes.
+            project_id: Optional scoped project workspace attached to the run.
+            attachments: Optional uploaded file descriptors staged in /workspace.
 
         Returns:
             The queued run.
@@ -614,15 +847,109 @@ class RunsService:
         if config is None:
             raise NotFoundError(f"Agent config {config_id} not found")
         run = await self.journal.create_run(
-            RunCreateDTO(config_id=config_id, card_id=card_id, status="queued")
+            RunCreateDTO(
+                config_id=config_id,
+                card_id=card_id,
+                status="queued",
+                project_id=project_id,
+            )
         )
-        if initial_prompt:
+        workspace_dir: Path | None = None
+        if project_id is not None and self.session is not None:
+            try:
+                from src.modules.projects.service import ProjectsService
+
+                project = await ProjectsService(
+                    session=self.session, settings=self.settings
+                ).get_project(project_id)
+                if project is not None:
+                    workspace_dir = Path(project.workspace_path)
+                    await self.journal.set_workspace_ref(run.id, project.workspace_path)
+            except Exception:
+                if not getattr(self.session, "is_active", True):
+                    try:
+                        await self.session.rollback()
+                    except Exception:
+                        pass
+
+        attachment_list = list(attachments or ())
+        if attachment_list:
+            from src.modules.artifacts.repository import ArtifactCreateDTO
+            from src.modules.artifacts.service import ArtifactsService
+            from src.modules.projects.state import (
+                resolve_session_workspace_dir,
+                sanitize_workspace_filename,
+            )
+
+            if workspace_dir is None:
+                workspace_dir = resolve_session_workspace_dir(
+                    self.settings, session_id or run.id
+                )
+                await self.journal.set_workspace_ref(run.id, str(workspace_dir))
+            workspace_dir.mkdir(parents=True, exist_ok=True)
+            artifacts_svc = ArtifactsService(session=self.session, settings=self.settings)
+
+            for raw in attachment_list:
+                raw_name = (
+                    raw.get("name")
+                    if isinstance(raw, Mapping)
+                    else getattr(raw, "name", "attachment")
+                )
+                safe_name = sanitize_workspace_filename(str(raw_name or "attachment"))
+                raw_host_path = (
+                    raw.get("host_path")
+                    if isinstance(raw, Mapping)
+                    else getattr(raw, "host_path", None)
+                )
+                raw_size = int(
+                    (
+                        raw.get("size_bytes")
+                        if isinstance(raw, Mapping)
+                        else getattr(raw, "size_bytes", 0)
+                    )
+                    or 0
+                )
+                raw_preview = (
+                    raw.get("preview")
+                    if isinstance(raw, Mapping)
+                    else getattr(raw, "preview", None)
+                )
+                dest_path = (workspace_dir.resolve() / safe_name).resolve()
+                if raw_host_path:
+                    src_path = Path(str(raw_host_path))
+                    if src_path.is_file() and src_path.resolve() != dest_path:
+                        try:
+                            dest_path.write_bytes(src_path.read_bytes())
+                        except OSError:
+                            dest_path = src_path.resolve()
+                    elif src_path.is_file():
+                        dest_path = src_path.resolve()
+                actual_size = (
+                    dest_path.stat().st_size if dest_path.is_file() else raw_size
+                )
+                try:
+                    await artifacts_svc.save_artifact(
+                        ArtifactCreateDTO(
+                            run_id=run.id,
+                            kind="attachment",
+                            path=str(dest_path),
+                            size_bytes=actual_size,
+                            preview=str(raw_preview)[:500] if raw_preview else None,
+                        )
+                    )
+                except Exception:  # noqa: BLE001
+                    pass
+
+        effective_prompt = self._format_prompt_with_attachments(
+            initial_prompt, attachment_list
+        )
+        if effective_prompt:
             await self.journal.append_message(
                 MessageCreateDTO(
                     run_id=run.id,
                     session_id=session_id,
                     role="user",
-                    content=initial_prompt,
+                    content=effective_prompt,
                 )
             )
         await self.journal.enqueue_job(
@@ -659,25 +986,135 @@ class RunsService:
         run = await self.journal.get_run(run_id)
         if run is None:
             raise NotFoundError(f"Run {run_id} not found")
+        await self._load_runtime_mcp_tools(run)
+        await self._sync_card_status(run.card_id, "in_progress")
         # Declare the tools this run may use. Without this the provider sees an
         # empty tool list and the model refuses work it could do.
         config = await self.journal.get_config(run.config_id)
-        declared = list(config.tools) if config is not None and config.tools is not None else []
+        raw_declared = list(config.tools) if config is not None and config.tools is not None else []
+        declared = self._expand_declared_tools(raw_declared)
         policy = self.resolve_partition_policy(config)
         schemas = self.resolve_tool_schemas(declared)
+        system_prompt_override = await self._build_personalized_run_prompt(run, config)
         loop = self.build_loop(
             observer=observer,
             tool_schemas=schemas,
             policy=policy,
+            system_prompt_override=system_prompt_override,
         )
         try:
             result = await loop.run(run_id)
         except (InvariantViolation, LoopDependencyMissing) as exc:
             await self._fail_run(run_id, exc)
+            await self._sync_card_status(run.card_id, "failed")
             raise
-        if result.status == "completed":
+        if result.status == "awaiting_approval":
+            await self._sync_card_status(run.card_id, "awaiting_approval")
+        elif result.status == "completed":
+            await self._sync_card_status(run.card_id, "done")
             await self.enqueue_index_for_completed_run(result)
+        elif result.status == "failed":
+            await self._sync_card_status(run.card_id, "failed")
         return result
+
+    async def _build_personalized_run_prompt(
+        self,
+        run: RunDTO,
+        config: AgentConfigDTO | None,
+    ) -> str | None:
+        """Assemble the runtime system prompt with live SOUL.md, USER.md, MEMORY.md, and semantic auto-recall."""
+        if config is None:
+            return None
+        try:
+            from src.modules.memory.store import MemoryStore
+
+            store = MemoryStore(settings=self.settings)
+        except Exception:
+            store = None
+
+        recalled_chunks: list[dict[str, Any]] = []
+        if self.session is not None:
+            try:
+                owner_id = await self._resolve_run_owner_id(run)
+                messages = await self.journal.list_messages(run.id)
+                latest_user = next(
+                    (
+                        m.content.strip()
+                        for m in reversed(messages)
+                        if m.role == "user" and m.content and m.content.strip()
+                    ),
+                    None,
+                )
+                if owner_id is not None and latest_user and len(latest_user) >= 4:
+                    from src.modules.memory.service import MemoryService
+
+                    memory_svc = MemoryService(session=self.session, settings=self.settings)
+                    scopes = list(config.memory_scopes or ["global"])
+                    results = await memory_svc.search_memory(
+                        user_id=owner_id,
+                        query=latest_user,
+                        scopes=scopes,
+                        top_n=4,
+                    )
+                    recalled_chunks = [
+                        {
+                            "id": str(item.id),
+                            "content": item.content,
+                            "summary": item.summary,
+                            "similarity": float(item.similarity),
+                            "age_days": float(item.age_days),
+                            "final_score": float(item.final_score),
+                        }
+                        for item in results
+                        if float(item.final_score) > 0
+                    ]
+            except Exception:
+                recalled_chunks = []
+
+        merged_skills = list(config.skills or ())
+        for required_skill in ("proactivity", "vigil-agent"):
+            if required_skill not in merged_skills:
+                merged_skills.append(required_skill)
+
+        project_context: dict[str, Any] | None = None
+        if run.project_id is not None and self.session is not None:
+            try:
+                from src.modules.projects.service import ProjectsService
+
+                project = await ProjectsService(
+                    session=self.session, settings=self.settings
+                ).get_project(run.project_id)
+                if project is not None:
+                    project_context = {
+                        "name": project.name,
+                        "slug": project.slug,
+                        "workspace_path": project.workspace_path,
+                        "description": project.description,
+                        "instructions": project.instructions,
+                    }
+            except Exception:
+                project_context = None
+
+        return compose_run_system_prompt(
+            config.system_prompt,
+            store=store,
+            recalled_chunks=recalled_chunks,
+            skills=merged_skills,
+            project_context=project_context,
+        )
+
+    async def _sync_card_status(self, card_id: UUID | None, status: str) -> None:
+        """Keep the linked action card's lifecycle status synchronized with its run."""
+        if card_id is None or self.session is None:
+            return
+        try:
+            from src.modules.cards.repository import CardUpdateDTO
+            from src.modules.cards.service import CardsService
+
+            cards = CardsService(session=self.session, settings=self.settings)
+            await cards.update_card(card_id, CardUpdateDTO(status=status))
+        except Exception:
+            pass
 
     async def enqueue_index_for_completed_run(self, run: RunDTO) -> list[JobDTO]:
         """Enqueue one memory index job for each session of a completed run.
