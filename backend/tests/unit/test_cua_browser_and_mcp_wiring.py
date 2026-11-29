@@ -1,7 +1,9 @@
 """Unit and end-to-end tests for CUA browser driver and wired MCP runtime."""
 from __future__ import annotations
 
+import asyncio
 import base64
+import contextlib
 from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
@@ -34,6 +36,7 @@ from src.modules.runs.service import RunsService
 from src.modules.runs.state import InMemoryRunJournal
 from src.modules.runs.tools import invoke_tool
 from src.modules.runs.tools.browser import (
+    CDP_START_TIMEOUT_SECONDS,
     FALLBACK_PNG_BYTES,
     BrowserClickArgs,
     BrowserCUATaskArgs,
@@ -258,6 +261,61 @@ async def test_local_chromium_cdp_real_interactive_session(tmp_path: Path) -> No
         assert "Hello Vigil" in ext.content["markdown"]
     finally:
         await close_browser_session(tmp_path)
+
+
+@pytest.mark.asyncio
+async def test_cdp_launch_reports_the_childs_own_stderr(tmp_path: Path) -> None:
+    """A Chromium launch that dies must name the child's reason, not only a timeout.
+
+    The real launch was reported in CI as ``Chromium did not publish
+    DevToolsActivePort within 10s`` with no further detail, and the same test passed on a
+    quieter run of the same runner image. This pins the diagnosis path with a stub child
+    that writes to stderr and exits, so the next failure carries its cause.
+    """
+    from src.modules.runs.tools.browser import _drain_process_stderr, _wait_for_cdp_port
+
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-c",
+        "import sys; sys.stderr.write('chrome: no usable sandbox\\n'); sys.exit(9)",
+        stdout=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    sink = bytearray()
+    drain = asyncio.create_task(_drain_process_stderr(proc, sink))
+    try:
+        with pytest.raises(RuntimeError) as excinfo:
+            await _wait_for_cdp_port(tmp_path, proc, sink, timeout=5.0)
+        message = str(excinfo.value)
+        assert "exited early" in message
+        assert "no usable sandbox" in message, message
+    finally:
+        drain.cancel()
+
+
+@pytest.mark.asyncio
+async def test_cdp_launch_budget_is_generous(tmp_path: Path) -> None:
+    """The port wait must outlast a cold start on a loaded runner, and say how long it waited."""
+    from src.modules.runs.tools.browser import _drain_process_stderr, _wait_for_cdp_port
+
+    assert CDP_START_TIMEOUT_SECONDS >= 30.0, CDP_START_TIMEOUT_SECONDS
+
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable, "-c", "import time; time.sleep(30)",
+        stdout=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    sink = bytearray()
+    drain = asyncio.create_task(_drain_process_stderr(proc, sink))
+    try:
+        with pytest.raises(TimeoutError) as excinfo:
+            await _wait_for_cdp_port(tmp_path, proc, sink, timeout=0.3)
+        assert "within 0.3s" in str(excinfo.value)
+    finally:
+        drain.cancel()
+        with contextlib.suppress(ProcessLookupError):
+            proc.kill()
+        await proc.wait()
 
 
 # =============================================================================

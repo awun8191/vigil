@@ -837,23 +837,50 @@ def _find_chromium_binary(settings: Settings) -> str | None:
     return None
 
 
-async def _wait_for_cdp_port(profile_dir: Path, proc: asyncio.subprocess.Process) -> int:
-    """Wait for Chromium's DevToolsActivePort file or stderr announcement."""
+# Chromium's cold start on a shared CI runner is not the warm desktop start: the same test
+# passed and failed on the same runner image, so the old 10 s budget measured the runner.
+# Keep the budget generous, and keep the child's stderr so a real failure names its cause.
+CDP_START_TIMEOUT_SECONDS = 30.0
+
+
+async def _drain_process_stderr(proc: asyncio.subprocess.Process, sink: bytearray) -> None:
+    """Keep the tail of the child's stderr in ``sink``; the pipe must be drained or it fills."""
+    if proc.stderr is None:
+        return
+    with contextlib.suppress(Exception):
+        while True:
+            chunk = await proc.stderr.read(4096)
+            if not chunk:
+                return
+            sink.extend(chunk)
+            del sink[:-2000]
+
+
+async def _wait_for_cdp_port(
+    profile_dir: Path,
+    proc: asyncio.subprocess.Process,
+    stderr_tail: bytearray,
+    timeout: float = CDP_START_TIMEOUT_SECONDS,
+) -> int:
+    """Wait for Chromium's DevToolsActivePort file, or raise with the reason it never came."""
     port_file = profile_dir / "DevToolsActivePort"
-    deadline = asyncio.get_running_loop().time() + 10.0
+
+    def _why() -> str:
+        text = bytes(stderr_tail).decode("utf-8", "replace").strip()
+        return f": {text[-400:]}" if text else ""
+
+    deadline = asyncio.get_running_loop().time() + timeout
     while asyncio.get_running_loop().time() < deadline:
         if proc.returncode is not None:
-            err = ""
-            if proc.stderr is not None:
-                with contextlib.suppress(Exception):
-                    err = (await proc.stderr.read()).decode("utf-8", "replace")[:400]
-            raise RuntimeError(f"Chromium exited early (code {proc.returncode}): {err}")
+            raise RuntimeError(f"Chromium exited early (code {proc.returncode}){_why()}")
         if port_file.is_file():
             lines = port_file.read_text(encoding="utf-8", errors="replace").splitlines()
             if lines and lines[0].strip().isdigit():
                 return int(lines[0].strip())
         await asyncio.sleep(0.05)
-    raise TimeoutError("Chromium did not publish DevToolsActivePort within 10s")
+    raise TimeoutError(
+        f"Chromium did not publish DevToolsActivePort within {timeout:g}s{_why()}"
+    )
 
 
 async def _ensure_cdp_session(context: ToolContext, settings: Settings) -> LocalCDPSession:
@@ -900,8 +927,10 @@ async def _ensure_cdp_session(context: ToolContext, settings: Settings) -> Local
         stdout=asyncio.subprocess.DEVNULL,
         stderr=asyncio.subprocess.PIPE,
     )
+    stderr_tail = bytearray()
+    stderr_task = asyncio.create_task(_drain_process_stderr(proc, stderr_tail))
     try:
-        port = await _wait_for_cdp_port(profile_dir, proc)
+        port = await _wait_for_cdp_port(profile_dir, proc, stderr_tail)
         async with httpx.AsyncClient(timeout=5.0) as client:
             targets_resp = await client.get(f"http://127.0.0.1:{port}/json/list")
             targets = targets_resp.json()
@@ -935,6 +964,10 @@ async def _ensure_cdp_session(context: ToolContext, settings: Settings) -> Local
             proc.kill()
         shutil.rmtree(profile_dir, ignore_errors=True)
         raise
+    finally:
+        stderr_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await stderr_task
 
 
 async def _cdp_wait_ready(session: LocalCDPSession, wait_for_selector: str | None = None) -> None:
