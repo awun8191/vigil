@@ -1,14 +1,14 @@
-"""The ``skill_load`` tool: copy one installed skill into the sandbox workspace.
+"""The ``skill_load`` tool: copy one installed skill into the sandbox workspace and return its instructions.
 
 The tool is a ``local`` tool. It resolves the skill name against the configured
-skills root and rejects any path that escapes that root. It then writes each
-file below ``/workspace/skills/<name>`` through the sandbox runner. The runner
-resolves the container path and rejects an escape a second time.
+skills root and rejects any path that escapes that root. It writes each file
+below ``/workspace/skills/<name>`` through the sandbox runner and returns both
+the written file list and the ``SKILL.md`` body so the agent can follow the
+skill immediately without a second ``read`` round-trip.
 """
 from __future__ import annotations
 
 import asyncio
-from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -18,7 +18,6 @@ from src.modules.runs.tools import Tool, ToolContext, ToolResult
 from src.modules.skills.service import (
     collect_skill_files,
     locate_skill_dir,
-    resolve_skill_dir,
     write_skill_files,
 )
 
@@ -36,13 +35,28 @@ class SkillLoadArgs(BaseModel):
 
 
 async def skill_load(args: SkillLoadArgs, context: ToolContext) -> ToolResult:
-    """Copy the named skill into ``/workspace/skills/<name>``.
+    """Copy the named skill into ``/workspace/skills/<name>`` and return its ``SKILL.md`` text.
 
     A missing skill, an unsafe name, or a file that escapes the skill directory
     returns a failed result. The tool does not raise across the tool boundary.
     """
+    settings = get_settings()
+    if context.session is not None:
+        try:
+            from src.modules.skills.service import SkillsService
+
+            record = await SkillsService(
+                session=context.session, settings=settings
+            ).get_by_name(args.name)
+            if record is not None and not record.enabled:
+                return ToolResult.failure(
+                    f"skill '{args.name}' is disabled. Enable it in Settings > Skills before loading."
+                )
+        except Exception:
+            pass
+
     try:
-        skill_dir = locate_skill_dir(get_settings().SKILLS_ROOT, args.name)
+        skill_dir = locate_skill_dir(settings.SKILLS_ROOT, args.name)
         files = await asyncio.to_thread(collect_skill_files, skill_dir)
         written = await write_skill_files(
             files, args.name, context.runner, context.container_id
@@ -51,15 +65,18 @@ async def skill_load(args: SkillLoadArgs, context: ToolContext) -> ToolResult:
         return ToolResult.failure(exc.message)
     except FileNotFoundError as exc:
         return ToolResult.failure(f"skill not found: {args.name}: {exc}")
-    return ToolResult.success(written)
+
+    skill_md_bytes = files.get("SKILL.md", b"")
+    skill_md = skill_md_bytes.decode("utf-8", errors="replace").strip()
+    return ToolResult.success({"files": written, "skill_md": skill_md})
 
 
 SKILL_TOOLS: tuple[Tool, ...] = (
     Tool.define(
         name="skill_load",
         description=(
-            "Copy an installed skill into /workspace/skills/<name>. "
-            "Returns the file names that the copy wrote."
+            "Load an installed skill into /workspace/skills/<name> and return its "
+            "SKILL.md instructions directly along with the copied file names."
         ),
         level="local",
         args_model=SkillLoadArgs,

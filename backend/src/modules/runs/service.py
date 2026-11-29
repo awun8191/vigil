@@ -734,10 +734,13 @@ class RunsService:
         The read path calls this, so it never rewrites a row that exists: a
         client that edited the ``approval_policy`` or the ``system_prompt`` of
         ``vigil-default`` keeps its edit, and a GET has no write side effect.
-        Only an absent row is inserted, with the Karpathy engineering
-        guidelines, the Brainstorming discipline and the ASD-STE100 writing
-        rules in its ``system_prompt``, all 11 harness tools, and the 9 bundled
-        skills, with the proactivity skill body loaded into context.
+        Only an absent row is inserted. Its ``system_prompt`` carries the
+        conversational voice and writing style rules, the Karpathy engineering
+        guidelines, and the skill catalog, with the 9 bundled skills and all 11
+        harness tools. The ``proactivity`` skill body is background-only and is
+        not in a run prompt yet: it loads only when a caller passes
+        ``include_proactivity=True`` to
+        :func:`~src.modules.runs.core_context.build_core_system_prompt`.
         """
         existing = await self.journal.get_config_by_name(name)
         if existing is not None:
@@ -1071,10 +1074,27 @@ class RunsService:
             except Exception:
                 recalled_chunks = []
 
-        merged_skills = list(config.skills or ())
-        for required_skill in ("proactivity", "vigil-agent"):
-            if required_skill not in merged_skills:
-                merged_skills.append(required_skill)
+        disabled_skills: set[str] = set()
+        enabled_registered: list[str] = []
+        if self.session is not None:
+            try:
+                from src.modules.skills.service import SkillsService
+
+                skill_svc = SkillsService(session=self.session, settings=self.settings)
+                registered = await skill_svc.list_skills(enabled_only=False)
+                disabled_skills = {s.name for s in registered if not s.enabled}
+                enabled_registered = [s.name for s in registered if s.enabled]
+            except Exception:
+                disabled_skills = set()
+                enabled_registered = []
+
+        base_skills = list(config.skills or DEFAULT_BUNDLED_SKILLS)
+        merged_skills = [s for s in base_skills if s not in disabled_skills]
+        for skill_name in enabled_registered:
+            if skill_name not in merged_skills:
+                merged_skills.append(skill_name)
+        if "vigil-agent" not in disabled_skills and "vigil-agent" not in merged_skills:
+            merged_skills.append("vigil-agent")
 
         project_context: dict[str, Any] | None = None
         if run.project_id is not None and self.session is not None:

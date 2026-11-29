@@ -187,6 +187,18 @@ These keys matter most:
 
 Money is stored as `cost_micros`, an integer count of micro-USD. No column holds a float.
 
+### Skills and proactivity
+
+Bundled skills live in [`backend/src/modules/skills/bundled/`](backend/src/modules/skills/bundled/).
+The first `GET /api/v1/skills` seeds a registry row for each one, and the Settings, Skills
+section toggles them. A disabled skill stays out of the run prompt, and `skill_load` refuses it.
+
+Ambient proactivity is background-only by design.
+`build_core_system_prompt(..., include_proactivity=True)` appends the `proactivity` skill body to
+a prompt, and no caller passes that flag yet. Live chat runs and background runs therefore both
+start without the trigger rules, and the agent is told to keep simulated nudge CTAs out of chat.
+Wire the flag from a background caller when scheduled proactivity is ready.
+
 ---
 
 ## Documentation

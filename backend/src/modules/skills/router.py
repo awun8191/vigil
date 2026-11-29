@@ -8,11 +8,14 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, status
 
 from src.config.exceptions import NotFoundError
+from src.config.logging import get_logger
 from src.config.settings import Settings
 from src.dependencies import get_current_device, get_skills_service
 from src.modules.auth.repository import DeviceDTO
 from src.modules.skills.data import SkillInstallRequest, SkillResponse
 from src.modules.skills.service import SkillsService
+
+logger = get_logger("vigil.skills")
 
 
 def build_skills_router(settings: Settings) -> APIRouter:
@@ -38,6 +41,13 @@ def build_skills_router(settings: Settings) -> APIRouter:
         service: SkillsService = Depends(get_skills_service),
         _device: DeviceDTO = Depends(get_current_device),
     ) -> list[SkillResponse]:
+        if settings.APP_ENV != "test":
+            try:
+                await service.sync_bundled_skills()
+            except Exception as exc:
+                # A seed failure must not fail the read: the registry still lists what
+                # it holds, and the next call seeds again.
+                logger.warning("bundled skill seed skipped", error=str(exc))
         skills = await service.list_skills(enabled_only=enabled_only)
         return [SkillResponse.model_validate(s) for s in skills]
 

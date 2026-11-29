@@ -204,8 +204,9 @@ def test_collect_skill_files_rejects_a_missing_directory(tmp_path: Path) -> None
         collect_skill_files(tmp_path / "absent")
 
 
-def test_bundled_skills_have_valid_manifests_and_core_context_embeds_philosophy() -> None:
-    """Every bundled skill has a valid manifest, and Karpathy/Brainstorming live in core context."""
+def test_bundled_skills_have_valid_manifests_and_core_context_embeds_philosophy(tmp_path: Path) -> None:
+    """Every bundled skill has a valid manifest, conversational voice is active, and ambient proactivity is background-only."""
+    from src.modules.memory.store import MemoryStore
     from src.modules.runs.core_context import (
         DEFAULT_BUNDLED_SKILLS,
         build_core_system_prompt,
@@ -220,7 +221,7 @@ def test_bundled_skills_have_valid_manifests_and_core_context_embeds_philosophy(
     bundled_names = sorted(p.name for p in BUNDLED_SKILLS_ROOT.iterdir() if p.is_dir())
     assert set(bundled_names) == set(DEFAULT_BUNDLED_SKILLS)
     assert "karpathy-guidelines" not in bundled_names
-    assert "brainstorming" not in bundled_names
+    assert "brainstorming" in bundled_names
 
     for name in DEFAULT_BUNDLED_SKILLS:
         located = locate_skill_dir("/nonexistent/skills/root", name)
@@ -231,13 +232,95 @@ def test_bundled_skills_have_valid_manifests_and_core_context_embeds_philosophy(
         files = collect_skill_files(located)
         assert "SKILL.md" in files
 
-    prompt = build_core_system_prompt(skills=DEFAULT_BUNDLED_SKILLS)
+    store = MemoryStore(home_dir=tmp_path)
+    prompt = build_core_system_prompt(skills=DEFAULT_BUNDLED_SKILLS, store=store)
     assert "Think Before Coding" in prompt
     assert "Simplicity First" in prompt
     assert "Surgical Changes" in prompt
     assert "Goal-Driven Execution" in prompt
-    assert "Streamlined Brainstorming" in prompt
-    assert "high-end-visual-design" in prompt
-    assert "ASD-STE100" in prompt
-    assert "Emoji" in prompt
+    assert "Conversational Voice" in prompt
+    assert "Never use em dashes" in prompt
+    assert "\u2014" not in prompt
+    assert "ASD-STE100" not in prompt
+    assert "brainstorming" in prompt
+    assert "design-taste-frontend" in prompt
+    assert "emil-design-eng" in prompt
+    # Ambient proactivity must NOT be injected into live conversational runs by default
+    assert "## Ambient Proactivity" not in prompt
 
+    # Scheduled background jobs can opt in explicitly
+    bg_prompt = build_core_system_prompt(
+        skills=DEFAULT_BUNDLED_SKILLS,
+        store=store,
+        include_proactivity=True,
+    )
+    assert "## Ambient Proactivity (Background Job)" in bg_prompt
+
+
+@pytest.mark.asyncio
+async def test_sync_bundled_skills_seeds_and_preserves_disabled_state(tmp_path: Path) -> None:
+    """Bundled skills seed into the registry and keep disabled toggles across re-syncs."""
+    from src.modules.runs.core_context import DEFAULT_BUNDLED_SKILLS
+
+    settings = Settings(APP_ENV="test", SKILLS_ROOT=str(tmp_path / "skills"))
+    service = SkillsService(session=None, settings=settings)
+
+    seeded = await service.sync_bundled_skills()
+    assert {s.name for s in seeded} == set(DEFAULT_BUNDLED_SKILLS)
+    assert all(s.source == "builtin" and s.enabled for s in seeded)
+
+    brainstorming = await service.get_by_name("brainstorming")
+    assert brainstorming is not None
+    updated = await service.update_status(brainstorming.id, False)
+    assert updated is not None and updated.enabled is False
+
+    # Re-syncing must NOT re-enable a skill the user turned off
+    await service.sync_bundled_skills()
+    after = await service.get_by_name("brainstorming")
+    assert after is not None and after.enabled is False
+    enabled_names = {s.name for s in await service.list_skills(enabled_only=True)}
+    assert "brainstorming" not in enabled_names
+
+
+@pytest.mark.asyncio
+async def test_sync_bundled_skills_survives_a_lost_insert_race(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A name another client inserts between the read and the write must not fail the sync.
+
+    The list endpoint seeds before it reads, so two clients can both find one name
+    absent and both insert it. This test plays the side that loses: ``save_skill``
+    raises the unique-name ``IntegrityError`` the database would raise, while the
+    winning row stays visible to a later read. The sync must adopt that row, raise
+    nothing, and report the name once.
+    """
+    from sqlalchemy.exc import IntegrityError
+
+    from src.modules.runs.core_context import DEFAULT_BUNDLED_SKILLS
+
+    settings = Settings(APP_ENV="test", SKILLS_ROOT=str(tmp_path / "skills"))
+    service = SkillsService(session=None, settings=settings)
+    await service.sync_bundled_skills()
+
+    winner = await service.get_by_name("brainstorming")
+    assert winner is not None
+
+    # The registry starts empty, so the sync must try to insert every name. The stub
+    # below publishes the winner's row at the moment the losing insert fails, exactly
+    # as a concurrent client would leave it.
+    service._memory = {}
+    real_save = SkillsService.save_skill
+
+    async def losing_save(self, data):  # type: ignore[no-untyped-def]
+        if data.name == "brainstorming":
+            self._memory[winner.id] = winner
+            raise IntegrityError("insert into skills", {}, Exception("duplicate key"))
+        return await real_save(self, data)
+
+    monkeypatch.setattr(SkillsService, "save_skill", losing_save)
+
+    seeded = await service.sync_bundled_skills()
+    names = [s.name for s in seeded]
+    assert set(names) == set(DEFAULT_BUNDLED_SKILLS)
+    assert names.count("brainstorming") == 1
+    assert {s.name for s in await service.list_skills()} == set(DEFAULT_BUNDLED_SKILLS)
