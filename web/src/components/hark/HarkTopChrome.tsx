@@ -1,9 +1,11 @@
 import { Home, Search, UserRound } from 'lucide-react';
 import { motion } from 'framer-motion';
 
+export type HarkNavTab = 'home' | 'chat' | 'projects';
+
 interface Props {
-  activeTab: 'chat' | 'projects';
-  onTabChange: (tab: 'chat' | 'projects') => void;
+  activeTab: HarkNavTab;
+  onTabChange: (tab: HarkNavTab) => void;
   onHomeClick: () => void;
   onSearchClick: () => void;
   onProfileClick: () => void;
@@ -15,6 +17,12 @@ const RAIL_LABEL: Record<Props['leftRailMode'], string> = {
   clock: 'Clock',
   collapsed: 'Hidden',
 };
+
+const TABS: { id: HarkNavTab; label: string }[] = [
+  { id: 'home', label: 'Home' },
+  { id: 'chat', label: 'Chat' },
+  { id: 'projects', label: 'Projects' },
+];
 
 const TAB_SPRING = { type: 'spring' as const, stiffness: 500, damping: 35 };
 
@@ -28,7 +36,7 @@ export function HarkTopChrome({
 }: Props) {
   return (
     <header className="pointer-events-none fixed inset-x-0 top-0 z-40 grid grid-cols-[1fr_auto_1fr] items-start gap-2 px-4 py-4 sm:gap-3 sm:px-6 sm:py-5">
-      <div className="pointer-events-auto flex items-center">
+      <div className="pointer-events-auto flex items-center gap-3">
         <button
           type="button"
           onClick={onHomeClick}
@@ -38,57 +46,45 @@ export function HarkTopChrome({
         >
           <Home size={18} strokeWidth={1.75} />
         </button>
+        <span
+          className="hidden text-[22px] font-normal tracking-[-0.02em] text-[var(--text)] sm:inline"
+          style={{ fontFamily: 'var(--font-serif)' }}
+        >
+          Vigil
+        </span>
       </div>
 
       <div className="pointer-events-auto justify-self-center">
         <div className="chrome-pill flex h-10 items-center rounded-full p-1">
-          <button
-            type="button"
-            aria-pressed={activeTab === 'chat'}
-            onClick={() => onTabChange('chat')}
-            className="relative z-10 flex h-8 items-center rounded-full px-3 text-[12.5px] font-semibold transition-colors duration-200 sm:px-5 sm:text-[13px]"
-          >
-            {activeTab === 'chat' ? (
-              <motion.span
-                layoutId="hark-active-tab"
-                transition={TAB_SPRING}
-                className="absolute inset-0 rounded-full bg-[var(--chrome-active-bg)] shadow-sm"
-              />
-            ) : null}
-            <span
-              className={`relative z-10 ${
-                activeTab === 'chat'
-                  ? 'text-[var(--chrome-active-ink)]'
-                  : 'text-[var(--chrome-inactive)] transition-colors hover:text-[var(--text)]'
-              }`}
-            >
-              Chat
-            </span>
-          </button>
-
-          <button
-            type="button"
-            aria-pressed={activeTab === 'projects'}
-            onClick={() => onTabChange('projects')}
-            className="relative z-10 flex h-8 items-center rounded-full px-3 text-[12.5px] font-semibold transition-colors duration-200 sm:px-5 sm:text-[13px]"
-          >
-            {activeTab === 'projects' ? (
-              <motion.span
-                layoutId="hark-active-tab"
-                transition={TAB_SPRING}
-                className="absolute inset-0 rounded-full bg-[var(--chrome-active-bg)] shadow-sm"
-              />
-            ) : null}
-            <span
-              className={`relative z-10 ${
-                activeTab === 'projects'
-                  ? 'text-[var(--chrome-active-ink)]'
-                  : 'text-[var(--chrome-inactive)] transition-colors hover:text-[var(--text)]'
-              }`}
-            >
-              Projects
-            </span>
-          </button>
+          {TABS.map((tab) => {
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => onTabChange(tab.id)}
+                className="relative z-10 flex h-8 items-center rounded-full px-3 text-[12.5px] font-medium transition-colors duration-200 sm:px-5 sm:text-[13px]"
+              >
+                {active ? (
+                  <motion.span
+                    layoutId="hark-active-tab"
+                    transition={TAB_SPRING}
+                    className="absolute inset-0 rounded-full bg-[var(--chrome-active-bg)] shadow-sm"
+                  />
+                ) : null}
+                <span
+                  className={`relative z-10 ${
+                    active
+                      ? 'text-[var(--chrome-active-ink)]'
+                      : 'text-[var(--chrome-inactive)] transition-colors hover:text-[var(--text)]'
+                  }`}
+                >
+                  {tab.label}
+                </span>
+              </button>
+            );
+          })}
         </div>
       </div>
 
