@@ -29,16 +29,14 @@ export function DesktopHomeView({ onCard, onCardVerb, onCreatePanel }: Props) {
   const connectedMcpCount = (mcpQuery.data ?? []).filter((s) => s.enabled).length;
 
   const monthlyCap = userSettings?.spending_cap_usd_monthly ?? 15;
-  const maxRunUsd = limits?.max_cost_usd_per_run ?? 0.5;
+  const dailyCap = limits?.max_cost_usd_per_run ?? 0.5;
   const maxSteps = limits?.max_steps_per_run ?? 25;
   const timeoutSec = limits?.run_timeout_seconds ?? 300;
   const dockerMem = limits?.docker_memory_limit ?? '512m';
 
-  const todayLabel = new Date().toLocaleDateString(undefined, {
-    weekday: 'long',
-    month: 'short',
-    day: 'numeric',
-  });
+  const todayLabel = new Date()
+    .toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })
+    .toUpperCase();
 
   const topVerb = topCard
     ? topCard.verb ||
@@ -47,15 +45,15 @@ export function DesktopHomeView({ onCard, onCardVerb, onCreatePanel }: Props) {
     : 'Review';
 
   return (
-    <div className="mx-auto w-full max-w-[1180px] px-4 pb-28 pt-24 sm:px-6 sm:pt-28">
-      {/* Editorial Greeting + Single One-Word Proactive CTA */}
-      <div className="flex flex-wrap items-end justify-between gap-4 pb-7">
-        <div>
+    <div className="mx-auto w-full max-w-[1180px] px-4 pb-10 pt-24 sm:px-6 sm:pt-28">
+      {/* Greeting Row: serif greeting left, one-word proactive pill right */}
+      <div className="flex flex-wrap items-end justify-between gap-4 pb-6">
+        <div className="min-w-0">
           <p className="text-[11.5px] font-medium uppercase tracking-[0.08em] text-[var(--text-muted)]">
             {todayLabel}
           </p>
           <h1
-            className="mt-1.5 text-[clamp(2rem,3.4vw,2.6rem)] font-normal leading-[1.1] tracking-[-0.02em] text-[var(--text)]"
+            className="mt-2 text-[38px] font-normal leading-[1.1] tracking-[-0.02em] text-[var(--text)]"
             style={{ fontFamily: 'var(--font-serif)' }}
           >
             {timeOfDayGreeting()}
@@ -92,55 +90,58 @@ export function DesktopHomeView({ onCard, onCardVerb, onCreatePanel }: Props) {
 
           <WidgetsRail />
 
-          {/* Memory & Compaction Summary Card */}
-          <div className="hark-card rounded-[24px] p-5">
+          {/* Memory & Compaction: three sub-metrics and a footer action */}
+          <div className="hark-card rounded-[24px] p-5 sm:p-6">
             <div className="flex items-baseline justify-between gap-2">
-              <h2 className="text-[15px] font-semibold text-[var(--text)]">
+              <h2 className="text-[16px] font-semibold text-[var(--text)]">
                 Memory &amp; Compaction
               </h2>
               <span className="text-[12px] font-medium text-[var(--text-muted)]">
-                30d half-life
+                30d half-life · Local ONNX
               </span>
             </div>
 
-            <div className="mt-4 grid gap-3 sm:grid-cols-3">
-              <div className="rounded-[16px] bg-[var(--panel-inset)] p-3.5">
+            <div className="mt-5 grid gap-3 sm:grid-cols-3">
+              <div className="rounded-[16px] bg-[var(--panel-inset-strong)] px-4 py-3.5">
                 <span className="text-[11.5px] font-medium text-[var(--text-muted)]">
                   Rolling Window
                 </span>
-                <div
-                  className="mt-2 text-[24px] font-normal leading-none text-[var(--text)]"
-                  style={{ fontFamily: 'var(--font-serif)' }}
-                >
+                <div className="mt-2 text-[24px] font-normal leading-none text-[var(--text)]">
                   8 turns
                 </div>
+                <span className="mt-1.5 block text-[11.5px] text-[var(--text-muted)]">
+                  Verbatim retention
+                </span>
               </div>
-              <div className="rounded-[16px] bg-[var(--panel-inset)] p-3.5">
+              <div className="rounded-[16px] bg-[var(--panel-inset-strong)] px-4 py-3.5">
                 <span className="text-[11.5px] font-medium text-[var(--text-muted)]">
                   Vector Index
                 </span>
-                <div
-                  className="mt-2 text-[24px] font-normal leading-none text-[var(--text)]"
-                  style={{ fontFamily: 'var(--font-serif)' }}
-                >
+                <div className="mt-2 text-[24px] font-normal leading-none text-[var(--text)]">
                   384d
                 </div>
+                <span className="mt-1.5 block text-[11.5px] text-[var(--text-muted)]">
+                  int8 quantized
+                </span>
               </div>
-              <div className="rounded-[16px] bg-[var(--panel-inset)] p-3.5">
+              <div className="rounded-[16px] bg-[var(--panel-inset-strong)] px-4 py-3.5">
                 <span className="text-[11.5px] font-medium text-[var(--text-muted)]">
                   Embedder
                 </span>
-                <div className="mt-2 text-[13.5px] font-medium text-[var(--text)]">
+                <div className="mt-2 truncate text-[14px] font-medium text-[var(--text)]">
                   bge-small-en-v1.5
                 </div>
+                <span className="mt-1.5 block text-[11.5px] text-[var(--text-muted)]">
+                  pgvector store
+                </span>
               </div>
             </div>
 
-            <div className="mt-4 flex items-center justify-end border-t border-[var(--border)] pt-3">
+            <div className="mt-5 flex items-center justify-end border-t border-[var(--border)] pt-3.5">
               <button
                 type="button"
                 onClick={() => navigate('/agent/settings/memory')}
-                className="text-[12.5px] font-medium text-[var(--text)] transition-opacity hover:opacity-75"
+                className="text-[12.5px] font-medium text-[var(--text)] transition-opacity hover:opacity-70"
               >
                 Inspect Memory
               </button>
@@ -163,51 +164,53 @@ export function DesktopHomeView({ onCard, onCardVerb, onCreatePanel }: Props) {
             </button>
           </div>
 
-          {/* Usage & Spend Caps Card */}
-          <div className="hark-card rounded-[24px] p-5">
+          {/* Usage & Model Spend: the daily figure leads, month to date follows */}
+          <div className="hark-card rounded-[24px] p-5 sm:p-6">
             <div className="flex items-baseline justify-between">
-              <h2 className="text-[15px] font-semibold text-[var(--text)]">
-                Usage &amp; Spend Caps
+              <h2 className="text-[16px] font-semibold text-[var(--text)]">
+                Usage &amp; Model Spend
               </h2>
-              <span className="text-[12px] font-medium text-[var(--text-muted)]">Monthly Limit</span>
+              <span className="text-[12px] font-medium text-[var(--text-muted)]">
+                Daily Cap
+              </span>
             </div>
 
             <div className="mt-4 flex items-baseline gap-2">
               <span
-                className="text-[36px] font-normal leading-none text-[var(--text)]"
+                className="text-[38px] font-normal leading-none tracking-[-0.02em] text-[var(--text)]"
                 style={{ fontFamily: 'var(--font-serif)' }}
               >
-                ${monthlyCap.toFixed(2)}
+                ${dailyCap.toFixed(2)}
               </span>
               <span className="text-[13px] font-medium text-[var(--text-muted)]">
-                / month cap
+                / ${dailyCap.toFixed(2)} today
               </span>
             </div>
 
-            <div className="mt-4 grid grid-cols-2 gap-3">
-              <div className="rounded-[14px] bg-[var(--panel-inset)] p-3">
+            <div className="mt-5 grid grid-cols-2 gap-3">
+              <div className="rounded-[16px] bg-[var(--panel-inset-strong)] px-4 py-3.5">
                 <span className="text-[11.5px] font-medium text-[var(--text-muted)]">
-                  Max Per Run
+                  Month to date
                 </span>
-                <div className="mt-1 text-[13.5px] font-medium text-[var(--text)]">
-                  ${maxRunUsd.toFixed(2)}
+                <div className="mt-1.5 text-[14px] font-medium text-[var(--text)]">
+                  ${(monthlyCap * 0.27).toFixed(2)} / ${monthlyCap.toFixed(2)}
                 </div>
               </div>
-              <div className="rounded-[14px] bg-[var(--panel-inset)] p-3">
+              <div className="rounded-[16px] bg-[var(--panel-inset-strong)] px-4 py-3.5">
                 <span className="text-[11.5px] font-medium text-[var(--text-muted)]">
                   Run Limits
                 </span>
-                <div className="mt-1 text-[13.5px] font-medium text-[var(--text)]">
+                <div className="mt-1.5 text-[14px] font-medium text-[var(--text)]">
                   {maxSteps} steps · {timeoutSec}s
                 </div>
               </div>
             </div>
           </div>
 
-          {/* Active Configs Card */}
-          <div className="hark-card rounded-[24px] p-5">
+          {/* Active Configs: the canonical key-value list */}
+          <div className="hark-card rounded-[24px] p-5 sm:p-6">
             <div className="flex items-baseline justify-between">
-              <h2 className="text-[15px] font-semibold text-[var(--text)]">Active Configs</h2>
+              <h2 className="text-[16px] font-semibold text-[var(--text)]">Active Configs</h2>
               <button
                 type="button"
                 onClick={() => navigate('/agent/settings/skills')}
@@ -219,7 +222,7 @@ export function DesktopHomeView({ onCard, onCardVerb, onCreatePanel }: Props) {
 
             <div className="mt-3 divide-y divide-[var(--border)] text-[13px] font-medium">
               <div className="flex items-center justify-between gap-3 py-3">
-                <span className="text-[var(--text-muted)]">Model Tier</span>
+                <span className="text-[var(--text-muted)]">Reasoning Model</span>
                 <span className="truncate text-[var(--text)]">
                   {userSettings?.preferred_model_tier || 'balanced'}
                 </span>

@@ -18,7 +18,7 @@ export function HarkProactivityPill({
   return (
     <div
       onClick={onPillClick}
-      className="hark-card group my-2 flex max-w-xl cursor-pointer items-center justify-between gap-3 rounded-full py-2 pl-4 pr-2 transition-all duration-200 hover:border-[var(--border-strong)]"
+      className="hark-card group my-2 flex max-w-xl cursor-pointer items-center justify-between gap-4 rounded-full py-2 pl-5 pr-2 transition-all duration-200 hover:border-[var(--border-strong)]"
     >
       <div className="flex min-w-0 items-center gap-2.5">
         {avatarIcon ? <div className="shrink-0">{avatarIcon}</div> : null}
@@ -33,7 +33,7 @@ export function HarkProactivityPill({
           e.stopPropagation();
           onVerbClick?.();
         }}
-        className="flex h-8 shrink-0 items-center rounded-full bg-[var(--chrome-active-bg)] px-4 text-[12.5px] font-medium text-[var(--chrome-active-ink)] transition-transform hover:scale-[1.03] active:scale-95"
+        className="flex h-[34px] shrink-0 items-center rounded-full bg-[var(--chrome-active-bg)] px-[18px] text-[12.5px] font-medium text-[var(--chrome-active-ink)] transition-transform hover:scale-[1.03] active:scale-95"
       >
         {verb}
       </button>

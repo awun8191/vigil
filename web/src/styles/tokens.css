@@ -99,60 +99,60 @@
   --letter-spacing-heading: -0.015em;
 
   /* Monochrome black canvas, lifted with white light and neutral gray surfaces */
-  --bg-from: #000000;
-  --bg-mid: #080808;
-  --bg-to: #1a1a1a;
-  --surface-solid: #101010;
-  --surface: var(--surface-solid);
-  --bg: var(--surface-solid);
-  --card: rgba(26, 26, 26, 0.70);
-  --card-hover: rgba(36, 36, 36, 0.86);
-  --card-strong: rgba(46, 46, 46, 0.94);
-  --card-highlight: rgba(255, 255, 255, 0.08);
-  --border: rgba(255, 255, 255, 0.09);
+  --bg-from: #212A40;
+  --bg-mid: #455477;
+  --bg-to: #455477;
+  --surface-solid: #15171C;
+  --surface: #15171CE0;
+  --bg: #15171C;
+  --card: rgba(21, 23, 28, 0.92);
+  --card-hover: rgba(31, 35, 42, 0.95);
+  --card-strong: rgba(41, 46, 55, 0.96);
+  --card-highlight: rgba(255, 255, 255, 0.09);
+  --border: rgba(255, 255, 255, 0.10);
   --border-strong: rgba(255, 255, 255, 0.20);
 
   /* Specular Rim Catchlight */
-  --shadow-rim: inset 0 1px 0 0 rgba(255, 255, 255, 0.08);
-  --specular-rim: inset 0 1px 0 0 rgba(255, 255, 255, 0.08);
-  --specular-rim-strong: inset 0 1px 0 0 rgba(255, 255, 255, 0.15);
+  --shadow-rim: inset 0 1px 0 0 rgba(255, 255, 255, 0.09);
+  --specular-rim: inset 0 1px 0 0 rgba(255, 255, 255, 0.09);
+  --specular-rim-strong: inset 0 1px 0 0 rgba(255, 255, 255, 0.16);
 
-  --accent: #f5f5f5;
-  --accent-ink: #0a0a0a;
-  --accent-soft: rgba(255, 255, 255, 0.10);
+  --accent: #FFFFFF;
+  --accent-ink: #141517;
+  --accent-soft: rgba(255, 255, 255, 0.12);
   --accent-glow: rgba(255, 255, 255, 0.20);
-  --text: #f5f5f5;
-  --text-secondary: #c7c7c7;
-  --text-muted: #8f8f8f;
-  --glass: rgba(8, 8, 8, 0.74);
-  --shadow: 0 20px 50px rgba(0, 0, 0, 0.62), 0 4px 14px rgba(0, 0, 0, 0.42);
+  --text: #F5F7FA;
+  --text-secondary: #C6CDD8;
+  --text-muted: #646E7D;
+  --glass: rgba(24, 30, 44, 0.56);
+  --shadow: 0 20px 50px rgba(9, 12, 20, 0.55), 0 4px 14px rgba(9, 12, 20, 0.40);
 
-  /* Floating chrome: white controls on black, dark glass for the mode switch */
-  --chrome-home-bg: rgba(250, 250, 250, 0.94);
-  --chrome-home-ink: #0a0a0a;
-  --chrome-control-border: rgba(255, 255, 255, 0.16);
-  --chrome-pill-bg: rgba(18, 18, 18, 0.76);
-  --chrome-pill-border: rgba(255, 255, 255, 0.11);
-  --chrome-active-bg: #fafafa;
-  --chrome-active-ink: #0a0a0a;
-  --chrome-inactive: #a3a3a3;
+  /* Floating chrome: white controls on dusk slate, frosted glass for the mode switch */
+  --chrome-home-bg: #FFFFFF;
+  --chrome-home-ink: #141517;
+  --chrome-control-border: rgba(255, 255, 255, 0.18);
+  --chrome-pill-bg: rgba(24, 30, 44, 0.56);
+  --chrome-pill-border: rgba(255, 255, 255, 0.12);
+  --chrome-active-bg: #FFFFFF;
+  --chrome-active-ink: #141517;
+  --chrome-inactive: rgba(255, 255, 255, 0.55);
 
   /* Conversation surfaces */
-  --bubble-assistant: rgba(26, 26, 26, 0.84);
-  --bubble-assistant-border: rgba(255, 255, 255, 0.08);
-  --bubble-user: rgba(52, 52, 52, 0.90);
-  --bubble-user-border: rgba(255, 255, 255, 0.11);
+  --bubble-assistant: #15171C;
+  --bubble-assistant-border: rgba(255, 255, 255, 0.10);
+  --bubble-user: rgba(255, 255, 255, 0.13);
+  --bubble-user-border: rgba(255, 255, 255, 0.14);
 
   /* Adaptive rail panels */
-  --panel-bg: rgba(20, 20, 20, 0.72);
-  --panel-border: rgba(255, 255, 255, 0.09);
+  --panel-bg: rgba(24, 30, 44, 0.56);
+  --panel-border: rgba(255, 255, 255, 0.10);
   --panel-inset: rgba(255, 255, 255, 0.055);
   --panel-inset-strong: rgba(255, 255, 255, 0.09);
 
   /* Composer */
-  --composer-bg: #0c0c0c;
-  --composer-border: rgba(255, 255, 255, 0.11);
-  --composer-shadow: 0 18px 44px rgba(0, 0, 0, 0.45);
+  --composer-bg: #15171C;
+  --composer-border: rgba(255, 255, 255, 0.12);
+  --composer-shadow: 0 18px 44px rgba(9, 12, 20, 0.45);
 
   /* Proactivity Tags: state color is functional, never decorative */
   --tag-urgent-bg: rgba(239, 68, 68, 0.14);
@@ -196,20 +196,20 @@
   --surface-approval: rgba(245, 158, 11, 0.08);
   --border-approval: rgba(245, 158, 11, 0.25);
 
-  /* Background atmosphere: true black lifted by faint white cloud light */
-  --cloud-1: rgba(255, 255, 255, 0.12);
-  --cloud-2: rgba(255, 255, 255, 0.06);
-  --cloud-3: rgba(255, 255, 255, 0.09);
-  --horizon: rgba(0, 0, 0, 0.80);
-  --grain-opacity: 0.06;
-  --sky-accent: #f5f5f5;
-  --sun-accent: #d4d4d4;
-  --focus-ring: #f5f5f5;
-  --hark-card-bg: #0c0c0c;
-  --hark-card-fg: #fff;
-  --hark-card-border: rgba(255, 255, 255, 0.14);
-  --hark-control-bg: #fff;
-  --hark-control-fg: #000;
+  /* Background atmosphere: twilight dusk slate lit by a low horizon */
+  --cloud-1: rgba(255, 255, 255, 0.10);
+  --cloud-2: rgba(255, 255, 255, 0.05);
+  --cloud-3: rgba(255, 255, 255, 0.07);
+  --horizon: rgba(9, 12, 20, 0.72);
+  --grain-opacity: 0.04;
+  --sky-accent: #FFFFFF;
+  --sun-accent: #E8EEF5;
+  --focus-ring: #FFFFFF;
+  --hark-card-bg: rgba(21, 23, 28, 0.92);
+  --hark-card-fg: #F5F7FA;
+  --hark-card-border: rgba(255, 255, 255, 0.10);
+  --hark-control-bg: #FFFFFF;
+  --hark-control-fg: #141517;
 }
 
 [data-theme='light'] {
@@ -232,60 +232,60 @@
   --letter-spacing-heading: -0.015em;
 
   /* Tactile Alabaster & Warm Sand Palette (Hark Pro Light Mode Capture) */
-  --bg-from: #f6efe6;
-  --bg-mid: #f1e8dc;
-  --bg-to: #ece1d2;
-  --surface-solid: #ffffff;
-  --surface: var(--surface-solid);
-  --bg: var(--surface-solid);
-  --card: rgba(255, 255, 255, 0.72);
+  --bg-from: #6991BB;
+  --bg-mid: #9BB8D8;
+  --bg-to: #CFDCEB;
+  --surface-solid: #FFFFFF;
+  --surface: rgba(255, 255, 255, 0.74);
+  --bg: #E8EEF5;
+  --card: rgba(255, 255, 255, 0.74);
   --card-hover: rgba(255, 255, 255, 0.88);
-  --card-strong: rgba(255, 255, 255, 0.95);
-  --card-highlight: rgba(255, 255, 255, 0.95);
-  --border: rgba(0, 0, 0, 0.08);
-  --border-strong: rgba(0, 0, 0, 0.18);
+  --card-strong: rgba(255, 255, 255, 0.92);
+  --card-highlight: rgba(255, 255, 255, 0.84);
+  --border: rgba(255, 255, 255, 0.84);
+  --border-strong: rgba(20, 21, 23, 0.18);
 
   /* Specular Rim Catchlight */
   --shadow-rim: inset 0 1px 0 0 rgba(255, 255, 255, 0.9);
   --specular-rim: inset 0 1px 0 0 rgba(255, 255, 255, 0.9);
   --specular-rim-strong: inset 0 1px 0 0 #ffffff;
 
-  --accent: #111111;
-  --accent-ink: #ffffff;
-  --accent-soft: rgba(0, 0, 0, 0.06);
-  --accent-glow: rgba(0, 0, 0, 0.14);
-  --text: #0f172a;
-  --text-secondary: #334155;
-  --text-muted: #64748b;
-  --glass: rgba(248, 247, 245, 0.75);
-  --shadow: 0 20px 50px rgba(15, 23, 42, 0.06), 0 4px 14px rgba(15, 23, 42, 0.03);
+  --accent: #141517;
+  --accent-ink: #FFFFFF;
+  --accent-soft: rgba(20, 21, 23, 0.06);
+  --accent-glow: rgba(20, 21, 23, 0.14);
+  --text: #141517;
+  --text-secondary: #3B424E;
+  --text-muted: #515B6B;
+  --glass: rgba(255, 255, 255, 0.50);
+  --shadow: 0 20px 50px rgba(20, 21, 23, 0.06), 0 4px 14px rgba(20, 21, 23, 0.03);
 
-  /* Floating chrome: white controls on the warm canvas, ink-black for the active mode */
-  --chrome-home-bg: rgba(255, 255, 255, 0.82);
-  --chrome-home-ink: #0f172a;
-  --chrome-control-border: rgba(255, 255, 255, 0.72);
-  --chrome-pill-bg: rgba(255, 255, 255, 0.66);
-  --chrome-pill-border: rgba(0, 0, 0, 0.06);
-  --chrome-active-bg: #101014;
-  --chrome-active-ink: #ffffff;
-  --chrome-inactive: #64748b;
+  /* Floating chrome: frosted day-sky glass, obsidian ink for the active pill */
+  --chrome-home-bg: rgba(255, 255, 255, 0.66);
+  --chrome-home-ink: #141517;
+  --chrome-control-border: rgba(255, 255, 255, 0.80);
+  --chrome-pill-bg: rgba(255, 255, 255, 0.54);
+  --chrome-pill-border: rgba(255, 255, 255, 0.68);
+  --chrome-active-bg: #141517;
+  --chrome-active-ink: #FFFFFF;
+  --chrome-inactive: #515B6B;
 
   /* Conversation surfaces */
-  --bubble-assistant: rgba(255, 255, 255, 0.68);
-  --bubble-assistant-border: rgba(0, 0, 0, 0.06);
-  --bubble-user: rgba(255, 255, 255, 0.94);
-  --bubble-user-border: rgba(0, 0, 0, 0.08);
+  --bubble-assistant: #FFFFFF;
+  --bubble-assistant-border: rgba(20, 21, 23, 0.06);
+  --bubble-user: rgba(255, 255, 255, 0.36);
+  --bubble-user-border: rgba(20, 21, 23, 0.07);
 
   /* Adaptive rail panels */
-  --panel-bg: rgba(255, 255, 255, 0.62);
-  --panel-border: rgba(0, 0, 0, 0.06);
-  --panel-inset: rgba(0, 0, 0, 0.035);
-  --panel-inset-strong: rgba(0, 0, 0, 0.06);
+  --panel-bg: rgba(255, 255, 255, 0.50);
+  --panel-border: rgba(255, 255, 255, 0.68);
+  --panel-inset: rgba(255, 255, 255, 0.56);
+  --panel-inset-strong: rgba(255, 255, 255, 0.78);
 
   /* Composer */
-  --composer-bg: #ffffff;
-  --composer-border: rgba(0, 0, 0, 0.07);
-  --composer-shadow: 0 18px 44px rgba(15, 23, 42, 0.10);
+  --composer-bg: rgba(255, 255, 255, 0.92);
+  --composer-border: rgba(255, 255, 255, 0.84);
+  --composer-shadow: 0 18px 44px rgba(20, 21, 23, 0.10);
 
   /* Proactivity Tags */
   --tag-urgent-bg: rgba(220, 38, 38, 0.08);
@@ -329,20 +329,20 @@
   --surface-approval: rgba(217, 119, 6, 0.08);
   --border-approval: rgba(217, 119, 6, 0.22);
 
-  /* Background atmosphere & clouds (Warm Peach & Soft Sand Cloudscape) */
-  --cloud-1: rgba(241, 187, 151, 0.46);
-  --cloud-2: rgba(228, 205, 183, 0.40);
-  --cloud-3: rgba(213, 180, 157, 0.34);
-  --horizon: rgba(246, 239, 230, 0.42);
+  /* Background atmosphere & clouds: misty day sky, low neutral horizon */
+  --cloud-1: rgba(255, 255, 255, 0.94);
+  --cloud-2: rgba(238, 243, 249, 0.62);
+  --cloud-3: rgba(255, 255, 255, 0.78);
+  --horizon: rgba(20, 21, 23, 0.10);
   --grain-opacity: 0.025;
-  --sky-accent: #111111;
-  --sun-accent: #525252;
-  --focus-ring: #111111;
-  --hark-card-bg: #fff;
-  --hark-card-fg: #000;
-  --hark-card-border: rgba(0, 0, 0, 0.10);
-  --hark-control-bg: #000;
-  --hark-control-fg: #fff;
+  --sky-accent: #141517;
+  --sun-accent: #515B6B;
+  --focus-ring: #141517;
+  --hark-card-bg: rgba(255, 255, 255, 0.74);
+  --hark-card-fg: #141517;
+  --hark-card-border: rgba(255, 255, 255, 0.84);
+  --hark-control-bg: #141517;
+  --hark-control-fg: #FFFFFF;
 }
 
 html,
@@ -354,7 +354,13 @@ body,
 body {
   margin: 0;
   font-family: var(--font-sans);
-  background: linear-gradient(155deg, var(--bg-from) 0%, var(--bg-mid) 52%, var(--bg-to) 100%);
+  /* Canonical canvas: two light sources over a vertical sky, identical in both themes.
+     The theme selects the palette (day sky or dusk slate) through the --bg-* stops. */
+  background:
+    radial-gradient(ellipse 90% 45% at 18% 8%, color-mix(in srgb, var(--bg-from) 100%, transparent) 0%, transparent 70%),
+    radial-gradient(ellipse 85% 50% at 82% 62%, var(--cloud-1) 0%, var(--cloud-2) 48%, transparent 78%),
+    radial-gradient(ellipse 90% 45% at 24% 88%, color-mix(in srgb, var(--bg-to) 65%, transparent) 0%, transparent 70%),
+    linear-gradient(180deg, var(--bg-from) 0%, var(--bg-mid) 36%, var(--bg-to) 76%, var(--bg-to) 100%);
   background-attachment: fixed;
   color: var(--text);
   -webkit-font-smoothing: antialiased;
@@ -400,7 +406,9 @@ h6,
 .hark-card {
   background: var(--hark-card-bg);
   border: 1px solid var(--hark-card-border);
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.28);
+  box-shadow: 0 16px 40px rgba(9, 12, 20, 0.16);
+  -webkit-backdrop-filter: blur(24px);
+  backdrop-filter: blur(24px);
 }
 
 /* Keeps the floating chrome legible while the transcript scrolls beneath it */
