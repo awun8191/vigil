@@ -70,9 +70,16 @@ export interface RunSubscription {
 export function useRun(runId: string | null): RunSubscription {
   const queryClient = useQueryClient();
 
-  const [steps, setSteps] = useState<RunStepEvent[]>([]);
+  const [stepsState, setStepsState] = useState<{
+    runId: string | null;
+    list: RunStepEvent[];
+  }>({ runId: null, list: [] });
+  const steps = stepsState.runId === runId ? stepsState.list : [];
   const [connection, setConnection] = useState<RunSubscription['connection']>('idle');
-  const bufferRef = useRef<RunStepEvent[]>([]);
+  const bufferRef = useRef<{ runId: string | null; items: RunStepEvent[] }>({
+    runId: null,
+    items: [],
+  });
   const rafRef = useRef<number | null>(null);
   const streamVersionRef = useRef(0);
 
@@ -80,11 +87,17 @@ export function useRun(runId: string | null): RunSubscription {
   // rAF-aligned flush publishes them at most once per animation frame.
   const flushBuffer = useCallback(() => {
     rafRef.current = null;
-    if (bufferRef.current.length === 0) return;
-    const buffered = bufferRef.current;
-    bufferRef.current = [];
+    const { runId: bufferedRunId, items: buffered } = bufferRef.current;
+    if (!bufferedRunId || buffered.length === 0) return;
+    bufferRef.current = { runId: bufferedRunId, items: [] };
     streamVersionRef.current += 1;
-    setSteps((current) => mergeSteps(current, buffered));
+    setStepsState((current) => {
+      const existing = current.runId === bufferedRunId ? current.list : [];
+      return {
+        runId: bufferedRunId,
+        list: mergeSteps(existing, buffered),
+      };
+    });
   }, []);
 
   const scheduleFlush = useCallback(() => {
@@ -104,14 +117,14 @@ export function useRun(runId: string | null): RunSubscription {
 
   useEffect(() => {
     if (!runId) {
-      bufferRef.current = [];
-      setSteps([]);
+      bufferRef.current = { runId: null, items: [] };
+      setStepsState({ runId: null, list: [] });
       setConnection('idle');
       return undefined;
     }
 
-    bufferRef.current = [];
-    setSteps([]);
+    bufferRef.current = { runId, items: [] };
+    setStepsState({ runId, list: [] });
     streamVersionRef.current += 1;
 
     // Buffered snapshot first: GET /runs/{id}/steps seeds the list, the stream then carries
@@ -128,7 +141,13 @@ export function useRun(runId: string | null): RunSubscription {
           payload: step.payload,
           created_at: step.created_at,
         }));
-        setSteps((current) => mergeSteps(current, mapped));
+        setStepsState((current) => {
+          const existing = current.runId === runId ? current.list : [];
+          return {
+            runId,
+            list: mergeSteps(existing, mapped),
+          };
+        });
       })
       .catch(() => {
         // The stream replays from the cursor anyway, an unreachable history is not fatal.
@@ -137,6 +156,7 @@ export function useRun(runId: string | null): RunSubscription {
     const close = api.openRunStream(runId, {
       handlers: {
         onEvent(event) {
+          if (cancelled) return;
           let parsed: RunStepEvent;
           try {
             parsed = JSON.parse(event.data) as RunStepEvent;
@@ -147,10 +167,15 @@ export function useRun(runId: string | null): RunSubscription {
           // the backend wrote and the payload mirrors it.
           const eventType: RunStepEvent['event_type'] =
             event.type === 'run_completed' || event.type === 'run_failed' ? event.type : parsed.event_type;
-          bufferRef.current = [...bufferRef.current, { ...parsed, event_type: eventType }];
+          const prevItems = bufferRef.current.runId === runId ? bufferRef.current.items : [];
+          bufferRef.current = {
+            runId,
+            items: [...prevItems, { ...parsed, event_type: eventType }],
+          };
           scheduleFlush();
         },
         onStateChange(state) {
+          if (cancelled) return;
           setConnection(state);
         },
       },
@@ -171,7 +196,13 @@ export function useRun(runId: string | null): RunSubscription {
   // a later refetch would deliver, which made replies appear only after a tab refresh.
   useEffect(() => {
     if (!runId) return;
-    const terminal = [...steps].reverse().find((s) => s.event_type === 'run_completed' || s.event_type === 'run_failed');
+    const terminal = [...steps]
+      .reverse()
+      .find(
+        (s) =>
+          s.run_id === runId &&
+          (s.event_type === 'run_completed' || s.event_type === 'run_failed'),
+      );
     if (!terminal) return;
     queryClient.setQueryData<Run>(runKey(runId), (current) => {
       if (!current || TERMINAL_STATUSES.includes(current.status)) return current;

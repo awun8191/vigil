@@ -1184,6 +1184,14 @@ export function ThinkingCapsule({ active, steps = [], summary, defaultOpen }: Pr
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
 
   useEffect(() => {
+    if (defaultOpen !== undefined) {
+      setOpen(defaultOpen);
+    } else if (active) {
+      setOpen(true);
+    }
+  }, [active, defaultOpen]);
+
+  useEffect(() => {
     if (!active) {
       setElapsedSeconds(0);
       return undefined;

@@ -227,7 +227,11 @@ export function useAgentChat(
     if (!activeRunId || finalisedRunId === activeRunId) return;
     const terminal = [...steps]
       .reverse()
-      .find((s) => s.event_type === 'run_completed' || s.event_type === 'run_failed');
+      .find(
+        (s) =>
+          s.run_id === activeRunId &&
+          (s.event_type === 'run_completed' || s.event_type === 'run_failed'),
+      );
     if (!run || !terminal || !['completed', 'failed'].includes(run.status)) return;
 
     setFinalisedRunId(activeRunId);
@@ -246,9 +250,11 @@ export function useAgentChat(
         ...patch,
       };
       if (!answer.content && !answer.local_state) return;
-      queryClient.setQueryData<StreamMessage[]>(messagesKey(target), (current) =>
-        current ? [...current, answer] : [answer],
-      );
+      queryClient.setQueryData<StreamMessage[]>(messagesKey(target), (current) => {
+        if (!current) return [answer];
+        if (current.some((m) => m.id === answer.id)) return current;
+        return [...current, answer];
+      });
     };
 
     if (run.status === 'completed') {
