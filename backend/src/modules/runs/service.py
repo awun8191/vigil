@@ -734,10 +734,13 @@ class RunsService:
         The read path calls this, so it never rewrites a row that exists: a
         client that edited the ``approval_policy`` or the ``system_prompt`` of
         ``vigil-default`` keeps its edit, and a GET has no write side effect.
-        Only an absent row is inserted, with the Karpathy engineering
-        guidelines, the Brainstorming discipline and the ASD-STE100 writing
-        rules in its ``system_prompt``, all 11 harness tools, and the 9 bundled
-        skills, with the proactivity skill body loaded into context.
+        Only an absent row is inserted. Its ``system_prompt`` carries the
+        conversational voice and writing style rules, the Karpathy engineering
+        guidelines, and the skill catalog, with the 9 bundled skills and all 11
+        harness tools. The ``proactivity`` skill body is background-only and is
+        not in a run prompt yet: it loads only when a caller passes
+        ``include_proactivity=True`` to
+        :func:`~src.modules.runs.core_context.build_core_system_prompt`.
         """
         existing = await self.journal.get_config_by_name(name)
         if existing is not None:
