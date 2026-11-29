@@ -1,83 +1,104 @@
-import { AlertCircle, Check, Maximize2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Lock, Maximize2, Minimize2, RotateCw, X } from 'lucide-react';
 import { useState } from 'react';
 
 interface Props {
   url: string;
   screenshotUrl?: string;
   status?: 'active' | 'error' | 'success';
-  statusText: string;
+  statusText?: string;
   assistantNote?: string;
   savedLabel?: string;
+  onClose?: () => void;
 }
 
 export function HarkLiveBrowserCard({
   url,
   screenshotUrl,
-  status = 'active',
-  statusText,
-  assistantNote,
-  savedLabel,
+  onClose,
 }: Props) {
   const [fullscreen, setFullscreen] = useState(false);
 
-  return (
-    <div className={`my-3 transition-all ${fullscreen ? 'max-w-4xl' : 'max-w-2xl'}`}>
-      {/* Browser Frame */}
-      <div className="relative overflow-hidden rounded-[22px] bg-white border border-[var(--border)] shadow-[var(--shadow)]">
-        <div className="flex h-8 items-center gap-1.5 border-b border-gray-100 bg-gray-50/80 px-3 text-[11px] text-gray-400">
-          <div className="flex gap-1">
-            <span className="h-2 w-2 rounded-full bg-gray-300" />
-            <span className="h-2 w-2 rounded-full bg-gray-300" />
-            <span className="h-2 w-2 rounded-full bg-gray-300" />
-          </div>
-          <span className="ml-2 truncate text-gray-500">{url}</span>
-        </div>
+  const displayHost = url.replace(/^https?:\/\//i, '');
 
-        {/* Browser viewport simulation */}
-        <div className={`relative flex w-full items-center justify-center bg-gray-50 p-4 ${fullscreen ? 'h-[440px]' : 'h-[280px]'}`}>
-          {screenshotUrl ? (
-            <img src={screenshotUrl} alt="Live browser preview" className="h-full w-full object-contain" />
-          ) : (
-            <div className="flex flex-col items-center justify-center rounded-xl border border-gray-200 bg-white p-6 shadow-sm">
-              <div className="text-[14px] font-semibold text-gray-800">Live browser preview unavailable</div>
-            </div>
-          )}
-
-          {/* Bottom Right Floating Badge & Expand Button */}
-          <div className="absolute bottom-3 right-3 flex items-center gap-1.5">
-            <div
-              className={`flex h-6 items-center gap-1.5 rounded-full px-2.5 text-[11px] font-semibold text-white ${
-                status === 'error' ? 'bg-[#DC2626]' : 'bg-[#10B981]'
-              }`}
-            >
-              {status === 'error' ? <AlertCircle size={12} /> : null}
-              <span>{statusText}</span>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setFullscreen((v) => !v)}
-              className="flex h-6 w-6 items-center justify-center rounded-full bg-black/80 text-white hover:bg-black"
-            >
-              <Maximize2 size={11} />
-            </button>
-          </div>
-        </div>
+  const chromeBar = (
+    <div className="flex items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--surface-solid)] px-3.5 py-2.5">
+      <div className="flex items-center gap-1 text-[var(--text-muted)]">
+        <span className="flex h-7 w-7 items-center justify-center rounded-full">
+          <ChevronLeft size={15} />
+        </span>
+        <span className="flex h-7 w-7 items-center justify-center rounded-full opacity-40">
+          <ChevronRight size={15} />
+        </span>
+        <span className="flex h-7 w-7 items-center justify-center rounded-full">
+          <RotateCw size={13} />
+        </span>
       </div>
 
-      {/* Accompanying Assistant Telemetry */}
-      {assistantNote ? (
-        <div className="hark-card mt-2.5 rounded-xl px-4 py-3 text-[13.5px] leading-relaxed text-[var(--text)]">
-          {assistantNote}
-        </div>
-      ) : null}
+      <div className="flex h-8 max-w-md flex-1 items-center justify-center gap-1.5 rounded-full bg-[color-mix(in_srgb,var(--text)_6%,transparent)] px-3.5">
+        <Lock size={11} className="shrink-0 text-[var(--text-muted)]" />
+        <span className="truncate text-[12.5px] font-medium text-[var(--text)]">
+          {displayHost || 'about:blank'}
+        </span>
+      </div>
 
-      {savedLabel ? (
-        <div className="mt-2 flex items-center gap-1.5 text-[12px] font-medium text-[var(--text-secondary)]">
-          <Check size={13} className="text-[var(--text)]" />
-          <span>{savedLabel}</span>
+      <div className="flex items-center gap-1.5">
+        <button
+          type="button"
+          onClick={() => setFullscreen((v) => !v)}
+          className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[var(--chrome-active-bg)] px-3 text-[12px] font-medium text-[var(--chrome-active-ink)] transition-transform hover:scale-[1.02] active:scale-95"
+        >
+          {fullscreen ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
+          <span>{fullscreen ? 'Exit full screen' : 'Full screen'}</span>
+        </button>
+        {onClose ? (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close browser window"
+            className="flex h-8 w-8 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--text)_8%,transparent)] text-[var(--text)] hover:bg-[color-mix(in_srgb,var(--text)_14%,transparent)]"
+          >
+            <X size={14} />
+          </button>
+        ) : null}
+      </div>
+    </div>
+  );
+
+  const viewport = (
+    <div
+      className={`relative flex w-full items-center justify-center bg-[var(--surface)] ${
+        fullscreen ? 'flex-1 p-6' : 'h-[320px] p-4'
+      }`}
+    >
+      {screenshotUrl ? (
+        <img
+          src={screenshotUrl}
+          alt={displayHost || 'Browser viewport'}
+          className="h-full w-full rounded-xl object-contain"
+        />
+      ) : (
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-solid)] px-5 py-3 text-[13px] font-medium text-[var(--text-muted)]">
+          {displayHost || 'Browser session'}
         </div>
-      ) : null}
+      )}
+    </div>
+  );
+
+  if (fullscreen) {
+    return (
+      <div className="fixed inset-0 z-50 flex flex-col bg-[var(--surface-solid)]">
+        {chromeBar}
+        {viewport}
+      </div>
+    );
+  }
+
+  return (
+    <div className="my-3 w-full max-w-2xl">
+      <div className="overflow-hidden rounded-[24px] border border-[var(--border-strong)] bg-[var(--surface-solid)] shadow-[var(--shadow)]">
+        {chromeBar}
+        {viewport}
+      </div>
     </div>
   );
 }

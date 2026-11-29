@@ -10,7 +10,8 @@ import {
   X,
 } from 'lucide-react';
 
-import { HarkTopChrome } from './HarkTopChrome';
+import { HarkTopChrome, type HarkNavTab } from './HarkTopChrome';
+import { DesktopHomeView } from './DesktopHomeView';
 import { HarkLeftRail } from './HarkLeftRail';
 import { HarkSearchModal } from './HarkSearchModal';
 import { HarkProfileSheet } from './HarkProfileSheet';
@@ -133,7 +134,7 @@ export function HarkUnifiedApp() {
   const location = useLocation();
   const navigate = useNavigate();
 
-  const [activeTab, setActiveTab] = useState<'chat' | 'projects'>('chat');
+  const [activeTab, setActiveTab] = useState<HarkNavTab>(() => (routeSessionId ? 'chat' : 'home'));
   const [leftRailMode, setLeftRailMode] = useState<'widgets' | 'clock' | 'collapsed'>(() => {
     if (typeof window === 'undefined') return 'widgets';
     return window.matchMedia('(min-width: 768px)').matches ? 'widgets' : 'collapsed';
@@ -314,7 +315,7 @@ export function HarkUnifiedApp() {
         />
       ) : null}
 
-      <HarkLeftRail mode={leftRailMode} />
+      {activeTab !== 'home' ? <HarkLeftRail mode={leftRailMode} /> : null}
 
       <div
         aria-hidden="true"
@@ -327,6 +328,22 @@ export function HarkUnifiedApp() {
         onScroll={handleScroll}
         className="scroll-soft h-dvh overflow-y-auto overscroll-contain"
       >
+        {activeTab === 'home' ? (
+          <DesktopHomeView
+            onCard={(card) => {
+              setActiveTab('chat');
+              openCard(card);
+            }}
+            onCardVerb={(card) => {
+              setActiveTab('chat');
+              executeCardVerb(card);
+            }}
+            onCreatePanel={() => {
+              setActiveTab('chat');
+              setSeed('Create a new dashboard panel');
+            }}
+          />
+        ) : (
         <div className={railOpen ? 'md:pl-[324px] md:pr-6' : ''}>
           <div className="mx-auto w-full max-w-[780px] px-4 pb-44 pt-28 sm:px-6 sm:pt-32">
             {activeTab === 'chat' ? (
@@ -697,6 +714,7 @@ export function HarkUnifiedApp() {
             )}
           </div>
         </div>
+        )}
       </main>
 
       <div

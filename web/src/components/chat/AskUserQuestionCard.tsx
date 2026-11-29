@@ -62,7 +62,7 @@ function extractQuestions(args: Record<string, unknown>): StackedQuestionItem[] 
           question: qText,
           options: normalizeOptions(rec.options),
           multi_select: Boolean(rec.multi_select),
-          allow_other: rec.allow_other !== false,
+          allow_other: true,
         };
       })
       .filter((x): x is StackedQuestionItem => x !== null);
@@ -77,7 +77,7 @@ function extractQuestions(args: Record<string, unknown>): StackedQuestionItem[] 
       question: singleQ,
       options: normalizeOptions(args.options),
       multi_select: Boolean(args.multi_select),
-      allow_other: args.allow_other !== false,
+      allow_other: true,
     },
   ];
 }
@@ -146,7 +146,7 @@ function buildAskUserA2UISurface(
       groupChildren.push(choiceId);
     }
 
-    if (q.allow_other !== false || q.options.length === 0) {
+    if (true) {
       const inputId = `q_input_${q.id}`;
       components.push({
         id: inputId,
@@ -154,7 +154,7 @@ function buildAskUserA2UISurface(
         props: {
           placeholder:
             q.options.length > 0
-              ? 'Or type a custom answer...'
+              ? 'Type another option or add details...'
               : 'Type your answer...',
           value: { path: `/custom/${q.id}` },
         },

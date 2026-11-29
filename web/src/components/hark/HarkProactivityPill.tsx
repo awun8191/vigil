@@ -18,33 +18,25 @@ export function HarkProactivityPill({
   return (
     <div
       onClick={onPillClick}
-      className="hark-card group my-2 flex max-w-xl cursor-pointer items-center justify-between rounded-full p-1.5 transition-all duration-200 hover:border-[var(--border-strong)]"
+      className="hark-card group my-2 flex max-w-xl cursor-pointer items-center justify-between gap-4 rounded-full py-2 pl-5 pr-2 transition-all duration-200 hover:border-[var(--border-strong)]"
     >
-      <div className="flex min-w-0 items-center gap-2.5 pl-0.5">
-        {/* Action Verb Button inside the pill */}
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onVerbClick?.();
-          }}
-          className="flex h-7 items-center rounded-full bg-[color-mix(in_srgb,var(--text)_12%,transparent)] px-3 text-[12px] font-semibold text-[var(--text)] transition-transform hover:scale-105 active:scale-95"
-        >
-          {verb}
-        </button>
-
+      <div className="flex min-w-0 items-center gap-2.5">
         {avatarIcon ? <div className="shrink-0">{avatarIcon}</div> : null}
-
-        {/* Observation Summary */}
-        <span className="truncate text-[13px] font-normal text-[var(--text-secondary)] group-hover:text-[var(--text)]">
+        <span className="truncate text-[13.5px] font-medium text-[var(--text)]">
           {summary}
         </span>
       </div>
 
-      {/* Trailing Corner Notch ⌝ */}
-      <span className="pr-3 text-[14px] font-light text-[var(--text-muted)] group-hover:text-[var(--text)]" aria-hidden="true">
-        ⌝
-      </span>
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          onVerbClick?.();
+        }}
+        className="flex h-[34px] shrink-0 items-center rounded-full bg-[var(--chrome-active-bg)] px-[18px] text-[12.5px] font-medium text-[var(--chrome-active-ink)] transition-transform hover:scale-[1.03] active:scale-95"
+      >
+        {verb}
+      </button>
     </div>
   );
 }

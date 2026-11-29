@@ -3,7 +3,6 @@ import {
   Bold,
   Check,
   Code,
-  Eye,
   Italic,
   Link2,
   List,
@@ -85,7 +84,7 @@ export function HarkEmailCard({
   const [showCc, setShowCc] = useState(Boolean(resolvedCc));
   const [subjectInput, setSubjectInput] = useState(resolvedSubject);
   const [bodyInput, setBodyInput] = useState(resolvedBody);
-  const [editing, setEditing] = useState(mode === 'approval');
+  const [editing] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [steeringOpen, setSteeringOpen] = useState(false);
   const [steeringNote, setSteeringNote] = useState('');
@@ -195,16 +194,7 @@ export function HarkEmailCard({
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
-            {mode === 'approval' && status === 'pending' ? (
-              <button
-                type="button"
-                onClick={() => setEditing((v) => !v)}
-                className="inline-flex h-7 items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--panel-inset)] px-2.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:text-[var(--text)]"
-              >
-                {editing ? <Eye size={12} /> : <Pencil size={12} />}
-                <span>{editing ? 'Rich Preview' : 'Edit'}</span>
-              </button>
-            ) : null}
+
             <button
               type="button"
               onClick={() => setExpanded((e) => !e)}
@@ -221,7 +211,7 @@ export function HarkEmailCard({
           <div className="flex items-center gap-2">
             <span className="w-14 shrink-0 text-[var(--text-muted)]">To:</span>
             {isReadOnly || !editing ? (
-              <span className="min-w-0 flex-1 truncate text-[var(--text)]">{toInput || '—'}</span>
+              <span className="min-w-0 flex-1 truncate text-[var(--text)]">{toInput || '-'}</span>
             ) : (
               <input
                 type="text"
@@ -246,7 +236,7 @@ export function HarkEmailCard({
             <div className="flex items-center gap-2">
               <span className="w-14 shrink-0 text-[var(--text-muted)]">Cc:</span>
               {isReadOnly || !editing ? (
-                <span className="min-w-0 flex-1 truncate text-[var(--text)]">{ccInput || '—'}</span>
+                <span className="min-w-0 flex-1 truncate text-[var(--text)]">{ccInput || '-'}</span>
               ) : (
                 <input
                   type="text"
@@ -262,7 +252,7 @@ export function HarkEmailCard({
           <div className="flex items-center gap-2">
             <span className="w-14 shrink-0 text-[var(--text-muted)]">Subject:</span>
             {isReadOnly || !editing ? (
-              <span className="min-w-0 flex-1 font-medium text-[var(--text)]">{subjectInput || '—'}</span>
+              <span className="min-w-0 flex-1 font-medium text-[var(--text)]">{subjectInput || '-'}</span>
             ) : (
               <input
                 type="text"
