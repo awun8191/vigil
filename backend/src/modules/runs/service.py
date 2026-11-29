@@ -1071,10 +1071,27 @@ class RunsService:
             except Exception:
                 recalled_chunks = []
 
-        merged_skills = list(config.skills or ())
-        for required_skill in ("proactivity", "vigil-agent"):
-            if required_skill not in merged_skills:
-                merged_skills.append(required_skill)
+        disabled_skills: set[str] = set()
+        enabled_registered: list[str] = []
+        if self.session is not None:
+            try:
+                from src.modules.skills.service import SkillsService
+
+                skill_svc = SkillsService(session=self.session, settings=self.settings)
+                registered = await skill_svc.list_skills(enabled_only=False)
+                disabled_skills = {s.name for s in registered if not s.enabled}
+                enabled_registered = [s.name for s in registered if s.enabled]
+            except Exception:
+                disabled_skills = set()
+                enabled_registered = []
+
+        base_skills = list(config.skills or DEFAULT_BUNDLED_SKILLS)
+        merged_skills = [s for s in base_skills if s not in disabled_skills]
+        for skill_name in enabled_registered:
+            if skill_name not in merged_skills:
+                merged_skills.append(skill_name)
+        if "vigil-agent" not in disabled_skills and "vigil-agent" not in merged_skills:
+            merged_skills.append("vigil-agent")
 
         project_context: dict[str, Any] | None = None
         if run.project_id is not None and self.session is not None:

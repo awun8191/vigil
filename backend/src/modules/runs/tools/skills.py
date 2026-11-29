@@ -40,8 +40,23 @@ async def skill_load(args: SkillLoadArgs, context: ToolContext) -> ToolResult:
     A missing skill, an unsafe name, or a file that escapes the skill directory
     returns a failed result. The tool does not raise across the tool boundary.
     """
+    settings = get_settings()
+    if context.session is not None:
+        try:
+            from src.modules.skills.service import SkillsService
+
+            record = await SkillsService(
+                session=context.session, settings=settings
+            ).get_by_name(args.name)
+            if record is not None and not record.enabled:
+                return ToolResult.failure(
+                    f"skill '{args.name}' is disabled. Enable it in Settings > Skills before loading."
+                )
+        except Exception:
+            pass
+
     try:
-        skill_dir = locate_skill_dir(get_settings().SKILLS_ROOT, args.name)
+        skill_dir = locate_skill_dir(settings.SKILLS_ROOT, args.name)
         files = await asyncio.to_thread(collect_skill_files, skill_dir)
         written = await write_skill_files(
             files, args.name, context.runner, context.container_id

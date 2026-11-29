@@ -46,6 +46,7 @@ import {
   useValidateVaultSecret,
   useVaultSecrets,
 } from '@/queries/settings';
+import { useInstallSkill, useSkills, useToggleSkill } from '@/queries/skills';
 import { useSession } from '@/store/useSession';
 import { useTheme } from '@/store/useTheme';
 
@@ -2037,6 +2038,211 @@ export function MemorySection() {
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+
+export function SkillsSection() {
+  const { data: skills, isLoading, error } = useSkills();
+  const toggleSkill = useToggleSkill();
+  const installSkill = useInstallSkill();
+
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState<'all' | 'enabled' | 'disabled'>('all');
+  const [showInstall, setShowInstall] = useState(false);
+  const [repoUrl, setRepoUrl] = useState('');
+  const [commitSha, setCommitSha] = useState('');
+  const [installError, setInstallError] = useState<string | null>(null);
+
+  const list = skills ?? [];
+  const enabledCount = list.filter((s) => s.enabled).length;
+  const filtered = list.filter((skill) => {
+    if (filter === 'enabled' && !skill.enabled) return false;
+    if (filter === 'disabled' && skill.enabled) return false;
+    const q = query.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      skill.name.toLowerCase().includes(q) ||
+      skill.description.toLowerCase().includes(q) ||
+      skill.source.toLowerCase().includes(q)
+    );
+  });
+
+  const handleInstall = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setInstallError(null);
+    if (!repoUrl.trim() || !commitSha.trim()) {
+      setInstallError('Provide both a Git repository URL and a pinned commit SHA.');
+      return;
+    }
+    try {
+      await installSkill.mutateAsync({
+        repo_url: repoUrl.trim(),
+        commit: commitSha.trim(),
+        scope: `skill:install:${Date.now()}`,
+      });
+      setRepoUrl('');
+      setCommitSha('');
+      setShowInstall(false);
+    } catch (err) {
+      setInstallError(userMessageOf(err));
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-semibold text-[var(--text)]">Skills</h2>
+          <p className="mt-1 text-sm text-[var(--text-muted)]">
+            {list.length > 0
+              ? `${enabledCount} of ${list.length} skills enabled. Disabled skills are hidden from the agent and blocked from loading.`
+              : 'Configure which bundled and installed skills Vigil can load during runs.'}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            setShowInstall((prev) => !prev);
+            setInstallError(null);
+          }}
+          className="inline-flex items-center gap-1.5 rounded-full bg-[var(--text)] px-3.5 py-2 text-xs font-medium text-[var(--bg)] transition-opacity hover:opacity-90"
+        >
+          {showInstall ? <X size={14} /> : <Plus size={14} />}
+          <span>{showInstall ? 'Cancel' : 'Install from Git'}</span>
+        </button>
+      </div>
+
+      {showInstall ? (
+        <form
+          onSubmit={handleInstall}
+          className="space-y-3 rounded-2xl border border-[var(--border)] bg-[color-mix(in_srgb,var(--text)_3%,transparent)] p-4"
+        >
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="block space-y-1">
+              <span className="text-xs font-medium text-[var(--text-muted)]">Repository URL</span>
+              <input
+                type="url"
+                value={repoUrl}
+                onChange={(e) => setRepoUrl(e.target.value)}
+                placeholder="https://github.com/owner/skill-repo.git"
+                className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text)] outline-none focus:border-[var(--text)]"
+              />
+            </label>
+            <label className="block space-y-1">
+              <span className="text-xs font-medium text-[var(--text-muted)]">Pinned Commit SHA</span>
+              <input
+                type="text"
+                value={commitSha}
+                onChange={(e) => setCommitSha(e.target.value)}
+                placeholder="40-character commit SHA"
+                className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--text)] outline-none focus:border-[var(--text)]"
+              />
+            </label>
+          </div>
+          {installError ? (
+            <p className="text-xs font-medium text-[var(--accent)]">{installError}</p>
+          ) : null}
+          <div className="flex justify-end">
+            <button
+              type="submit"
+              disabled={installSkill.isPending}
+              className="rounded-full bg-[var(--text)] px-4 py-1.5 text-xs font-medium text-[var(--bg)] disabled:opacity-50"
+            >
+              {installSkill.isPending ? 'Installing...' : 'Install skill'}
+            </button>
+          </div>
+        </form>
+      ) : null}
+
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <input
+          type="search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Search skills..."
+          className="w-full max-w-xs rounded-full border border-[var(--border)] bg-[var(--surface)] px-3.5 py-1.5 text-sm text-[var(--text)] outline-none focus:border-[var(--text)]"
+        />
+        <div className="inline-flex rounded-full border border-[var(--border)] bg-[color-mix(in_srgb,var(--text)_4%,transparent)] p-0.5 text-xs font-medium">
+          {(['all', 'enabled', 'disabled'] as const).map((tab) => (
+            <button
+              key={tab}
+              type="button"
+              onClick={() => setFilter(tab)}
+              className={`rounded-full px-3 py-1 capitalize transition-colors ${
+                filter === tab
+                  ? 'bg-[var(--text)] text-[var(--bg)]'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text)]'
+              }`}
+            >
+              {tab}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {isLoading ? (
+        <p className="text-sm text-[var(--text-muted)]">Loading skills...</p>
+      ) : error ? (
+        <p className="text-sm text-[var(--accent)]">{userMessageOf(error)}</p>
+      ) : filtered.length === 0 ? (
+        <div className="rounded-2xl border border-[var(--border)] px-6 py-10 text-center">
+          <p className="text-sm font-medium text-[var(--text)]">No matching skills found.</p>
+        </div>
+      ) : (
+        <ul className="space-y-2.5">
+          {filtered.map((skill) => {
+            const isToggling =
+              toggleSkill.isPending && toggleSkill.variables?.skill.id === skill.id;
+            return (
+              <li
+                key={skill.id}
+                className="flex items-start justify-between gap-4 rounded-2xl border border-[var(--border)] bg-[color-mix(in_srgb,var(--text)_3%,transparent)] p-4"
+              >
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-semibold text-[var(--text)]">{skill.name}</span>
+                    <span className="rounded-full bg-[color-mix(in_srgb,var(--text)_8%,transparent)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
+                      v{skill.version}
+                    </span>
+                    <span className="rounded-full bg-[color-mix(in_srgb,var(--text)_8%,transparent)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
+                      {skill.source === 'builtin' ? 'Built-in' : skill.source}
+                    </span>
+                  </div>
+                  <p className="text-xs leading-relaxed text-[var(--text-muted)]">
+                    {skill.description}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={skill.enabled}
+                  aria-label={`${skill.enabled ? 'Disable' : 'Enable'} ${skill.name}`}
+                  disabled={isToggling}
+                  onClick={() =>
+                    toggleSkill.mutate({
+                      skill,
+                      scope: `skill:toggle:${skill.id}:${Date.now()}`,
+                    })
+                  }
+                  className={`relative mt-0.5 inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-50 ${
+                    skill.enabled
+                      ? 'bg-[var(--text)]'
+                      : 'bg-[color-mix(in_srgb,var(--text)_18%,transparent)]'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-4 w-4 rounded-full bg-[var(--bg)] transition-transform ${
+                      skill.enabled ? 'translate-x-6' : 'translate-x-1'
+                    }`}
+                  />
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </div>
   );
 }

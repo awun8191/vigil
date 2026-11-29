@@ -301,6 +301,42 @@ class SkillsService:
         row = result.scalars().first()
         return self._to_dto(row) if row is not None else None
 
+    async def sync_bundled_skills(self) -> list[SkillDTO]:
+        """Ensure every bundled skill has a registry row without overwriting user toggles.
+
+        Scans ``BUNDLED_SKILLS_ROOT`` for valid skill directories and inserts any
+        missing skill with ``source="builtin"`` and ``enabled=True``. Existing
+        rows keep their current ``enabled`` flag so disabled skills stay disabled
+        across restarts and page reloads.
+        """
+        if not BUNDLED_SKILLS_ROOT.is_dir():
+            return []
+        seeded: list[SkillDTO] = []
+        for entry in sorted(BUNDLED_SKILLS_ROOT.iterdir(), key=lambda p: p.name):
+            if not entry.is_dir() or not (entry / "SKILL.md").is_file():
+                continue
+            try:
+                manifest = read_manifest(entry)
+            except Exception:
+                continue
+            existing = await self.get_by_name(manifest.name)
+            if existing is not None:
+                seeded.append(existing)
+                continue
+            saved = await self.save_skill(
+                SkillCreateDTO(
+                    name=manifest.name,
+                    description=manifest.description,
+                    version=manifest.version,
+                    source="builtin",
+                    commit=None,
+                    enabled=True,
+                    storage_path=str(entry.resolve()),
+                )
+            )
+            seeded.append(saved)
+        return seeded
+
     async def list_skills(self, enabled_only: bool = False) -> list[SkillDTO]:
         """List the registry in name order."""
         if self.session is None:

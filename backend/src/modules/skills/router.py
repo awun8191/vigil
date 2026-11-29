@@ -38,6 +38,8 @@ def build_skills_router(settings: Settings) -> APIRouter:
         service: SkillsService = Depends(get_skills_service),
         _device: DeviceDTO = Depends(get_current_device),
     ) -> list[SkillResponse]:
+        if settings.APP_ENV != "test":
+            await service.sync_bundled_skills()
         skills = await service.list_skills(enabled_only=enabled_only)
         return [SkillResponse.model_validate(s) for s in skills]
 

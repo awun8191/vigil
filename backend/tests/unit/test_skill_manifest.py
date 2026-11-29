@@ -255,3 +255,28 @@ def test_bundled_skills_have_valid_manifests_and_core_context_embeds_philosophy(
         include_proactivity=True,
     )
     assert "## Ambient Proactivity (Background Job)" in bg_prompt
+
+
+@pytest.mark.asyncio
+async def test_sync_bundled_skills_seeds_and_preserves_disabled_state(tmp_path: Path) -> None:
+    """Bundled skills seed into the registry and keep disabled toggles across re-syncs."""
+    from src.modules.runs.core_context import DEFAULT_BUNDLED_SKILLS
+
+    settings = Settings(APP_ENV="test", SKILLS_ROOT=str(tmp_path / "skills"))
+    service = SkillsService(session=None, settings=settings)
+
+    seeded = await service.sync_bundled_skills()
+    assert {s.name for s in seeded} == set(DEFAULT_BUNDLED_SKILLS)
+    assert all(s.source == "builtin" and s.enabled for s in seeded)
+
+    brainstorming = await service.get_by_name("brainstorming")
+    assert brainstorming is not None
+    updated = await service.update_status(brainstorming.id, False)
+    assert updated is not None and updated.enabled is False
+
+    # Re-syncing must NOT re-enable a skill the user turned off
+    await service.sync_bundled_skills()
+    after = await service.get_by_name("brainstorming")
+    assert after is not None and after.enabled is False
+    enabled_names = {s.name for s in await service.list_skills(enabled_only=True)}
+    assert "brainstorming" not in enabled_names
