@@ -8,6 +8,7 @@ from src.config.exceptions import UnauthorizedError
 from src.config.settings import Settings, get_settings
 from src.modules.auth.repository import DeviceDTO, UserDTO
 from src.modules.auth.service import AuthService
+from src.modules.auth.supabase import SupabaseAuthVerifier
 
 
 def get_auth_service(
@@ -27,6 +28,13 @@ async def get_current_device(
     service = AuthService(session=session, settings=settings)
     if not authorization:
         raise UnauthorizedError("Missing bearer token", code="MISSING_TOKEN")
+    if settings.AUTH_MODE == "supabase":
+        token = authorization.removeprefix("Bearer ").strip()
+        if not token:
+            raise UnauthorizedError("Missing bearer token", code="MISSING_TOKEN")
+        identity = await SupabaseAuthVerifier(settings).verify(token)
+        device, _user = await service.resolve_supabase_user(identity)
+        return device
     if authorization.strip() in ("Bearer dev", "dev") and settings.APP_ENV in ("development", "test"):
         device, _user = await service.get_or_create_default_device()
         return device

@@ -88,7 +88,7 @@ export default function PairRoute() {
                 spellCheck={false}
                 value={code}
                 onChange={(event) => setCode(formatPairingCode(event.target.value))}
-                placeholder="VIG-000000"
+                placeholder="VIG-0000000000000000"
                 className="tabular mt-2 w-full bg-transparent text-center font-mono text-[26px] font-semibold tracking-[0.14em] text-[var(--text)] outline-none placeholder:text-[color-mix(in_srgb,var(--text)_30%,transparent)]"
               />
             </div>

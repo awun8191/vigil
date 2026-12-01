@@ -59,7 +59,7 @@ The web client is built against `backend/src/modules/*` as it actually exists. D
 
 | Call | Shape |
 |---|---|
-| `POST /api/v1/auth/pair` | `{pairing_code: "VIG-XXXXXX", device_name: string}` returns `{device_token: "vgt_...", device_id, device_name}` |
+| `POST /api/v1/auth/pair` | `{pairing_code: "VIG-XXXXXXXXXXXXXXXX", device_name: string}` returns `{device_token: "vgt_...", device_id, device_name}` |
 | `GET /api/v1/auth/me` | `Authorization: Bearer vgt_...` returns `{device_id, device_name, created_at, last_seen_at}` |
 | `POST /api/v1/auth/revoke` | invalidates the current device token |
 
@@ -407,7 +407,7 @@ token present       ->  proceed
 
 `/pair` is its own blank surface: ambient background, brand mark, and one card containing:
 
-- A 6-character code input, auto-uppercasing and formatting to `VIG-XXXXXX` as the user types.
+- A 16-character code input, auto-uppercasing and formatting to `VIG-XXXXXXXXXXXXXXXX` as the user types.
 - A "Scan QR" affordance opening the device camera (`BarcodeDetector` where available, a clear
   fallback message where not).
 - A device name field, defaulted from the user agent platform.

@@ -48,6 +48,12 @@ class Settings(BaseSettings):
     )
     PAIRING_CODE_TTL_SECONDS: int = 300
     DEVICE_TOKEN_SECRET: str = "vigil-device-token-secret-change-in-production"
+    # --- Authentication Mode (device pairing or Supabase Auth) ---
+    # "device" keeps the local pairing-code flow. "supabase" verifies a
+    # Supabase Auth JWT per request and maps it to a local user and device.
+    AUTH_MODE: Literal["device", "supabase"] = "device"
+    SUPABASE_URL: str = ""
+    SUPABASE_ANON_KEY: str = ""
     CORS_ORIGINS: Union[list[str], str] = ["*"]
 
     @field_validator("CORS_ORIGINS", mode="after")

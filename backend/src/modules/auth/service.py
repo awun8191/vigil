@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import logging
 import secrets
 from uuid import UUID, uuid4
 
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config.exceptions import UnauthorizedError
@@ -21,6 +24,10 @@ from src.modules.auth.repository import (
     UserDTO,
 )
 from src.modules.auth.state import DEFAULT_USER_ID, InMemoryAuthStore, SqlAuthStore
+from src.modules.auth.supabase import VerifiedIdentity
+from src.schemas.identity import DeviceModel, UserModel
+
+logger = logging.getLogger("vigil.auth")
 
 
 class AuthService:
@@ -149,7 +156,7 @@ class AuthService:
     # Domain Orchestration Methods
     async def generate_startup_pairing_code(self) -> str:
         """Generate temporary pairing code for console printing at startup."""
-        raw_code = f"VIG-{secrets.token_hex(3).upper()}"
+        raw_code = f"VIG-{secrets.token_hex(8).upper()}"
         user = await self.get_or_create_default_user()
         expires = datetime.now(timezone.utc).timestamp() + self.settings.PAIRING_CODE_TTL_SECONDS
         dto = PairingCodeDTO(
@@ -210,3 +217,107 @@ class AuthService:
             user = await self.get_or_create_default_user()
         await self.update_device_last_seen(device.id, datetime.now(timezone.utc))
         return device, user
+
+    async def resolve_supabase_user(
+        self, identity: VerifiedIdentity
+    ) -> tuple[DeviceDTO, UserDTO]:
+        """Map a verified Supabase identity to a local user and device.
+
+        Email identities reuse the row with the same email, creating it on
+        first sight. Identities without an email (phone or anonymous
+        sign-in) fall back to the default local user. The device is named
+        "supabase:<sub>" so one Supabase user keeps one local device.
+
+        This method flushes but never commits: the caller owns the
+        transaction, matching the store rule used everywhere in this repo.
+        """
+        device_name = f"supabase:{identity.sub}"
+        if self.session is None:
+            logger.warning(
+                "Supabase identity has no database session, using default user",
+                extra={"sub": identity.sub},
+            )
+            if not identity.email:
+                logger.warning(
+                    "Supabase identity has no email, falling back to default user",
+                    extra={"sub": identity.sub},
+                )
+            user = await self.get_or_create_default_user()
+            for candidate in InMemoryAuthStore.devices_by_id.values():
+                if (
+                    candidate.user_id == user.id
+                    and candidate.name == device_name
+                    and candidate.revoked_at is None
+                ):
+                    return candidate, user
+            device = await self.create_device(
+                DeviceCreateDTO(
+                    user_id=user.id,
+                    name=device_name,
+                    token_hash=hash_token(f"supabase:{identity.sub}:{secrets.token_urlsafe(16)}"),
+                    push_token=None,
+                )
+            )
+            return device, user
+
+        session = self.session
+        user_model: UserModel | None = None
+        if identity.email:
+            result = await session.execute(
+                select(UserModel).where(UserModel.email == identity.email)
+            )
+            user_model = result.scalars().first()
+            if user_model is None:
+                local_part = identity.email.split("@")[0].strip() or identity.email
+                user_model = UserModel(
+                    email=identity.email,
+                    display_name=local_part[:255],
+                    first_name=None,
+                    last_name=None,
+                )
+                session.add(user_model)
+                try:
+                    await session.flush()
+                except IntegrityError:
+                    # Another request inserted this email between the read and
+                    # the write. Clear the aborted transaction first, then
+                    # re-read the row that won.
+                    await session.rollback()
+                    result = await session.execute(
+                        select(UserModel).where(UserModel.email == identity.email)
+                    )
+                    user_model = result.scalars().first()
+                    if user_model is None:
+                        raise
+        else:
+            logger.warning(
+                "Supabase identity has no email, falling back to default user",
+                extra={"sub": identity.sub},
+            )
+            default_user = await self.get_or_create_default_user()
+            user_model = await session.get(UserModel, default_user.id)
+            if user_model is None:
+                raise UnauthorizedError(
+                    message="Default user is missing for Supabase identity",
+                    code="INVALID_TOKEN",
+                )
+
+        result = await session.execute(
+            select(DeviceModel).where(
+                DeviceModel.user_id == user_model.id,
+                DeviceModel.name == device_name,
+                DeviceModel.revoked_at.is_(None),
+            )
+        )
+        device_model = result.scalars().first()
+        if device_model is None:
+            device_model = DeviceModel(
+                id=uuid4(),
+                user_id=user_model.id,
+                name=device_name,
+                token_hash=hash_token(f"supabase:{identity.sub}:{secrets.token_urlsafe(32)}"),
+                push_token=None,
+            )
+            session.add(device_model)
+            await session.flush()
+        return SqlAuthStore._device_dto(device_model), SqlAuthStore._user_dto(user_model)

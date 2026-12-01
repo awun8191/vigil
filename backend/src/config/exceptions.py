@@ -73,6 +73,18 @@ class ConflictError(AppException):
         super().__init__(message=message, code=code, status_code=409, details=details)
 
 
+class RateLimitError(AppException):
+    """Raised when a caller exceeds an in-process rate limit."""
+
+    def __init__(
+        self,
+        message: str = "Too many requests",
+        code: str = "RATE_LIMITED",
+        details: Any | None = None,
+    ) -> None:
+        super().__init__(message=message, code=code, status_code=429, details=details)
+
+
 class ValidationError(AppException):
     """Raised when request payload or business logic parameter validation fails."""
 
