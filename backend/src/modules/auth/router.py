@@ -1,6 +1,6 @@
 """Auth router factory providing device pairing and identity endpoints."""
 from datetime import datetime, timezone
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Request, status
 
 from src.config.settings import Settings
 from src.dependencies import get_auth_service, get_current_device, get_current_user
@@ -11,6 +11,7 @@ from src.modules.auth.data import (
     RevokeDeviceRequest,
     RevokeDeviceResponse,
 )
+from src.modules.auth.rate_limit import pairing_limiter
 from src.modules.auth.repository import AuthRepository, DeviceDTO, UserDTO
 
 
@@ -33,8 +34,11 @@ def build_auth_router(settings: Settings) -> APIRouter:
     )
     async def pair_device(
         payload: PairingRequest,
+        request: Request,
         service: AuthRepository = Depends(get_auth_service),
     ) -> PairingResponse:
+        client_ip = request.client.host if request.client else "unknown"
+        pairing_limiter.check(client_ip)
         return await service.pair_device(payload)  # type: ignore[attr-defined]
 
     @router.get(

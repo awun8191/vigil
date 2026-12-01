@@ -121,11 +121,11 @@ export function platformDeviceName(): string {
   return 'Web browser';
 }
 
-/** Formats raw keystrokes into `VIG-XXXXXX`. */
+/** Formats raw keystrokes into `VIG-XXXXXXXXXXXXXXXX` (8 bytes of hex). */
 export function formatPairingCode(raw: string): string {
   const stripped = raw.toUpperCase().replace(/[^A-Z0-9]/g, '');
   const body = stripped.startsWith('VIG') ? stripped.slice(3) : stripped;
-  const clipped = body.slice(0, 6);
+  const clipped = body.slice(0, 16);
   if (clipped.length === 0) return '';
   return `VIG-${clipped}`;
 }

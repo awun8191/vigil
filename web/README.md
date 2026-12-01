@@ -18,7 +18,7 @@ npm run dev          # live mode: proxies /api to 127.0.0.1:8000
 ```
 
 The app requires a paired device. Pairing codes are printed by the backend as an ASCII QR on boot
-(`VIG-XXXXXX`). Enter the code at `http://localhost:5173/pair`.
+(`VIG-XXXXXXXXXXXXXXXX`). Enter the code at `http://localhost:5173/pair`.
 
 ## Simulation mode (Mock)
 
