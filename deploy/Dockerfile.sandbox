@@ -11,6 +11,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     procps \
     ca-certificates \
     build-essential \
+    # git over SSH, without which an ssh remote fails with no useful error
+    openssh-client \
+    # audio and video work
+    ffmpeg \
+    # pdftotext
+    poppler-utils \
+    # GitHub CLI for repository and issue commands
+    gh \
     && rm -rf /var/lib/apt/lists/*
 
 # Install Node.js 22 LTS and npm from official Node image
