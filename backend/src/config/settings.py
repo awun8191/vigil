@@ -170,11 +170,28 @@ class Settings(BaseSettings):
     # pgvector accepts.
     MEMORY_RETRIEVAL_TENANT_GRAPH_EF_SEARCH: int = 1000
 
-    # --- Docker Sandbox Runner ---
+    # --- Sandbox Runner (docker or modal) ---
+    # Selects the implementation behind SandboxRunnerProtocol. "docker" is the
+    # default and keeps the current behaviour; "modal" opts into running the
+    # sandbox on Modal instead of a local Docker daemon.
+    SANDBOX_BACKEND: Literal["docker", "modal"] = "docker"
     DOCKER_HOST: str = "unix:///var/run/docker.sock"
     SANDBOX_IMAGE: str = "vigil-sandbox:latest"
     WORKSPACE_BASE_PATH: str = "/var/vigil/workspaces"
     SANDBOX_INTERNET_ENABLED: bool = False
+
+    # --- Modal sandbox runner ---
+    # MODAL_SANDBOX_APP is looked up with create_if_missing, so the first run
+    # registers it. MODAL_SANDBOX_IMAGE_NAME must name an image that is already
+    # published to Modal: the worker resolves it by name, and it never sees a
+    # deploy/Dockerfile.sandbox because that file lives in the repo, not in the
+    # built container. Sandbox create blocks for a build when the image is
+    # missing, so publish once before switching SANDBOX_BACKEND to "modal".
+    MODAL_SANDBOX_APP: str = "vigil-sandbox"
+    MODAL_SANDBOX_IMAGE_NAME: str = "vigil-sandbox"
+    # A sandbox with no client activity for this many seconds is reclaimed.
+    # 0 disables idle reclaim and lets timeout_seconds bound the lifetime.
+    MODAL_IDLE_TIMEOUT_SECONDS: int = 300
 
     # --- Hermes-Style Personalization & Curated Memory Store ---
     VIGIL_HOME: str = "~/.vigil"
