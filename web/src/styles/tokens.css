@@ -597,6 +597,15 @@ h6,
   border-radius: var(--r-card);
   corner-shape: squircle;
 }
+/* Compact actions: squircle, not a pill and not a hard square. */
+.squircle-control {
+  border-radius: 10px;
+  corner-shape: squircle;
+}
+.squircle-row {
+  border-radius: var(--r-squircle-sm);
+  corner-shape: squircle;
+}
 
 /* Verb Pills */
 .verb-pill {

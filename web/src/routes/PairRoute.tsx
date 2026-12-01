@@ -18,10 +18,6 @@ export default function PairRoute() {
   const [error, setError] = useState<string | null>(null);
 
   const canSubmit = code.length >= 6 && deviceName.trim().length > 0 && !submitting;
-  const hostLabel =
-    typeof window !== 'undefined' && window.location.host
-      ? window.location.host
-      : 'vigil · self-hosted';
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -33,7 +29,7 @@ export default function PairRoute() {
     try {
       const pairing = await api.pair(code, deviceName.trim());
       await signIn(pairing, () => api.me());
-      navigate('/agent', { replace: true });
+      navigate('/agent/home', { replace: true });
     } catch (cause) {
       setError(
         cause instanceof Error && cause.name === 'ApiError' && 'status' in cause && cause.status === 401
@@ -47,12 +43,8 @@ export default function PairRoute() {
 
   return (
     <div className="relative flex min-h-dvh flex-col justify-between px-6 py-6 sm:px-10 sm:py-8">
-      {/* Top Status Strip (D07) */}
-      <header className="mx-auto flex w-full max-w-[1280px] items-center justify-between gap-4">
-        <div className="chrome-pill inline-flex h-9 items-center gap-2.5 rounded-full px-4 text-[12px] font-medium text-[var(--text)]">
-          <span aria-hidden="true" className="h-[7px] w-[7px] rounded-full bg-[var(--text)]" />
-          <span>{hostLabel}</span>
-        </div>
+      {/* Top strip (D07) */}
+      <header className="mx-auto flex w-full max-w-[1280px] items-center justify-end gap-4">
         <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--text-muted)]">
           VIGIL SELF-HOSTED
         </span>
@@ -72,15 +64,6 @@ export default function PairRoute() {
           <p className="mt-5 max-w-md text-[15.5px] leading-relaxed text-[var(--text-secondary)]">
             Your proactive AI assistant with approval-gated sandboxed execution and local memory.
           </p>
-
-          <div className="mt-7 flex flex-wrap items-center gap-2.5">
-            <span className="chrome-pill inline-flex h-9 items-center rounded-full px-4 text-[12.5px] font-medium text-[var(--text)]">
-              LAN Ready
-            </span>
-            <span className="chrome-pill inline-flex h-9 items-center rounded-full px-4 text-[12.5px] font-medium text-[var(--text)]">
-              10m One-Time Code
-            </span>
-          </div>
         </div>
 
         {/* Right Pairing Card */}

@@ -12,6 +12,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { MarkdownContent } from '@/components/chat/MarkdownContent';
+import { RecommendationRow } from './RecommendationRow';
 import { ThinkingCapsule } from '@/components/chat/ThinkingCapsule';
 import {
   useCancelRun,
@@ -38,6 +39,12 @@ import type { TaskApprovalPolicy, TaskItem } from '@/types';
 interface Props {
   onSwitchToChat?: () => void;
 }
+
+const squircleSelect =
+  'squircle-control h-7 border border-[var(--border)] bg-transparent px-2 text-[11.5px] text-[var(--text-muted)] outline-none hover:border-[var(--border-strong)] hover:text-[var(--text)]';
+
+const squircleHeaderBtn =
+  'squircle-control inline-flex h-7 items-center gap-1 border border-[var(--border)] px-2.5 text-[12px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text)] disabled:opacity-45';
 
 function formatTimestamp(iso: string | null): string {
   if (!iso) return 'Unscheduled';
@@ -568,7 +575,7 @@ export function TasksWorkspaceView({ onSwitchToChat }: Props) {
                 aria-label="Filter For You tasks"
                 value={userFilter}
                 onChange={(e) => setUserFilter(e.target.value as 'open' | 'all' | 'completed')}
-                className="rounded-full border border-[var(--border)] bg-transparent px-2.5 py-0.5 text-[11.5px] text-[var(--text-muted)] outline-none hover:border-[var(--border-strong)] hover:text-[var(--text)]"
+                className={squircleSelect}
               >
                 <option value="open">Open ({allForYou.filter((t) => t.status !== 'completed').length})</option>
                 <option value="all">All ({allForYou.length})</option>
@@ -578,7 +585,7 @@ export function TasksWorkspaceView({ onSwitchToChat }: Props) {
             <button
               type="button"
               onClick={() => setUserComposerOpen((prev) => !prev)}
-              className="inline-flex h-7 items-center gap-1 rounded-full border border-[var(--border)] px-2.5 text-[12px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text)]"
+              className={squircleHeaderBtn}
             >
               <Plus size={12} />
               <span>{userComposerOpen ? 'Close' : 'Add'}</span>
@@ -614,7 +621,7 @@ export function TasksWorkspaceView({ onSwitchToChat }: Props) {
                 <button
                   type="submit"
                   disabled={!newUserTitle.trim() || createTask.isPending}
-                  className="rounded-full bg-[var(--btn-primary-bg)] px-4 py-1.5 text-[12px] font-medium text-[var(--btn-primary-ink)] disabled:opacity-40"
+                  className="squircle-control bg-[var(--btn-primary-bg)] px-4 py-1.5 text-[12px] font-medium text-[var(--btn-primary-ink)] disabled:opacity-40"
                 >
                   Save
                 </button>
@@ -714,7 +721,7 @@ export function TasksWorkspaceView({ onSwitchToChat }: Props) {
                 onChange={(e) =>
                   setVigilFilter(e.target.value as 'all' | 'active' | 'paused' | 'completed')
                 }
-                className="rounded-full border border-[var(--border)] bg-transparent px-2.5 py-0.5 text-[11.5px] text-[var(--text-muted)] outline-none hover:border-[var(--border-strong)] hover:text-[var(--text)]"
+                className={squircleSelect}
               >
                 <option value="all">All ({allForVigil.length})</option>
                 <option value="active">
@@ -731,7 +738,7 @@ export function TasksWorkspaceView({ onSwitchToChat }: Props) {
             <button
               type="button"
               onClick={() => setVigilOpen((prev) => !prev)}
-              className="inline-flex h-7 items-center gap-1 rounded-full border border-[var(--border)] px-2.5 text-[12px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text)]"
+              className={squircleHeaderBtn}
             >
               <Plus size={12} />
               <span>{vigilOpen ? 'Close' : 'Schedule'}</span>
@@ -777,7 +784,7 @@ export function TasksWorkspaceView({ onSwitchToChat }: Props) {
                 <button
                   type="submit"
                   disabled={!vigilTitle.trim() || !vigilInstruction.trim() || createTask.isPending}
-                  className="rounded-full bg-[var(--btn-primary-bg)] px-4 py-1.5 text-[12px] font-medium text-[var(--btn-primary-ink)] disabled:opacity-40"
+                  className="squircle-control bg-[var(--btn-primary-bg)] px-4 py-1.5 text-[12px] font-medium text-[var(--btn-primary-ink)] disabled:opacity-40"
                 >
                   Save
                 </button>
@@ -896,7 +903,7 @@ export function TasksWorkspaceView({ onSwitchToChat }: Props) {
             type="button"
             disabled={runRecommender.isPending}
             onClick={() => runRecommender.mutate(true)}
-            className="inline-flex h-7 items-center gap-1.5 rounded-full border border-[var(--border)] px-3 text-[11.5px] font-medium text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text)] disabled:opacity-45"
+            className={squircleHeaderBtn}
           >
             <RefreshCw size={11} className={runRecommender.isPending ? 'animate-spin' : undefined} />
             <span>{runRecommender.isPending ? 'Checking...' : 'Check suggestions'}</span>
@@ -908,64 +915,37 @@ export function TasksWorkspaceView({ onSwitchToChat }: Props) {
             No pending suggestions right now.
           </p>
         ) : (
-          <ul className="mt-4 space-y-2.5">
+          <ul className="mt-4 space-y-2">
             {recs.map((rec) => (
-              <li
-                key={rec.id}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-[18px] border border-[var(--border)] bg-[var(--panel-inset-strong)]/50 px-4 py-3"
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-[13.5px] font-medium text-[var(--text)]">{rec.title}</span>
-                    <span className="rounded-full bg-[var(--panel-inset)] px-2 py-0.5 text-[10.5px] uppercase tracking-wide text-[var(--text-muted)]">
-                      Suggested: {rec.assignee === 'vigil' ? 'For Vigil' : 'For You'}
-                    </span>
-                  </div>
-                  <p className="mt-1 text-[12px] text-[var(--text-secondary)]">{rec.rationale}</p>
-                  <p className="mt-0.5 text-[11.5px] italic text-[var(--text-muted)]">
-                    &ldquo;{rec.evidence_quote}&rdquo;
-                  </p>
-                </div>
-                <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    disabled={acceptRec.isPending}
-                    onClick={() =>
-                      acceptRec.mutate({
-                        recId: rec.id,
-                        scope: `rec:accept:user:${rec.id}:${Date.now()}`,
-                        body: { assignee: 'user' },
-                      })
-                    }
-                    className="rounded-full border border-[var(--border-strong)] bg-[var(--surface-solid)] px-3 py-1 text-[11.5px] font-medium text-[var(--text)] hover:bg-[var(--panel-inset)] disabled:opacity-45"
-                  >
-                    Assign to You
-                  </button>
-                  <button
-                    type="button"
-                    disabled={acceptRec.isPending}
-                    onClick={() =>
-                      acceptRec.mutate({
-                        recId: rec.id,
-                        scope: `rec:accept:vigil:${rec.id}:${Date.now()}`,
-                        body: { assignee: 'vigil', run_now: false },
-                      })
-                    }
-                    className="rounded-full bg-[var(--chrome-active-bg)] px-3 py-1 text-[11.5px] font-medium text-[var(--chrome-active-ink)] disabled:opacity-45"
-                  >
-                    Assign to Vigil
-                  </button>
-                  <button
-                    type="button"
-                    disabled={dismissRec.isPending}
-                    onClick={() =>
-                      dismissRec.mutate({ recId: rec.id, scope: `rec:dismiss:${rec.id}:${Date.now()}` })
-                    }
-                    className="rounded-full px-2.5 py-1 text-[11.5px] text-[var(--text-muted)] hover:text-[var(--text)] disabled:opacity-45"
-                  >
-                    Dismiss
-                  </button>
-                </div>
+              <li key={rec.id}>
+                <RecommendationRow
+                  title={rec.title}
+                  hint={`Suggested ${rec.assignee === 'vigil' ? 'for Vigil' : 'for you'}`}
+                  rationale={rec.rationale}
+                  evidence={rec.evidence_quote}
+                  assignPending={acceptRec.isPending}
+                  dismissPending={dismissRec.isPending}
+                  onAssignYou={() =>
+                    acceptRec.mutate({
+                      recId: rec.id,
+                      scope: `rec:accept:user:${rec.id}:${Date.now()}`,
+                      body: { assignee: 'user' },
+                    })
+                  }
+                  onAssignVigil={() =>
+                    acceptRec.mutate({
+                      recId: rec.id,
+                      scope: `rec:accept:vigil:${rec.id}:${Date.now()}`,
+                      body: { assignee: 'vigil', run_now: false },
+                    })
+                  }
+                  onDismiss={() =>
+                    dismissRec.mutate({
+                      recId: rec.id,
+                      scope: `rec:dismiss:${rec.id}:${Date.now()}`,
+                    })
+                  }
+                />
               </li>
             ))}
           </ul>

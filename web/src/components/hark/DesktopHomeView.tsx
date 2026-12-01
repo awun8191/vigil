@@ -2,6 +2,7 @@ import { Check, ChevronDown, ChevronRight, Plus } from 'lucide-react';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { HarkProactivityPill } from './HarkProactivityPill';
+import { RecommendationRow } from './RecommendationRow';
 import WidgetsRail from '@/components/home/WidgetsRail';
 import { useCards } from '@/queries/cards';
 import { useContextUsage } from '@/queries/runs';
@@ -481,77 +482,50 @@ export function DesktopHomeView({ onCard, onCardVerb, onCreatePanel, onOpenTasks
             ) : null}
 
             {todayQuery.data?.recommended_move_status === 'ok' &&
-            todayQuery.data.recommended_move ? (
-              <div className="mt-3.5 space-y-3 rounded-[18px] border border-[var(--border)] bg-[var(--panel-inset)] px-4 py-4">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--text-muted)]">
-                      <span>Recommended Move</span>
-                      <span>·</span>
-                      <span>
-                        Suggested {todayQuery.data.recommended_move.assignee === 'vigil' ? 'For Vigil' : 'For You'}
-                      </span>
-                    </div>
-                    <div className="mt-1.5 text-[14px] font-medium leading-snug text-[var(--text)]">
-                      {String(todayQuery.data.recommended_move.title ?? '')}
-                    </div>
-                  </div>
-                </div>
-                {todayQuery.data.recommended_move.rationale ? (
-                  <p className="text-[12.5px] leading-relaxed text-[var(--text-secondary)]">
-                    {String(todayQuery.data.recommended_move.rationale)}
-                  </p>
-                ) : null}
-                {todayQuery.data.recommended_move.evidence_quote ? (
-                  <p className="line-clamp-2 text-[11.5px] italic text-[var(--text-muted)]">
-                    &ldquo;{String(todayQuery.data.recommended_move.evidence_quote)}&rdquo;
-                  </p>
-                ) : null}
-                {typeof todayQuery.data.recommended_move.id === 'string' ? (
-                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                    <button
-                      type="button"
-                      disabled={acceptRec.isPending}
-                      onClick={() =>
-                        acceptRec.mutate({
-                          recId: String(todayQuery.data?.recommended_move?.id),
-                          scope: `rec:accept:user:${Date.now()}`,
-                          body: { assignee: 'user' },
-                        })
-                      }
-                      className="chrome-pill h-7 rounded-full px-3.5 text-[11.5px] font-medium text-[var(--text)]"
-                    >
-                      Assign to You
-                    </button>
-                    <button
-                      type="button"
-                      disabled={acceptRec.isPending}
-                      onClick={() =>
-                        acceptRec.mutate({
-                          recId: String(todayQuery.data?.recommended_move?.id),
-                          scope: `rec:accept:vigil:${Date.now()}`,
-                          body: { assignee: 'vigil', run_now: false },
-                        })
-                      }
-                      className="rounded-full bg-[var(--chrome-active-bg)] px-3.5 py-1 text-[11.5px] font-medium text-[var(--chrome-active-ink)]"
-                    >
-                      Assign to Vigil
-                    </button>
-                    <button
-                      type="button"
-                      disabled={dismissRec.isPending}
-                      onClick={() =>
-                        dismissRec.mutate({
-                          recId: String(todayQuery.data?.recommended_move?.id),
-                          scope: `rec:dismiss:${Date.now()}`,
-                        })
-                      }
-                      className="rounded-full px-2.5 py-1 text-[11.5px] text-[var(--text-muted)] hover:text-[var(--text)]"
-                    >
-                      Dismiss
-                    </button>
-                  </div>
-                ) : null}
+            todayQuery.data.recommended_move &&
+            typeof todayQuery.data.recommended_move.id === 'string' ? (
+              <div className="mt-3.5">
+                <p className="mb-2 px-0.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--text-muted)]">
+                  Recommended move
+                </p>
+                <RecommendationRow
+                  title={String(todayQuery.data.recommended_move.title ?? 'Untitled suggestion')}
+                  hint={`Suggested ${
+                    todayQuery.data.recommended_move.assignee === 'vigil' ? 'for Vigil' : 'for you'
+                  }`}
+                  rationale={
+                    typeof todayQuery.data.recommended_move.rationale === 'string'
+                      ? todayQuery.data.recommended_move.rationale
+                      : null
+                  }
+                  evidence={
+                    typeof todayQuery.data.recommended_move.evidence_quote === 'string'
+                      ? todayQuery.data.recommended_move.evidence_quote
+                      : null
+                  }
+                  assignPending={acceptRec.isPending}
+                  dismissPending={dismissRec.isPending}
+                  onAssignYou={() =>
+                    acceptRec.mutate({
+                      recId: String(todayQuery.data?.recommended_move?.id),
+                      scope: `rec:accept:user:${Date.now()}`,
+                      body: { assignee: 'user' },
+                    })
+                  }
+                  onAssignVigil={() =>
+                    acceptRec.mutate({
+                      recId: String(todayQuery.data?.recommended_move?.id),
+                      scope: `rec:accept:vigil:${Date.now()}`,
+                      body: { assignee: 'vigil', run_now: false },
+                    })
+                  }
+                  onDismiss={() =>
+                    dismissRec.mutate({
+                      recId: String(todayQuery.data?.recommended_move?.id),
+                      scope: `rec:dismiss:${Date.now()}`,
+                    })
+                  }
+                />
               </div>
             ) : null}
           </div>
