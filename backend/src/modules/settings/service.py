@@ -86,6 +86,12 @@ class SettingsService:
             "preferred_model_id": "",
             "main_agent_reasoning_effort": default_main_effort,
             "subagent_reasoning_effort": default_sub_effort,
+            "recommender_enabled": bool(getattr(self.settings, "RECOMMENDER_ENABLED", True)),
+            "recommender_model": str(getattr(self.settings, "RECOMMENDER_LLM_MODEL", "") or ""),
+            "recommender_effort": str(getattr(self.settings, "RECOMMENDER_LLM_EFFORT", "low") or "low"),
+            "blocker_escalation_mode": str(
+                getattr(self.settings, "BLOCKER_ESCALATION_MODE", "dry-run") or "dry-run"
+            ),
             **int_defaults,
         }
         if self.session is None:
@@ -151,6 +157,22 @@ class SettingsService:
                 defaults["subagent_reasoning_effort"] = self._normalize_reasoning_effort(
                     raw_sub_effort, fallback=default_sub_effort
                 )
+            raw_rec_enabled = await vault.get_secret(user_id, "RECOMMENDER_ENABLED")
+            if raw_rec_enabled is not None:
+                defaults["recommender_enabled"] = (
+                    raw_rec_enabled.strip().lower() in ("1", "true", "yes", "on")
+                )
+            raw_rec_model = await vault.get_secret(user_id, "RECOMMENDER_LLM_MODEL")
+            if raw_rec_model is not None:
+                defaults["recommender_model"] = raw_rec_model.strip()
+            raw_rec_effort = await vault.get_secret(user_id, "RECOMMENDER_LLM_EFFORT")
+            if raw_rec_effort is not None:
+                defaults["recommender_effort"] = self._normalize_reasoning_effort(
+                    raw_rec_effort, fallback="low"
+                )
+            raw_escalation = await vault.get_secret(user_id, "BLOCKER_ESCALATION_MODE")
+            if raw_escalation is not None and raw_escalation.strip().lower() in ("dry-run", "live"):
+                defaults["blocker_escalation_mode"] = raw_escalation.strip().lower()
             return defaults
         except Exception:  # noqa: BLE001
             return defaults
@@ -227,6 +249,31 @@ class SettingsService:
                         settings_patch["subagent_reasoning_effort"]
                     ),
                 )
+            if "recommender_enabled" in settings_patch and settings_patch["recommender_enabled"] is not None:
+                await vault.set_secret(
+                    user_id,
+                    "RECOMMENDER_ENABLED",
+                    "true" if settings_patch["recommender_enabled"] else "false",
+                )
+            if "recommender_model" in settings_patch and settings_patch["recommender_model"] is not None:
+                await vault.set_secret(
+                    user_id,
+                    "RECOMMENDER_LLM_MODEL",
+                    str(settings_patch["recommender_model"]).strip(),
+                )
+            if "recommender_effort" in settings_patch and settings_patch["recommender_effort"] is not None:
+                await vault.set_secret(
+                    user_id,
+                    "RECOMMENDER_LLM_EFFORT",
+                    self._normalize_reasoning_effort(settings_patch["recommender_effort"], fallback="low"),
+                )
+            if (
+                "blocker_escalation_mode" in settings_patch
+                and settings_patch["blocker_escalation_mode"] is not None
+            ):
+                mode_val = str(settings_patch["blocker_escalation_mode"]).strip().lower()
+                if mode_val in ("dry-run", "live"):
+                    await vault.set_secret(user_id, "BLOCKER_ESCALATION_MODE", mode_val)
             if (
                 "preferred_model_provider" in settings_patch
                 or "preferred_model_id" in settings_patch
@@ -262,6 +309,10 @@ class SettingsService:
                     subagent_ttl_seconds=prefs["subagent_ttl_seconds"],
                     preferred_model_provider=prefs["preferred_model_provider"],
                     preferred_model_id=prefs["preferred_model_id"],
+                    recommender_enabled=prefs["recommender_enabled"],
+                    recommender_model=prefs["recommender_model"],
+                    recommender_effort=prefs["recommender_effort"],
+                    blocker_escalation_mode=prefs["blocker_escalation_mode"],
                 )
             return cached
         prefs = await self._read_runtime_prefs(user_id)
@@ -282,6 +333,10 @@ class SettingsService:
             subagent_ttl_seconds=prefs["subagent_ttl_seconds"],
             preferred_model_provider=prefs["preferred_model_provider"],
             preferred_model_id=prefs["preferred_model_id"],
+            recommender_enabled=prefs["recommender_enabled"],
+            recommender_model=prefs["recommender_model"],
+            recommender_effort=prefs["recommender_effort"],
+            blocker_escalation_mode=prefs["blocker_escalation_mode"],
         )
         self._user_settings[user_id] = default
         return default
@@ -324,6 +379,26 @@ class SettingsService:
         )
         current_model_id = (
             existing.preferred_model_id if existing else ""
+        )
+        current_rec_enabled = (
+            existing.recommender_enabled
+            if existing
+            else bool(getattr(self.settings, "RECOMMENDER_ENABLED", True))
+        )
+        current_rec_model = (
+            existing.recommender_model
+            if existing
+            else str(getattr(self.settings, "RECOMMENDER_LLM_MODEL", "") or "")
+        )
+        current_rec_effort = (
+            existing.recommender_effort
+            if existing
+            else str(getattr(self.settings, "RECOMMENDER_LLM_EFFORT", "low") or "low")
+        )
+        current_escalation_mode = (
+            existing.blocker_escalation_mode
+            if existing
+            else str(getattr(self.settings, "BLOCKER_ESCALATION_MODE", "dry-run") or "dry-run")
         )
 
         next_provider = str(
@@ -368,6 +443,26 @@ class SettingsService:
             subagent_ttl_seconds=int(settings.get("subagent_ttl_seconds", current_sub_ttl)),
             preferred_model_provider=next_provider,
             preferred_model_id=next_model,
+            recommender_enabled=bool(
+                settings.get("recommender_enabled", current_rec_enabled)
+            ),
+            recommender_model=str(
+                settings.get("recommender_model", current_rec_model) or ""
+            ).strip(),
+            recommender_effort=self._normalize_reasoning_effort(
+                settings.get("recommender_effort", current_rec_effort),
+                fallback="low",
+            ),
+            blocker_escalation_mode=(
+                str(settings.get("blocker_escalation_mode", current_escalation_mode) or "dry-run")
+                .strip()
+                .lower()
+                if str(settings.get("blocker_escalation_mode", current_escalation_mode) or "")
+                .strip()
+                .lower()
+                in ("dry-run", "live")
+                else "dry-run"
+            ),
         )
         self._user_settings[user_id] = updated
         prefs_patch = dict(settings)

@@ -121,6 +121,9 @@ class RunStepResponse(BaseModel):
         "message_delta",
         "approval_required",
         "steering_applied",
+        "turn_interrupted",
+        "run_paused",
+        "run_resumed",
         "subagent.completed",
         "run_completed",
         "run_failed",
@@ -147,11 +150,15 @@ class RunResponse(BaseModel):
         "running",
         "awaiting_approval",
         "awaiting_background_job",
+        "paused_by_user",
         "completed",
         "failed",
     ] = Field(..., description="Current execution state.")
     started_at: datetime = Field(..., description="Execution start timestamp.")
     ended_at: datetime | None = Field(default=None, description="Completion timestamp.")
+    cancel_requested_at: datetime | None = Field(
+        default=None, description="Timestamp when hard interrupt/cancellation was requested."
+    )
     token_usage: dict[str, int] = Field(default_factory=dict, description="Token consumption metrics.")
     cost_micros: int = Field(
         default=0, description="Total run cost in integer micros. This is the source of truth."

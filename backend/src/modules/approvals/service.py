@@ -6,10 +6,13 @@ job. The worker process executes the approved tool when it resumes the run.
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import secrets
+from collections.abc import Mapping
 from dataclasses import replace
-from datetime import datetime, timezone
-from typing import ClassVar
+from datetime import datetime, timedelta, timezone
+from typing import Any, ClassVar
 from uuid import UUID, uuid4
 
 from sqlalchemy import select, update
@@ -46,6 +49,29 @@ PENDING_STATUS = "pending"
 
 DECIDED_STATUSES = frozenset({"approved", "rejected"})
 """Statuses that a decision can write."""
+
+BLOCKED_BY_GUARD_STATUS = "blocked_by_guard"
+"""Fail-closed status recorded when approval hash/nonce verification or egress guard rejects execution."""
+
+VOIDED_STATUS = "voided"
+"""Status set on open approvals when their owning run is cancelled/interrupted."""
+
+APPROVAL_NONCE_TTL_MINUTES = 15
+"""Validity window for single-use remote action callback nonces."""
+
+
+def compute_payload_sha256(
+    tool_name: str, arguments: Mapping[str, Any] | None
+) -> str:
+    """Compute a canonical SHA-256 hex digest binding tool_name and exact arguments."""
+    canonical = json.dumps(
+        {"tool_name": tool_name, "arguments": dict(arguments or {})},
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+        ensure_ascii=False,
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 RESUME_JOB_TYPE = "resume_run"
 """Job type that wakes the paused run after a decision."""
@@ -108,6 +134,9 @@ class ApprovalsService:
             decided_at=model.decided_at,
             decision_note=model.decision_note,
             created_at=model.created_at,
+            payload_sha256=getattr(model, "payload_sha256", None),
+            approval_nonce=getattr(model, "approval_nonce", None),
+            nonce_expires_at=getattr(model, "nonce_expires_at", None),
         )
 
     async def _rollback_quietly(self) -> None:
@@ -175,9 +204,16 @@ class ApprovalsService:
         return [a for a in self._approvals.values() if a.run_id == run_id]
 
     async def create_approval(self, data: ApprovalCreateDTO) -> ApprovalDTO:
-        """Persist a new pending approval request."""
+        """Persist a new pending approval request bound by payload_sha256 and single-use nonce."""
         approval_id = uuid4()
         now = datetime.now(timezone.utc)
+        payload_hash = data.payload_sha256 or compute_payload_sha256(
+            data.tool_name, data.arguments
+        )
+        nonce = data.approval_nonce or secrets.token_urlsafe(24)
+        nonce_expires = data.nonce_expires_at or (
+            now + timedelta(minutes=APPROVAL_NONCE_TTL_MINUTES)
+        )
 
         if self._is_db_session_active():
             try:
@@ -188,6 +224,9 @@ class ApprovalsService:
                     tool_name=data.tool_name,
                     arguments=data.arguments,
                     status=data.status,
+                    payload_sha256=payload_hash,
+                    approval_nonce=nonce,
+                    nonce_expires_at=nonce_expires,
                     created_at=now,
                 )
                 self.session.add(model)
@@ -206,6 +245,9 @@ class ApprovalsService:
             decided_at=None,
             decision_note=None,
             created_at=now,
+            payload_sha256=payload_hash,
+            approval_nonce=nonce,
+            nonce_expires_at=nonce_expires,
         )
         self._approvals[approval_id] = approval
         return approval
@@ -300,21 +342,26 @@ class ApprovalsService:
         decided_at: datetime,
         decision_note: str | None,
         updated_arguments: dict[str, Any] | None = None,
+        updated_payload_sha256: str | None = None,
     ) -> ApprovalDTO | None:
         """
         Move one pending approval to its decision in a single guarded write.
 
         The status check and the write are one statement, so two concurrent
-        decisions cannot both succeed.
+        decisions cannot both succeed. Single-use ``approval_nonce`` is cleared
+        atomically once decided.
         """
         if self._is_db_session_active():
             values: dict[str, object] = {
                 "status": decision,
                 "decided_at": decided_at,
                 "decision_note": decision_note,
+                "approval_nonce": None,
             }
             if updated_arguments is not None:
                 values["arguments"] = dict(updated_arguments)
+            if updated_payload_sha256 is not None:
+                values["payload_sha256"] = updated_payload_sha256
             stmt = (
                 update(ApprovalModel)
                 .where(
@@ -339,6 +386,8 @@ class ApprovalsService:
             decided_at=decided_at,
             decision_note=decision_note,
             arguments=dict(updated_arguments) if updated_arguments is not None else existing.arguments,
+            payload_sha256=updated_payload_sha256 or existing.payload_sha256,
+            approval_nonce=None,
         )
         self._approvals[approval_id] = updated
         return updated
@@ -403,6 +452,53 @@ class ApprovalsService:
             )
         )
 
+    async def _mark_blocked_by_guard(
+        self, approval: ApprovalDTO, reason: str, *, now: datetime
+    ) -> ApprovalDTO:
+        """Fail closed by transitioning an approval to ``blocked_by_guard`` and recording an audit event."""
+        if self._is_db_session_active():
+            stmt = (
+                update(ApprovalModel)
+                .where(ApprovalModel.id == approval.id)
+                .values(
+                    status=BLOCKED_BY_GUARD_STATUS,
+                    decided_at=now,
+                    decision_note=reason,
+                    approval_nonce=None,
+                )
+                .returning(ApprovalModel)
+            )
+            res = await self.session.execute(stmt)
+            row = res.scalars().first()
+            try:
+                await self.session.commit()
+            except Exception:
+                await self._rollback_quietly()
+            if row is not None:
+                approval = self._to_dto(row)
+        else:
+            approval = replace(
+                approval,
+                status=BLOCKED_BY_GUARD_STATUS,
+                decided_at=now,
+                decision_note=reason,
+                approval_nonce=None,
+            )
+            self._approvals[approval.id] = approval
+
+        await record_event(
+            self.audit,
+            actor="system",
+            action=BLOCKED_BY_GUARD_STATUS,
+            subject=str(approval.id),
+            details={
+                "run_id": str(approval.run_id),
+                "tool_name": approval.tool_name,
+                "reason": reason,
+            },
+        )
+        return approval
+
     async def process_decision(
         self,
         approval_id: UUID,
@@ -411,6 +507,7 @@ class ApprovalsService:
         *,
         answers: dict[str, object] | None = None,
         updated_arguments: dict[str, object] | None = None,
+        nonce: str | None = None,
     ) -> ApprovalDecisionResponse:
         """
         Record one user decision and wake the run. Never runs the tool.
@@ -424,21 +521,39 @@ class ApprovalsService:
         if approval is None:
             raise NotFoundError(f"Approval {approval_id} not found")
 
+        now = datetime.now(timezone.utc)
+        if nonce is not None:
+            expires_at = approval.nonce_expires_at
+            if expires_at is not None and expires_at.tzinfo is None:
+                expires_at = expires_at.replace(tzinfo=timezone.utc)
+            if approval.approval_nonce is None or approval.approval_nonce != nonce:
+                await self._mark_blocked_by_guard(
+                    approval, "Invalid or already consumed approval nonce.", now=now
+                )
+                raise ConflictError("Approval nonce is invalid or already consumed")
+            if expires_at is not None and now > expires_at:
+                await self._mark_blocked_by_guard(
+                    approval, "Approval callback nonce expired.", now=now
+                )
+                raise ConflictError("Approval callback nonce has expired")
+
         effective_note = note
         if answers is not None and effective_note is None:
             effective_note = json.dumps({"answers": answers})
 
         merged_args: dict[str, object] | None = None
+        new_payload_hash: str | None = None
         if updated_arguments is not None:
             merged_args = {**dict(approval.arguments or {}), **dict(updated_arguments)}
+            new_payload_hash = compute_payload_sha256(approval.tool_name, merged_args)
 
-        now = datetime.now(timezone.utc)
         decided = await self._decide_once(
             approval_id,
             decision,
             now,
             effective_note,
             updated_arguments=merged_args,
+            updated_payload_sha256=new_payload_hash,
         )
         if decided is None:
             raise ConflictError(

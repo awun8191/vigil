@@ -19,10 +19,12 @@ Two journals implement :class:`RunJournal`:
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import secrets
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Literal, Protocol, runtime_checkable
 from uuid import UUID, uuid4
 
@@ -166,6 +168,7 @@ RunStatus = Literal[
     "running",
     "awaiting_approval",
     "awaiting_background_job",
+    "paused_by_user",
     "completed",
     "failed",
 ]
@@ -175,6 +178,7 @@ RUN_STATUSES: tuple[RunStatus, ...] = (
     "running",
     "awaiting_approval",
     "awaiting_background_job",
+    "paused_by_user",
     "completed",
     "failed",
 )
@@ -188,18 +192,20 @@ AWAITING_RUN_STATUSES: frozenset[str] = frozenset(
 """A run in one of these states waits for a row that another actor writes."""
 
 RUN_TRANSITIONS: Mapping[str, frozenset[str]] = {
-    "queued": frozenset({"running", "failed"}),
+    "queued": frozenset({"running", "paused_by_user", "failed"}),
     "running": frozenset(
         {
             "running",
             "awaiting_approval",
             "awaiting_background_job",
+            "paused_by_user",
             "completed",
             "failed",
         }
     ),
-    "awaiting_approval": frozenset({"running", "failed"}),
-    "awaiting_background_job": frozenset({"running", "failed"}),
+    "awaiting_approval": frozenset({"running", "paused_by_user", "failed"}),
+    "awaiting_background_job": frozenset({"running", "paused_by_user", "failed"}),
+    "paused_by_user": frozenset({"queued", "running", "failed"}),
     "completed": frozenset(),
     "failed": frozenset(),
 }
@@ -389,7 +395,7 @@ class PartitionPolicy:
         return self.default
 
 
-ApproveDecision = Literal["approved", "rejected"]
+ApproveDecision = Literal["approved", "rejected", "blocked_by_guard", "voided"]
 
 
 # ---------------------------------------------------------------------------
@@ -421,6 +427,7 @@ class RunJournal(Protocol):
         ended_at: datetime | None = None,
         token_usage: dict[str, int] | None = None,
         cost_usd: float | None = None,
+        cancel_requested_at: datetime | None = None,
     ) -> RunDTO:
         """Write the given run fields and return the new row."""
         ...
@@ -684,6 +691,7 @@ class InMemoryRunJournal:
         ended_at: datetime | None = None,
         token_usage: dict[str, int] | None = None,
         cost_usd: float | None = None,
+        cancel_requested_at: datetime | None = None,
     ) -> RunDTO:
         run = self.runs.get(run_id)
         if run is None:
@@ -706,6 +714,9 @@ class InMemoryRunJournal:
             cost_usd=cost_usd if cost_usd is not None else run.cost_usd,
             cost_micros=self.cost_micros.get(run_id, run.cost_micros),
             project_id=run.project_id,
+            cancel_requested_at=cancel_requested_at
+            if cancel_requested_at is not None
+            else run.cancel_requested_at,
         )
         self.runs[run_id] = updated
         return updated
@@ -947,6 +958,7 @@ class InMemoryRunJournal:
             cost_usd=total / 1_000_000,
             cost_micros=total,
             project_id=run.project_id,
+            cancel_requested_at=run.cancel_requested_at,
         )
         return total
 
@@ -1087,6 +1099,15 @@ class InMemoryRunJournal:
         for row in self.approvals.values():
             if row.run_id == run_id and row.tool_call_id == tool_call_id:
                 return row
+        now = _utc_now()
+        canonical = json.dumps(
+            {"tool_name": tool_name, "arguments": dict(arguments or {})},
+            sort_keys=True,
+            separators=(",", ":"),
+            default=str,
+            ensure_ascii=False,
+        )
+        payload_hash = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
         approval = ApprovalDTO(
             id=uuid4(),
             run_id=run_id,
@@ -1096,7 +1117,10 @@ class InMemoryRunJournal:
             status="pending",
             decided_at=None,
             decision_note=None,
-            created_at=_utc_now(),
+            created_at=now,
+            payload_sha256=payload_hash,
+            approval_nonce=secrets.token_urlsafe(24),
+            nonce_expires_at=now + timedelta(minutes=15),
         )
         self.approvals[approval.id] = approval
         return approval
@@ -1123,6 +1147,9 @@ class InMemoryRunJournal:
             decided_at=decided_at or _utc_now(),
             decision_note=note,
             created_at=row.created_at,
+            payload_sha256=row.payload_sha256,
+            approval_nonce=None,
+            nonce_expires_at=row.nonce_expires_at,
         )
         self.approvals[approval_id] = updated
         return updated
@@ -1215,6 +1242,9 @@ class SqlRunJournal:
             cost_micros=int(model.cost_micros or 0),
             cost_usd=(model.cost_micros or 0) / 1_000_000,
             project_id=getattr(model, "project_id", None),
+            cancel_requested_at=_as_utc(model.cancel_requested_at)
+            if getattr(model, "cancel_requested_at", None) is not None
+            else None,
         )
 
     @staticmethod
@@ -1256,6 +1286,11 @@ class SqlRunJournal:
             decided_at=_as_utc(model.decided_at) if model.decided_at else None,
             decision_note=model.decision_note,
             created_at=_as_utc(model.created_at),
+            payload_sha256=getattr(model, "payload_sha256", None),
+            approval_nonce=getattr(model, "approval_nonce", None),
+            nonce_expires_at=_as_utc(model.nonce_expires_at)
+            if getattr(model, "nonce_expires_at", None) is not None
+            else None,
         )
 
     @staticmethod
@@ -1353,6 +1388,7 @@ class SqlRunJournal:
         ended_at: datetime | None = None,
         token_usage: dict[str, int] | None = None,
         cost_usd: float | None = None,
+        cancel_requested_at: datetime | None = None,
     ) -> RunDTO:
         result = await self.session.execute(
             select(RunModel).where(RunModel.id == run_id).with_for_update()
@@ -1372,6 +1408,8 @@ class SqlRunJournal:
             model.token_usage = dict(token_usage)
         if cost_usd is not None:
             model.cost_micros = int(round(cost_usd * 1_000_000))
+        if cancel_requested_at is not None:
+            model.cancel_requested_at = cancel_requested_at
         await self.session.flush()
         return self._run_dto(model)
 
@@ -1937,6 +1975,15 @@ class SqlRunJournal:
         existing = result.scalars().first()
         if existing is not None:
             return self._approval_dto(existing)
+        now = _utc_now()
+        canonical = json.dumps(
+            {"tool_name": tool_name, "arguments": dict(arguments or {})},
+            sort_keys=True,
+            separators=(",", ":"),
+            default=str,
+            ensure_ascii=False,
+        )
+        payload_hash = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
         model = ApprovalModel(
             id=uuid4(),
             run_id=run_id,
@@ -1944,7 +1991,10 @@ class SqlRunJournal:
             tool_name=tool_name,
             arguments=dict(arguments),
             status="pending",
-            created_at=_utc_now(),
+            payload_sha256=payload_hash,
+            approval_nonce=secrets.token_urlsafe(24),
+            nonce_expires_at=now + timedelta(minutes=15),
+            created_at=now,
         )
         self.session.add(model)
         await self.session.flush()
@@ -1972,6 +2022,7 @@ class SqlRunJournal:
         model.status = status
         model.decided_at = decided_at or _utc_now()
         model.decision_note = note
+        model.approval_nonce = None
         await self.session.flush()
         return self._approval_dto(model)
 

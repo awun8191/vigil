@@ -149,7 +149,11 @@ async def stream_run_events(
             # still delivered.
             run = await store.get_run_by_id(run_id)
             await _release_read_tx()
-            if written == 0 and run is not None and run.status in TERMINAL_RUN_STATUSES:
+            if (
+                written == 0
+                and run is not None
+                and (run.status in TERMINAL_RUN_STATUSES or run.status == "paused_by_user")
+            ):
                 return
 
             now = loop.time()

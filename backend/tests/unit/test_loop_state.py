@@ -112,12 +112,13 @@ async def harness(
 
 
 def test_run_states_are_the_six_approved_states() -> None:
-    """The state list holds six states and no stale pause state."""
+    """The state list holds approved lifecycle states plus paused_by_user and no stale pause state."""
     assert RUN_STATUSES == (
         "queued",
         "running",
         "awaiting_approval",
         "awaiting_background_job",
+        "paused_by_user",
         "completed",
         "failed",
     )

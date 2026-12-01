@@ -42,6 +42,7 @@ from src.modules.settings.repository import SettingsRepository
 from src.modules.jobs.repository import JobsRepository
 from src.modules.projects.repository import ProjectsRepository
 from src.modules.tasks.repository import TasksRepository
+from src.modules.errata.repository import ErrataRepository
 
 EXPECTED_PROVIDERS = [
     # Core Dependencies (4)
@@ -69,6 +70,7 @@ EXPECTED_PROVIDERS = [
     "get_key_vault_service",
     "get_projects_service",
     "get_tasks_service",
+    "get_errata_service",
     "get_widgets_service",
     # External integrations (5)
     "get_jev_client",
@@ -160,6 +162,7 @@ DOMAIN_SERVICE_SPECS = [
     ("get_jobs_service", JobsRepository),
     ("get_projects_service", ProjectsRepository),
     ("get_tasks_service", TasksRepository),
+    ("get_errata_service", ErrataRepository),
 ]
 
 

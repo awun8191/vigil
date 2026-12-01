@@ -6,6 +6,7 @@ import {
   Check,
   Clock,
   Copy,
+  ThumbsDown,
 } from 'lucide-react';
 import type { Artifact, RunAttachmentItem, StreamMessage } from '@/types';
 import { Bubble, BubbleContent } from '@/components/ui/c-message-3-utils/bubble';
@@ -18,6 +19,7 @@ import {
   type DeliverableItem,
 } from './ArtifactCard';
 import { LiveBrowserCard, buildBrowserPreviews } from './LiveBrowserCard';
+import { useCreateErrata } from '@/queries/errata';
 import { runArtifactsKey, useRunArtifacts, useRunSteps } from '@/queries/runs';
 
 interface Props {
@@ -337,6 +339,8 @@ export const MessageItem = memo(function MessageItem({
               copied={copied}
               onCopy={handleCopy}
               align="start"
+              runId={message.run_id ?? null}
+              messageSnippet={message.content.slice(0, 180)}
             />
           </div>
         </div>
@@ -351,46 +355,123 @@ function MessageMeta({
   onCopy,
   sending = false,
   align,
+  runId = null,
+  messageSnippet = '',
 }: {
   time: string;
   copied: boolean;
   onCopy: () => void;
   sending?: boolean;
   align: 'start' | 'end';
+  runId?: string | null;
+  messageSnippet?: string;
 }) {
+  const createErrata = useCreateErrata();
+  const [reporting, setReporting] = useState(false);
+  const [reported, setReported] = useState(false);
+  const [note, setNote] = useState('');
+
+  const submitMiss = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = note.trim() || `User reported miss on reply: ${messageSnippet}`;
+    createErrata.mutate(
+      {
+        body: {
+          verbatim_text: cleaned,
+          subsystem: 'chat',
+          severity: 'medium',
+          run_id: runId,
+        },
+        scope: `errata:msg:${runId ?? Date.now()}:${Date.now()}`,
+      },
+      {
+        onSuccess: () => {
+          setReported(true);
+          setReporting(false);
+          setNote('');
+        },
+      },
+    );
+  };
+
   return (
-    <div
-      className={`flex items-center gap-2 px-1 text-[11px] text-[var(--text-muted)] opacity-0 transition-opacity duration-200 group-hover:opacity-100 focus-within:opacity-100 ${
-        align === 'end' ? 'justify-end' : 'justify-start'
-      }`}
-    >
-      {sending ? (
-        <span className="inline-flex items-center gap-1">
-          <Clock size={11} strokeWidth={1.5} />
-          Sending
-        </span>
-      ) : (
-        <span className="tabular-nums">{time}</span>
-      )}
-      <span aria-hidden="true">·</span>
-      <button
-        type="button"
-        onClick={onCopy}
-        aria-label={copied ? 'Copied message' : 'Copy message'}
-        className="inline-flex cursor-pointer items-center gap-1 rounded-full px-1.5 py-0.5 font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--panel-inset)] hover:text-[var(--text)]"
+    <div className="space-y-1.5">
+      <div
+        className={`flex items-center gap-2 px-1 text-[11px] text-[var(--text-muted)] opacity-0 transition-opacity duration-200 group-hover:opacity-100 focus-within:opacity-100 ${
+          align === 'end' ? 'justify-end' : 'justify-start'
+        }`}
       >
-        {copied ? (
-          <>
-            <Check size={11} strokeWidth={2} className="text-[var(--text)]" />
-            <span className="text-[var(--text)]">Copied</span>
-          </>
+        {sending ? (
+          <span className="inline-flex items-center gap-1">
+            <Clock size={11} strokeWidth={1.5} />
+            Sending
+          </span>
         ) : (
-          <>
-            <Copy size={11} strokeWidth={1.5} />
-            <span>Copy</span>
-          </>
+          <span className="tabular-nums">{time}</span>
         )}
-      </button>
+        <span aria-hidden="true">·</span>
+        <button
+          type="button"
+          onClick={onCopy}
+          aria-label={copied ? 'Copied message' : 'Copy message'}
+          className="inline-flex cursor-pointer items-center gap-1 rounded-full px-1.5 py-0.5 font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--panel-inset)] hover:text-[var(--text)]"
+        >
+          {copied ? (
+            <>
+              <Check size={11} strokeWidth={2} className="text-[var(--text)]" />
+              <span className="text-[var(--text)]">Copied</span>
+            </>
+          ) : (
+            <>
+              <Copy size={11} strokeWidth={1.5} />
+              <span>Copy</span>
+            </>
+          )}
+        </button>
+        {align === 'start' ? (
+          <>
+            <span aria-hidden="true">·</span>
+            {reported ? (
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] text-[var(--signal-amber)]">
+                Reported
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setReporting((prev) => !prev)}
+                aria-label="Report miss"
+                title="Flag response as a miss in Errata Ledger"
+                className="inline-flex cursor-pointer items-center gap-1 rounded-full px-1.5 py-0.5 font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--panel-inset)] hover:text-[var(--signal-vermilion)]"
+              >
+                <ThumbsDown size={11} strokeWidth={1.5} />
+                <span>Report miss</span>
+              </button>
+            )}
+          </>
+        ) : null}
+      </div>
+
+      {reporting && align === 'start' ? (
+        <form
+          onSubmit={submitMiss}
+          className="flex flex-wrap items-center gap-1.5 rounded-[14px] border border-[var(--border)] bg-[var(--panel-inset-strong)] px-2.5 py-2"
+        >
+          <input
+            type="text"
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder="What went wrong or missed the mark?"
+            className="min-w-[200px] flex-1 bg-transparent text-[12px] text-[var(--text)] outline-none placeholder:text-[var(--text-muted)]"
+          />
+          <button
+            type="submit"
+            disabled={createErrata.isPending}
+            className="rounded-full bg-[var(--btn-primary-bg)] px-2.5 py-1 text-[11px] font-medium text-[var(--btn-primary-ink)] disabled:opacity-45"
+          >
+            Log errata
+          </button>
+        </form>
+      ) : null}
     </div>
   );
 }

@@ -223,6 +223,17 @@ class Settings(BaseSettings):
     AMBIENT_QUIET_HOURS_END: int = Field(default=7, ge=0, le=23)
     AMBIENT_QUIET_HOURS_TIMEZONE: str = "UTC"
 
+    # --- Blocker Escalation & Self-Correction (PR 2) ---
+    BLOCKER_ESCALATION_DELAY_SECONDS: int = Field(default=600, ge=30, le=86400)
+    BLOCKER_ESCALATION_MODE: Literal["dry-run", "live"] = "dry-run"
+
+    # --- Proactive Task Recommender (PR 3) ---
+    RECOMMENDER_ENABLED: bool = True
+    RECOMMENDER_INTERVAL_SECONDS: int = Field(default=86400, ge=300)
+    RECOMMENDER_LLM_MODEL: str | None = None
+    RECOMMENDER_LLM_PROVIDER: str | None = None
+    RECOMMENDER_LLM_EFFORT: Literal["low", "medium", "high"] = "low"
+
     # --- Notifications Subsystem ---
     NTFY_BASE_URL: str = "https://ntfy.sh"
     NTFY_TOPIC: str = "vigil-notifications"

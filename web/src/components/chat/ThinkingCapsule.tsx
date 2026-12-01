@@ -19,6 +19,9 @@ import {
   Copy,
   Mail,
   Calendar,
+  Pause,
+  Play,
+  Square,
 } from 'lucide-react';
 import type { RunStepEvent } from '@/types';
 import { useTheme } from '@/store/useTheme';
@@ -30,6 +33,10 @@ interface Props {
   steps?: RunStepEvent[];
   summary?: string;
   defaultOpen?: boolean;
+  paused?: boolean;
+  onPause?: () => void;
+  onResume?: () => void;
+  onStop?: () => void;
 }
 
 const spring = { type: 'spring' as const, stiffness: 420, damping: 30 };
@@ -1173,7 +1180,16 @@ function renderTimelineItem(item: TimelineItem, active: boolean) {
   return <GenericToolCard item={item} active={active} />;
 }
 
-export function ThinkingCapsule({ active, steps = [], summary, defaultOpen }: Props) {
+export function ThinkingCapsule({
+  active,
+  steps = [],
+  summary,
+  defaultOpen,
+  paused = false,
+  onPause,
+  onResume,
+  onStop,
+}: Props) {
   const showReasoningDetails = useTheme((state) => state.showReasoningDetails);
   const items = useMemo(() => buildTimeline(steps), [steps]);
   const approvalItems = useMemo(
@@ -1212,7 +1228,9 @@ export function ThinkingCapsule({ active, steps = [], summary, defaultOpen }: Pr
 
   let displaySummary = summary;
   if (!displaySummary) {
-    if (active) {
+    if (paused) {
+      displaySummary = 'Paused by user';
+    } else if (active) {
       if (latestItem?.kind === 'tool' && !latestItem.resultStep) {
         if (latestItem.toolName === 'bash') {
           const cmd =
@@ -1292,25 +1310,64 @@ export function ThinkingCapsule({ active, steps = [], summary, defaultOpen }: Pr
 
   return (
     <div className="my-1.5 w-full max-w-2xl min-w-0" role="status" aria-live="polite">
-      {/* Clean frosted toggle / status pill */}
-      {showReasoningDetails ? (
-        <button
-          type="button"
-          onClick={() => setOpen((o) => !o)}
-          aria-expanded={open}
-          aria-label={active ? 'Vigil is thinking' : displaySummary}
-          className={`${pillSurfaceClass} cursor-pointer hover:border-[var(--border-strong)] hover:text-[var(--text)]`}
-        >
-          {pillContent}
-        </button>
-      ) : (
-        <div
-          aria-label={active ? 'Vigil is thinking' : displaySummary}
-          className={pillSurfaceClass}
-        >
-          {pillContent}
-        </div>
-      )}
+      <div className="flex flex-wrap items-center gap-2">
+        {/* Clean frosted toggle / status pill */}
+        {showReasoningDetails ? (
+          <button
+            type="button"
+            onClick={() => setOpen((o) => !o)}
+            aria-expanded={open}
+            aria-label={active ? 'Vigil is thinking' : displaySummary}
+            className={`${pillSurfaceClass} cursor-pointer hover:border-[var(--border-strong)] hover:text-[var(--text)]`}
+          >
+            {pillContent}
+          </button>
+        ) : (
+          <div
+            aria-label={active ? 'Vigil is thinking' : displaySummary}
+            className={pillSurfaceClass}
+          >
+            {pillContent}
+          </div>
+        )}
+
+        {active && (onPause || onResume || onStop) ? (
+          <div className="inline-flex items-center gap-1 rounded-full border border-[var(--chrome-pill-border)] bg-[var(--chrome-pill-bg)] p-1 backdrop-blur-md">
+            {paused && onResume ? (
+              <button
+                type="button"
+                onClick={onResume}
+                aria-label="Resume run"
+                className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11.5px] font-medium text-[var(--text)] transition-colors hover:bg-[var(--panel-inset)]"
+              >
+                <Play size={11} />
+                <span>Resume</span>
+              </button>
+            ) : !paused && onPause ? (
+              <button
+                type="button"
+                onClick={onPause}
+                aria-label="Pause run"
+                className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11.5px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--panel-inset)] hover:text-[var(--text)]"
+              >
+                <Pause size={11} />
+                <span>Pause</span>
+              </button>
+            ) : null}
+            {onStop ? (
+              <button
+                type="button"
+                onClick={onStop}
+                aria-label="Stop run"
+                className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11.5px] font-medium text-[var(--signal-vermilion)] transition-colors hover:bg-[var(--tag-urgent-bg)]"
+              >
+                <Square size={10} />
+                <span>Stop</span>
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
 
       {/* Clean Left-Rail Timeline (no heavy outer box) */}
       <AnimatePresence initial={false}>

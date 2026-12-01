@@ -465,6 +465,34 @@ def build_runs_router(settings: Settings) -> APIRouter:
         )
 
     @router.post(
+        "/{run_id}/pause",
+        response_model=RunResponse,
+        status_code=status.HTTP_200_OK,
+        summary="Pause Run",
+    )
+    async def pause_run(
+        run_id: UUID,
+        service: RunsService = Depends(get_runs_service),
+        _device: DeviceDTO = Depends(get_current_device),
+    ) -> RunResponse:
+        run = await service.pause_run(run_id)
+        return RunResponse.model_validate(run)
+
+    @router.post(
+        "/{run_id}/resume",
+        response_model=RunResponse,
+        status_code=status.HTTP_200_OK,
+        summary="Resume Paused Run",
+    )
+    async def resume_run(
+        run_id: UUID,
+        service: RunsService = Depends(get_runs_service),
+        _device: DeviceDTO = Depends(get_current_device),
+    ) -> RunResponse:
+        run = await service.resume_user_run(run_id)
+        return RunResponse.model_validate(run)
+
+    @router.post(
         "/{run_id}/cancel",
         response_model=RunCancelResponse,
         status_code=status.HTTP_200_OK,

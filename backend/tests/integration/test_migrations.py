@@ -63,6 +63,8 @@ EXPECTED_TABLES = [
     "context_documents",
     "tasks",
     "system_heartbeats",
+    "errata_entries",
+    "task_recommendations",
 ]
 
 
@@ -262,7 +264,7 @@ async def test_alembic_live_upgrade_downgrade_lifecycle(alembic_config: Config) 
                 )
             )
             count = res_reapply.scalar()
-            assert count == 36, f"Expected 36 tables on re-upgrade, found {count}"
+            assert count == len(EXPECTED_TABLES), f"Expected {len(EXPECTED_TABLES)} tables on re-upgrade, found {count}"
     finally:
         await engine.dispose()
 

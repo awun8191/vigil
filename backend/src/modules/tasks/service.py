@@ -202,6 +202,14 @@ class TasksService:
             raise ValidationError("Task title must not be blank")
         if assignee == "vigil" and not (instruction and instruction.strip()):
             raise ValidationError("For Vigil tasks require a non-empty instruction")
+        from src.modules.tasks.validator import validate_task_policy
+
+        validate_task_policy(
+            assignee=assignee,
+            title=title,
+            instruction=instruction,
+            approval_policy=approval_policy,
+        )
         return validate_recurrence_rule(recurrence_rule)
 
     async def list_tasks(
@@ -710,5 +718,89 @@ class TasksService:
     async def _probe_recommended_move(
         self, user_id: UUID
     ) -> tuple[dict[str, Any] | None, str]:
-        # Proactive Task Recommender lands in PR 3 (task_recommendations table).
-        return None, "unconfigured"
+        try:
+            from src.modules.tasks.recommender import TaskRecommenderService
+
+            recommender = TaskRecommenderService(session=self.session, settings=self.settings)
+            pending = await recommender.list_recommendations(user_id, status="pending", limit=1)
+            if not pending:
+                return None, "unconfigured"
+            rec = pending[0]
+            return (
+                {
+                    "id": str(rec.id),
+                    "assignee": rec.assignee,
+                    "title": rec.title,
+                    "rationale": rec.rationale,
+                    "evidence_quote": rec.evidence_quote,
+                    "source_kind": rec.source_kind,
+                    "proposed_instruction": rec.proposed_instruction,
+                    "proposed_recurrence_rule": rec.proposed_recurrence_rule,
+                    "created_at": rec.created_at.isoformat(),
+                },
+                "ok",
+            )
+        except Exception:  # noqa: BLE001
+            return None, "error"
+
+    async def list_recommendations(
+        self, user_id: UUID, *, status: str | None = "pending", limit: int = 20
+    ) -> list[Any]:
+        from src.modules.tasks.recommender import TaskRecommenderService
+
+        recommender = TaskRecommenderService(session=self.session, settings=self.settings)
+        return await recommender.list_recommendations(user_id, status=status, limit=limit)
+
+    async def generate_recommendations(
+        self,
+        user_id: UUID,
+        *,
+        llm_client: Any | None = None,
+        force: bool = False,
+    ) -> Any:
+        from src.dependencies import get_llm_client
+        from src.modules.tasks.recommender import TaskRecommenderService
+
+        client = llm_client or get_llm_client(self.settings)
+        recommender = TaskRecommenderService(
+            session=self.session, settings=self.settings, llm_client=client
+        )
+        return await recommender.generate_recommendations(user_id, force=force)
+
+    async def accept_recommendation(self, rec_id: UUID, user_id: UUID) -> TaskDTO | None:
+        from src.config.exceptions import ConflictError
+        from src.modules.tasks.recommender import TaskRecommenderService
+
+        recommender = TaskRecommenderService(session=self.session, settings=self.settings)
+        rec = await recommender.get_recommendation(rec_id, user_id)
+        if rec is None:
+            return None
+        if rec.status != "pending":
+            raise ConflictError(f"Recommendation {rec_id} is already {rec.status}")
+
+        task = await self.create_task(
+            TaskCreateDTO(
+                user_id=user_id,
+                assignee=rec.assignee,
+                title=rec.title,
+                notes=f"Accepted recommendation ({rec.source_kind}): {rec.rationale}",
+                instruction=rec.proposed_instruction,
+                recurrence_rule=rec.proposed_recurrence_rule,
+                due_at=rec.proposed_due_at,
+                approval_policy="require_approval",
+            )
+        )
+        await recommender.mark_accepted(rec_id, user_id, task_id=task.id)
+        return task
+
+    async def dismiss_recommendation(self, rec_id: UUID, user_id: UUID) -> Any | None:
+        from src.config.exceptions import ConflictError
+        from src.modules.tasks.recommender import TaskRecommenderService
+
+        recommender = TaskRecommenderService(session=self.session, settings=self.settings)
+        rec = await recommender.get_recommendation(rec_id, user_id)
+        if rec is None:
+            return None
+        if rec.status != "pending":
+            raise ConflictError(f"Recommendation {rec_id} is already {rec.status}")
+        return await recommender.dismiss_recommendation(rec_id, user_id)

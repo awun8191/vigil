@@ -2386,6 +2386,107 @@ export function AgentsSection() {
       </form>
 
       <section className="hark-card rounded-[26px] p-5 sm:p-6 space-y-4">
+        <div>
+          <h4 className="text-[15px] font-semibold tracking-[-0.01em] text-[var(--text)]">
+            Proactive Recommender &amp; Escalation
+          </h4>
+          <p className="mt-0.5 text-[12px] text-[var(--text-muted)]">
+            Configure daily evidence-based task suggestions and how stalled approvals escalate.
+          </p>
+        </div>
+
+        <div className="flex items-center justify-between gap-4 rounded-[18px] bg-[var(--panel-inset)] px-4 py-3.5">
+          <div className="min-w-0">
+            <div id="recommender-enabled-label" className="text-[13.5px] font-medium text-[var(--text)]">
+              Daily Proactive Task Recommender
+            </div>
+            <p className="mt-0.5 text-[12px] text-[var(--text-muted)]">
+              Surfaces opt-in task suggestions from USER.md, MEMORY.md, and unresolved errata (never auto-creates tasks).
+            </p>
+          </div>
+          <ToggleSwitch
+            checked={settings.data?.recommender_enabled ?? true}
+            ariaLabelledBy="recommender-enabled-label"
+            disabled={updateSettings.isPending}
+            onToggle={() =>
+              updateSettings.mutate({
+                body: { recommender_enabled: !(settings.data?.recommender_enabled ?? true) },
+                scope: `rec-enabled:${Date.now()}`,
+              })
+            }
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-[18px] bg-[var(--panel-inset)] px-4 py-3.5">
+          <div className="min-w-0 flex-1">
+            <div className="text-[13.5px] font-medium text-[var(--text)]">Recommender Effort</div>
+            <p className="mt-0.5 text-[12px] text-[var(--text-muted)]">
+              Uses Fast LLM by default; override model in environment with RECOMMENDER_LLM_MODEL.
+            </p>
+          </div>
+          <div className="inline-flex shrink-0 items-center rounded-full bg-[var(--panel-inset-strong)] p-1 gap-0.5">
+            {REASONING_LEVEL_OPTIONS.map((opt) => {
+              const selected = (settings.data?.recommender_effort ?? 'low') === opt.value;
+              return (
+                <button
+                  key={`rec-${opt.value}`}
+                  type="button"
+                  disabled={updateSettings.isPending}
+                  onClick={() =>
+                    updateSettings.mutate({
+                      body: { recommender_effort: opt.value },
+                      scope: `rec-effort:${opt.value}:${Date.now()}`,
+                    })
+                  }
+                  className={`h-7 rounded-full px-3 text-[12px] font-medium transition-colors ${
+                    selected
+                      ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-ink)] shadow-sm'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text)]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-[18px] bg-[var(--panel-inset)] px-4 py-3.5">
+          <div className="min-w-0 flex-1">
+            <div className="text-[13.5px] font-medium text-[var(--text)]">Blocker Escalation Delivery</div>
+            <p className="mt-0.5 text-[12px] text-[var(--text-muted)]">
+              Dry-run logs stalled approvals and ask_user prompts to audit_log; Live also dispatches ntfy push alerts.
+            </p>
+          </div>
+          <div className="inline-flex shrink-0 items-center rounded-full bg-[var(--panel-inset-strong)] p-1 gap-0.5">
+            {(['dry-run', 'live'] as const).map((mode) => {
+              const selected = (settings.data?.blocker_escalation_mode ?? 'dry-run') === mode;
+              return (
+                <button
+                  key={mode}
+                  type="button"
+                  disabled={updateSettings.isPending}
+                  onClick={() =>
+                    updateSettings.mutate({
+                      body: { blocker_escalation_mode: mode },
+                      scope: `escalation-mode:${mode}:${Date.now()}`,
+                    })
+                  }
+                  className={`h-7 rounded-full px-3 text-[12px] font-medium capitalize transition-colors ${
+                    selected
+                      ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-ink)] shadow-sm'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text)]'
+                  }`}
+                >
+                  {mode}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
+      <section className="hark-card rounded-[26px] p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h4 className="text-[15px] font-semibold tracking-[-0.01em] text-[var(--text)]">

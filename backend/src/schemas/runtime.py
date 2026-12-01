@@ -195,6 +195,9 @@ class RunModel(Base):
     ended_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    cancel_requested_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     token_usage: Mapped[dict[str, int]] = mapped_column(
         JSONB,
         nullable=False,
@@ -351,6 +354,13 @@ class ApprovalModel(Base):
         default="pending",
         server_default=sa.text("'pending'"),
         index=True,
+    )
+    payload_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    approval_nonce: Mapped[str | None] = mapped_column(
+        String(64), nullable=True, index=True
+    )
+    nonce_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
     )
     decided_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True

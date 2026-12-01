@@ -30,7 +30,7 @@ ApprovalLevel = Literal["read", "local", "external"]
 APPROVAL_LEVELS: tuple[ApprovalLevel, ...] = ("read", "local", "external")
 
 #: The harness exposes built-in tools.
-TOOL_COUNT = 32
+TOOL_COUNT = 33
 
 
 class ToolResult(BaseModel):
@@ -175,6 +175,7 @@ from src.modules.runs.tools.shell import SHELL_TOOLS  # noqa: E402
 from src.modules.runs.tools.skills import SKILL_TOOLS  # noqa: E402
 from src.modules.runs.tools.subagents import SUBAGENT_TOOLS  # noqa: E402
 from src.modules.runs.tools.tasks import TASK_TOOLS  # noqa: E402
+from src.modules.runs.tools.vault import VAULT_TOOLS  # noqa: E402
 from src.modules.runs.tools.widgets import WIDGET_TOOLS  # noqa: E402
 
 
@@ -203,6 +204,7 @@ TOOLS: Mapping[str, Tool] = build_registry(
         *CARD_TOOLS,
         *MEMORY_TOOLS,
         *SUBAGENT_TOOLS,
+        *VAULT_TOOLS,
     )
 )
 

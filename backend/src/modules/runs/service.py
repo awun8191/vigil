@@ -19,7 +19,7 @@ from src.config.exceptions import NotFoundError, ValidationError
 from src.config.logging import get_logger
 from src.config.settings import Settings
 from src.integrations.repositories import LLMClientProtocol, SandboxRunnerProtocol
-from src.modules.jobs.repository import JobDTO, JobsRepository
+from src.modules.jobs.repository import JobCreateDTO, JobDTO, JobsRepository
 from src.modules.runs.barrier import InvariantViolation
 from src.modules.runs.core_context import (
     DEFAULT_BUNDLED_SKILLS,
@@ -56,6 +56,7 @@ from src.modules.runs.state import (
     RunStateMachine,
     SqlRunJournal,
     TERMINAL_RUN_STATUSES,
+    ToolCall,
 )
 
 
@@ -1928,6 +1929,56 @@ class RunsService:
         """Resume a run that waited for an approval or a background job."""
         return await self.process(run_id, observer=observer)
 
+    async def pause_run(self, run_id: UUID) -> RunDTO:
+        """Pause a non-terminal run at a barrier-safe checkpoint until resumed."""
+        run = await self.journal.get_run(run_id)
+        if run is None:
+            raise NotFoundError(f"Run {run_id} not found")
+        if run.status == "paused_by_user":
+            return run
+        RunStateMachine.require(run.status, "paused_by_user", run_id)
+        updated = await self.journal.update_run(run_id, status="paused_by_user")
+        existing_steps = await self.journal.list_steps(run_id)
+        next_step = max((s.step_number for s in existing_steps), default=0) + 1
+        await self.journal.append_step(
+            RunStepCreateDTO(
+                run_id=run_id,
+                step_number=next_step,
+                event_type="run_paused",
+                payload={"reason": "paused_by_user"},
+            )
+        )
+        await self.journal.checkpoint()
+        return updated
+
+    async def resume_user_run(self, run_id: UUID) -> RunDTO:
+        """Resume a ``paused_by_user`` run back into the execution queue."""
+        run = await self.journal.get_run(run_id)
+        if run is None:
+            raise NotFoundError(f"Run {run_id} not found")
+        if run.status != "paused_by_user":
+            raise InvalidRunTransition(run.status, "queued", run_id)
+        updated = await self.journal.update_run(run_id, status="queued")
+        existing_steps = await self.journal.list_steps(run_id)
+        next_step = max((s.step_number for s in existing_steps), default=0) + 1
+        await self.journal.append_step(
+            RunStepCreateDTO(
+                run_id=run_id,
+                step_number=next_step,
+                event_type="run_resumed",
+                payload={"reason": "user_resumed"},
+            )
+        )
+        if self.jobs is not None:
+            await self.jobs.enqueue(
+                JobCreateDTO(
+                    type="execute_run",
+                    payload={"run_id": str(run_id), "kind": "run"},
+                )
+            )
+        await self.journal.checkpoint()
+        return updated
+
     async def cancel_run(self, run_id: UUID) -> RunDTO:
         """Cancel a run and every live descendant under it.
 
@@ -1950,23 +2001,82 @@ class RunsService:
         return updated
 
     async def _cancel_one(self, run_id: UUID, strict: bool = True) -> RunDTO:
-        """Fail one run and record its cancellation step."""
-        try:
-            updated = await self.update_run_status(run_id, status="failed")
-        except NotFoundError:
+        """Fail one run, void open approvals, repair barrier tool calls, and record cancellation."""
+        now = datetime.now(timezone.utc)
+        existing_run = await self.journal.get_run(run_id)
+        if existing_run is None:
             if strict:
-                raise
-            current = await self.journal.get_run(run_id)
-            assert current is not None
-            return current
-        except InvalidRunTransition:
-            current = await self.journal.get_run(run_id)
-            if current is not None and RunStateMachine.is_terminal(current.status):
-                return current
+                raise NotFoundError(f"Run {run_id} not found")
+            raise NotFoundError(f"Run {run_id} not found")
+        if RunStateMachine.is_terminal(existing_run.status):
             if strict:
-                raise
-            assert current is not None
-            return current
+                RunStateMachine.require(existing_run.status, "failed", run_id)
+            return existing_run
+
+        RunStateMachine.require(existing_run.status, "failed", run_id)
+        updated = await self.journal.update_run(
+            run_id,
+            status="failed",
+            ended_at=now,
+            cancel_requested_at=now,
+        )
+
+        # Void any pending approvals and audit unanswered ask_user prompts.
+        approvals = await self.journal.list_approvals(run_id)
+        pending_approvals = [a for a in approvals if a.status == "pending"]
+        if pending_approvals:
+            from src.modules.runs.tools.human import record_unanswered_ask_user
+
+            await record_unanswered_ask_user(
+                session=self.session,
+                run_id=run_id,
+                approvals=pending_approvals,
+                reason="cancelled",
+            )
+            for approval in pending_approvals:
+                await self.journal.decide_approval(
+                    approval.id,
+                    status="voided",
+                    note="Voided when run was cancelled by user.",
+                    decided_at=now,
+                )
+
+        # Satisfy any open assistant tool_calls so assert_run_barrier() remains valid.
+        messages = await self.journal.list_messages(run_id)
+        answered_ids = {
+            str(m.tool_call_id)
+            for m in messages
+            if m.role == "tool" and m.tool_call_id
+        }
+        session_id = next((m.session_id for m in messages if m.session_id is not None), None)
+        last_assistant = next(
+            (m for m in reversed(messages) if m.role == "assistant" and m.tool_calls),
+            None,
+        )
+        if last_assistant is not None:
+            for call_wire in last_assistant.tool_calls or []:
+                tc = ToolCall.from_wire(call_wire)
+                if tc.id not in answered_ids:
+                    await self.journal.append_message(
+                        MessageCreateDTO(
+                            run_id=run_id,
+                            session_id=session_id,
+                            role="tool",
+                            content=json.dumps(
+                                {
+                                    "ok": False,
+                                    "status": "cancelled",
+                                    "reason": "USER_INTERRUPTED",
+                                    "message": "Tool execution interrupted by user.",
+                                }
+                            ),
+                            tool_call_id=tc.id,
+                            tool_name=tc.name,
+                            tool_arguments=tc.arguments,
+                        )
+                    )
+                    answered_ids.add(tc.id)
+
         existing_steps = await self.journal.list_steps(run_id)
         next_step = max((s.step_number for s in existing_steps), default=0) + 1
         await self.journal.append_step(
@@ -1979,6 +2089,7 @@ class RunsService:
         )
         if updated.parent_run_id is not None:
             await self._record_subagent_terminal(run_id)
+        await self.journal.checkpoint()
         return updated
 
     async def _descendant_ids(self, run_id: UUID) -> list[UUID]:

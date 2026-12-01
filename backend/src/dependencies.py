@@ -279,6 +279,7 @@ get_audit_service = _resolve_service_dependency("audit", "get_audit_service")
 get_jobs_service = _resolve_service_dependency("jobs", "get_jobs_service")
 get_projects_service = _resolve_service_dependency("projects", "get_projects_service")
 get_tasks_service = _resolve_service_dependency("tasks", "get_tasks_service")
+get_errata_service = _resolve_service_dependency("errata", "get_errata_service")
 get_widgets_service = _resolve_service_dependency("widgets", "get_widgets_service")
 
 def get_key_vault_service(
@@ -1078,11 +1079,33 @@ class RunToolExecutor:
         closed for a name no server owns. Only a name the harness does not
         declare goes to the connector host.
         """
+        from src.modules.runs.egress_guard import (
+            EgressGuardBlockedError,
+            enforce_egress_guard,
+        )
         from src.modules.runs.tools import TOOLS
+
+        secrets = await self._load_tool_secrets()
+        try:
+            await enforce_egress_guard(
+                tool_name=name,
+                arguments=arguments,
+                vault_secrets=secrets,
+                vigil_home=getattr(self.settings, "VIGIL_HOME", None),
+                run_id=self.run_id,
+                session=self.session,
+            )
+        except EgressGuardBlockedError as exc:
+            return {
+                "ok": False,
+                "status": "blocked_by_guard",
+                "content": None,
+                "artifact_ref": None,
+                "error": str(exc),
+            }
 
         if name in TOOLS:
             return await self.execute(name, dict(arguments))
-        secrets = await self._load_tool_secrets()
         start_session = getattr(self.mcp_host, "start_session", None)
         if callable(start_session):
             start_session(str(self.delivery_dir), vault_secrets=dict(secrets))
@@ -1345,6 +1368,7 @@ __all__ = [
     "get_jobs_service",
     "get_projects_service",
     "get_tasks_service",
+    "get_errata_service",
     "get_widgets_service",
     "get_key_vault_service",
 

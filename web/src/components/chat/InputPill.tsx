@@ -50,6 +50,8 @@ function FileChipIcon({ name, mimeType }: { name: string; mimeType: string }) {
 
 interface Props {
   onSend: (text: string, files?: File[]) => void;
+  onSteer?: (text: string) => void;
+  steerNotice?: string | null;
   onStop?: () => void;
   streaming?: boolean;
   busy?: boolean;
@@ -63,6 +65,8 @@ interface Props {
 
 export function InputPill({
   onSend,
+  onSteer,
+  steerNotice = null,
   onStop = () => {},
   streaming,
   busy,
@@ -334,9 +338,17 @@ export function InputPill({
     addFiles(Array.from(e.dataTransfer.files));
   };
 
+  const canSteerNow = isStreaming && Boolean(onSteer) && draft.trim().length > 0 && !disabled;
   const canSend = (draft.trim().length > 0 || files.length > 0) && !isStreaming && !disabled;
 
   const submit = () => {
+    if (canSteerNow && onSteer) {
+      onSteer(draft.trim());
+      setDraft('');
+      setNotice('Steering queued');
+      window.setTimeout(() => setNotice(null), 2500);
+      return;
+    }
     if (!canSend) return;
     const rawFiles = files.map((item) => item.file);
     onSend(draft, rawFiles.length > 0 ? rawFiles : undefined);
@@ -430,9 +442,9 @@ export function InputPill({
           <p role="status" className="mb-2 px-3 text-[12px] font-medium text-[var(--text)]">
             Drop files here to attach them to your message
           </p>
-        ) : notice ? (
+        ) : (steerNotice || notice) ? (
           <p role="status" className="mb-2 px-3 text-[12px] text-[var(--text-muted)]">
-            {notice}
+            {steerNotice || notice}
           </p>
         ) : null}
 
@@ -493,7 +505,9 @@ export function InputPill({
                   placeholder={
                     files.length > 0
                       ? 'Add a message about your attached file(s)...'
-                      : 'Message Vigil'
+                      : isStreaming && onSteer
+                        ? 'Steer Vigil mid-run...'
+                        : 'Message Vigil'
                   }
                   disabled={disabled}
                   className="max-h-[160px] w-full resize-none bg-transparent py-1.5 text-[14.5px] leading-relaxed text-[var(--text)] outline-none placeholder:text-[color-mix(in_srgb,var(--text)_48%,transparent)] disabled:opacity-60"
@@ -529,6 +543,21 @@ export function InputPill({
             >
               <Mic size={17} strokeWidth={1.6} />
             </button>
+
+            {canSteerNow ? (
+              <button
+                type="button"
+                aria-label="Send steering instruction"
+                onClick={submit}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-transform duration-200 ease-spring active:scale-95"
+                style={{
+                  background: 'var(--btn-primary-bg)',
+                  color: 'var(--btn-primary-ink)',
+                }}
+              >
+                <ArrowUp size={17} strokeWidth={1.85} />
+              </button>
+            ) : null}
 
             <button
               type="button"

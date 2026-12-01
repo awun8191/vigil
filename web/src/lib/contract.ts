@@ -52,7 +52,11 @@ import type {
   MemorySearchResponse,
   TaskCreateRequest,
   TaskItem,
+  TaskRecommendation,
+  RecommenderRunResponse,
   TaskUpdateRequest,
+  ErrataEntry,
+  ErrataCreateRequest,
   TodayResponse,
   Widget,
 } from '@/types';
@@ -118,6 +122,8 @@ export interface VigilApi {
     options: { handlers: StreamHandlers },
   ): () => void;
   cancelRun(runId: string, scope: string): Promise<RunCancelResponse>;
+  pauseRun(runId: string): Promise<Run>;
+  resumeRun(runId: string): Promise<Run>;
   steerRun(runId: string, body: RunSteerRequest, scope: string): Promise<RunSteerResponse>;
 
   /**
@@ -230,5 +236,14 @@ export interface VigilApi {
   updateTask(taskId: string, body: TaskUpdateRequest, scope: string): Promise<TaskItem>;
   deleteTask(taskId: string, scope: string): Promise<void>;
   runTaskNow(taskId: string, scope: string): Promise<TaskItem>;
+  listTaskRecommendations(params?: { status?: 'pending' | 'accepted' | 'dismissed' }): Promise<TaskRecommendation[]>;
+  runTaskRecommender(force?: boolean): Promise<RecommenderRunResponse>;
+  acceptTaskRecommendation(recId: string, scope: string): Promise<TaskItem>;
+  dismissTaskRecommendation(recId: string, scope: string): Promise<TaskRecommendation>;
+
+  /* User Dissatisfaction Ledger (Errata) */
+  listErrata(params?: { unresolved_only?: boolean; days?: number }): Promise<ErrataEntry[]>;
+  createErrata(body: ErrataCreateRequest, scope: string): Promise<ErrataEntry>;
+  resolveErrata(errataId: string, scope: string): Promise<ErrataEntry>;
 }
 

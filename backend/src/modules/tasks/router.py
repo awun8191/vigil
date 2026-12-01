@@ -9,7 +9,9 @@ from src.config.settings import Settings
 from src.dependencies import get_current_user, get_tasks_service
 from src.modules.auth.repository import UserDTO
 from src.modules.tasks.data import (
+    RecommenderRunResponse,
     TaskCreateRequest,
+    TaskRecommendationResponse,
     TaskResponse,
     TaskUpdateRequest,
     TodayResponse,
@@ -34,6 +36,84 @@ def build_tasks_router(settings: Settings) -> APIRouter:
     ) -> TodayResponse:
         payload = await service.build_today_payload(user.id)
         return TodayResponse.model_validate(payload)
+
+    @router.get(
+        "/recommendations",
+        response_model=list[TaskRecommendationResponse],
+        status_code=status.HTTP_200_OK,
+        summary="List Task Recommendations",
+    )
+    async def list_recommendations(
+        rec_status: str | None = Query(default="pending", alias="status"),
+        limit: int = Query(default=20, ge=1, le=50),
+        service: TasksService = Depends(get_tasks_service),
+        user: UserDTO = Depends(get_current_user),
+    ) -> list[TaskRecommendationResponse]:
+        items = await service.list_recommendations(
+            user.id, status=rec_status, limit=limit
+        )
+        return [TaskRecommendationResponse.model_validate(item) for item in items]
+
+    @router.post(
+        "/recommendations/run",
+        response_model=RecommenderRunResponse,
+        status_code=status.HTTP_200_OK,
+        summary="Generate Task Recommendations",
+    )
+    async def run_recommender(
+        force: bool = Query(default=False),
+        service: TasksService = Depends(get_tasks_service),
+        user: UserDTO = Depends(get_current_user),
+    ) -> RecommenderRunResponse:
+        result = await service.generate_recommendations(user.id, force=force)
+        return RecommenderRunResponse(
+            generated_count=result.generated_count,
+            skipped_unchanged=result.skipped_unchanged,
+            disabled=result.disabled,
+            input_hash=result.input_hash,
+            cost_micros=result.cost_micros,
+            model_used=result.model_used,
+            recommendations=[
+                TaskRecommendationResponse.model_validate(r)
+                for r in result.recommendations
+            ],
+        )
+
+    @router.post(
+        "/recommendations/{rec_id}/accept",
+        response_model=TaskResponse,
+        status_code=status.HTTP_200_OK,
+        summary="Accept Task Recommendation",
+    )
+    async def accept_recommendation(
+        rec_id: UUID,
+        service: TasksService = Depends(get_tasks_service),
+        user: UserDTO = Depends(get_current_user),
+    ) -> TaskResponse:
+        task = await service.accept_recommendation(rec_id, user.id)
+        if task is None:
+            from src.config.exceptions import NotFoundError
+
+            raise NotFoundError(f"Recommendation {rec_id} not found")
+        return TaskResponse.model_validate(task)
+
+    @router.post(
+        "/recommendations/{rec_id}/dismiss",
+        response_model=TaskRecommendationResponse,
+        status_code=status.HTTP_200_OK,
+        summary="Dismiss Task Recommendation",
+    )
+    async def dismiss_recommendation(
+        rec_id: UUID,
+        service: TasksService = Depends(get_tasks_service),
+        user: UserDTO = Depends(get_current_user),
+    ) -> TaskRecommendationResponse:
+        rec = await service.dismiss_recommendation(rec_id, user.id)
+        if rec is None:
+            from src.config.exceptions import NotFoundError
+
+            raise NotFoundError(f"Recommendation {rec_id} not found")
+        return TaskRecommendationResponse.model_validate(rec)
 
     @router.get(
         "",

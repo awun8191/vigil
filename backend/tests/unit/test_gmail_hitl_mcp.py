@@ -146,11 +146,13 @@ async def test_approval_with_updated_arguments_forwards_edited_email() -> None:
     }
     row = journal.approvals[approval_id]
     from dataclasses import replace
+    from src.modules.approvals.service import compute_payload_sha256
 
     journal.approvals[approval_id] = replace(
         row,
         status="approved",
         arguments=edited_args,
+        payload_sha256=compute_payload_sha256("gmail_send", edited_args),
         decided_at=datetime.now(timezone.utc),
     )
 

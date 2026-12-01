@@ -139,6 +139,7 @@ export type RunStatus =
   | 'running'
   | 'awaiting_approval'
   | 'awaiting_background_job'
+  | 'paused_by_user'
   | 'completed'
   | 'failed';
 
@@ -220,6 +221,7 @@ export interface Run {
   status: RunStatus;
   started_at: string;
   ended_at: string | null;
+  cancel_requested_at?: string | null;
   token_usage: Record<string, number>;
   /** Total run cost in integer micros, the backend's source of truth. */
   cost_micros: number;
@@ -307,6 +309,9 @@ export type RunStepType =
   | 'message_delta'
   | 'approval_required'
   | 'steering_applied'
+  | 'turn_interrupted'
+  | 'run_paused'
+  | 'run_resumed'
   | 'subagent.completed'
   | 'run_completed'
   | 'run_failed'
@@ -377,6 +382,10 @@ export interface UserSettings {
   subagent_reasoning_effort?: ReasoningEffortChoice;
   preferred_model_provider?: string;
   preferred_model_id?: string;
+  recommender_enabled?: boolean;
+  recommender_model?: string;
+  recommender_effort?: ReasoningEffortChoice;
+  blocker_escalation_mode?: 'dry-run' | 'live';
 }
 
 export interface CatalogModelItem {
@@ -550,6 +559,10 @@ export interface UserSettingsUpdateRequest {
   subagent_reasoning_effort?: ReasoningEffortChoice;
   preferred_model_provider?: string;
   preferred_model_id?: string;
+  recommender_enabled?: boolean;
+  recommender_model?: string;
+  recommender_effort?: ReasoningEffortChoice;
+  blocker_escalation_mode?: 'dry-run' | 'live';
 }
 
 export interface AuditLogEntry {
@@ -785,4 +798,55 @@ export interface TodayResponse {
   blockers: ProbeState;
   recommended_move: Record<string, unknown> | null;
   recommended_move_status: ProbeStatus;
+}
+
+export interface TaskRecommendation {
+  id: string;
+  user_id: string;
+  assignee: TaskAssignee;
+  title: string;
+  rationale: string;
+  evidence_quote: string;
+  source_kind: string;
+  proposed_instruction: string | null;
+  proposed_recurrence_rule: string | null;
+  proposed_due_at: string | null;
+  status: 'pending' | 'accepted' | 'dismissed';
+  accepted_task_id: string | null;
+  cost_micros: number;
+  created_at: string;
+  decided_at: string | null;
+  expires_at: string | null;
+}
+
+export interface RecommenderRunResponse {
+  generated_count: number;
+  skipped_unchanged: boolean;
+  disabled: boolean;
+  input_hash: string;
+  cost_micros: number;
+  model_used: string;
+  recommendations: TaskRecommendation[];
+}
+
+export type ErrataSeverity = 'low' | 'medium' | 'high' | 'critical';
+
+export interface ErrataEntry {
+  id: string;
+  user_id: string;
+  run_id: string | null;
+  card_id: string | null;
+  subsystem: string;
+  verbatim_text: string;
+  severity: ErrataSeverity;
+  resolved_at: string | null;
+  created_at: string;
+}
+
+export interface ErrataCreateRequest {
+  verbatim_text: string;
+  subsystem?: string;
+  severity?: ErrataSeverity;
+  run_id?: string | null;
+  card_id?: string | null;
 }

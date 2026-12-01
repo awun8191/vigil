@@ -26,6 +26,10 @@ class UserSettingsDTO:
     subagent_ttl_seconds: int = 900
     preferred_model_provider: str = ""
     preferred_model_id: str = ""
+    recommender_enabled: bool = True
+    recommender_model: str = ""
+    recommender_effort: str = "low"
+    blocker_escalation_mode: str = "dry-run"
 
 
 @dataclass(frozen=True)

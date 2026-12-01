@@ -60,6 +60,7 @@ EXPECTED_TOOL_NAMES = {
     "steer_subagent",
     "background_task",
     "monitor_background_tasks",
+    "check_secret_exists",
 }
 
 
@@ -148,8 +149,8 @@ async def call(name: str, arguments: dict[str, Any], context: ToolContext) -> To
 
 def test_registry_has_the_declared_tools() -> None:
     """The registry holds exactly the declared tools."""
-    assert TOOL_COUNT == 32
-    assert len(TOOLS) == 32
+    assert TOOL_COUNT == 33
+    assert len(TOOLS) == 33
     assert set(TOOLS) == EXPECTED_TOOL_NAMES
 
 
@@ -178,7 +179,7 @@ def test_registry_levels() -> None:
 def test_tool_definitions_match_registry() -> None:
     """The model facing declarations hold a schema and a level for each tool."""
     definitions = tool_definitions()
-    assert len(definitions) == 32
+    assert len(definitions) == 33
 
     for definition in definitions:
         assert definition["name"] in EXPECTED_TOOL_NAMES

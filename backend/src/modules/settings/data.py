@@ -67,6 +67,22 @@ class UserSettingsResponse(BaseModel):
         default="",
         description="Selected LLM model identifier within the chosen provider.",
     )
+    recommender_enabled: bool = Field(
+        default=True,
+        description="Whether periodic proactive task recommendations run in background.",
+    )
+    recommender_model: str = Field(
+        default="",
+        description="Optional override model identifier for the task recommender.",
+    )
+    recommender_effort: ReasoningEffortChoice = Field(
+        default="low",
+        description="Reasoning effort level (low, medium, high) for the task recommender.",
+    )
+    blocker_escalation_mode: Literal["dry-run", "live"] = Field(
+        default="dry-run",
+        description="Blocker escalation delivery mode: dry-run (audit log only) or live (push notifications).",
+    )
 
 
 class UserSettingsUpdateRequest(BaseModel):
@@ -86,6 +102,10 @@ class UserSettingsUpdateRequest(BaseModel):
     subagent_ttl_seconds: int | None = Field(default=None, ge=30, le=86400)
     preferred_model_provider: str | None = Field(default=None, max_length=64)
     preferred_model_id: str | None = Field(default=None, max_length=255)
+    recommender_enabled: bool | None = None
+    recommender_model: str | None = Field(default=None, max_length=255)
+    recommender_effort: ReasoningEffortChoice | None = None
+    blocker_escalation_mode: Literal["dry-run", "live"] | None = None
 
 
 class CatalogModelItem(BaseModel):

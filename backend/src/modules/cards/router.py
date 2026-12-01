@@ -141,11 +141,36 @@ def build_cards_router(settings: Settings) -> APIRouter:
         card_id: UUID,
         payload: CardFeedbackRequest,
         service: CardsRepository = Depends(get_cards_service),
-        _user: UserDTO = Depends(get_current_user),
+        user: UserDTO = Depends(get_current_user),
     ) -> CardResponse:
         card = await service.record_feedback(card_id, payload.feedback)
         if not card:
             raise NotFoundError(f"Card {card_id} not found")
+        if payload.feedback in ("not_useful", "spam") or (
+            payload.feedback == "dismissed" and payload.note and payload.note.strip()
+        ):
+            from sqlalchemy.ext.asyncio import AsyncSession
+            from src.modules.errata.repository import ErrataCreateDTO
+            from src.modules.errata.service import ErrataService
+
+            card_session = getattr(service, "session", None)
+            if isinstance(card_session, AsyncSession):
+                try:
+                    errata = ErrataService(session=card_session, settings=settings)
+                    note_text = (payload.note or "").strip() or (
+                        f"Card '{card.title}' marked {payload.feedback}"
+                    )
+                    await errata.record_errata(
+                        ErrataCreateDTO(
+                            user_id=user.id,
+                            card_id=card_id,
+                            subsystem="triage",
+                            verbatim_text=note_text,
+                            severity="medium" if payload.feedback != "spam" else "low",
+                        )
+                    )
+                except Exception:
+                    pass
         return CardResponse.model_validate(card)
 
     @router.post(

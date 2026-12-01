@@ -29,13 +29,14 @@ class RunDTO:
     card_id: UUID | None
     parent_run_id: UUID | None
     depth: int
-    status: str  # queued, running, awaiting_approval, awaiting_background_job, completed, failed
+    status: str  # queued, running, awaiting_approval, awaiting_background_job, paused_by_user, completed, failed
     started_at: datetime
     ended_at: datetime | None
     token_usage: dict[str, int]
     cost_usd: float
     cost_micros: int = 0
     project_id: UUID | None = None
+    cancel_requested_at: datetime | None = None
 
 
 @dataclass(frozen=True)

@@ -9,6 +9,7 @@ from src.schemas.connectors import (
     ConnectorToolModel,
     MCPServerModel,
 )
+from src.schemas.errata import ErrataEntryModel, TaskRecommendationModel
 from src.schemas.identity import DeviceModel, UserModel
 from src.schemas.memory import ContextDocumentModel, MemoryChunkModel
 from src.schemas.projects import ProjectModel
@@ -87,6 +88,9 @@ __all__ = [
     # tasks.py
     "TaskModel",
     "SystemHeartbeatModel",
+    # errata.py
+    "ErrataEntryModel",
+    "TaskRecommendationModel",
     # vault.py
     "VaultSecretModel",
     # widgets.py

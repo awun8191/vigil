@@ -91,6 +91,7 @@ class HeartbeatTickResult:
     findings: list[HeartbeatFinding] = field(default_factory=list)
     digest_items: list[HeartbeatFinding] = field(default_factory=list)
     enqueued_task_ids: list[UUID] = field(default_factory=list)
+    escalated_blockers: list[str] = field(default_factory=list)
 
 
 async def register_expected_heartbeats(session: AsyncSession | None) -> None:
@@ -416,6 +417,15 @@ async def run_heartbeat_tick(
     await record_heartbeat(session, "heartbeat-tick", EXPECTED_SOURCES["heartbeat-tick"], now=current)
     await record_heartbeat(session, "task-scheduler", EXPECTED_SOURCES["task-scheduler"], now=current)
 
+    from src.modules.jobs.blocker_escalation import evaluate_and_escalate_blockers
+
+    escalation_res = await evaluate_and_escalate_blockers(
+        session=session,
+        settings=settings,
+        user_id=user_id,
+        now=current,
+    )
+
     actionable = [f for f in findings if f.severity in ("critical", "high", "medium")]
     low_items = [f for f in findings if f.severity == "low"]
     return HeartbeatTickResult(
@@ -423,4 +433,5 @@ async def run_heartbeat_tick(
         findings=actionable,
         digest_items=low_items,
         enqueued_task_ids=enqueued_task_ids,
+        escalated_blockers=escalation_res.escalated,
     )

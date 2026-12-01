@@ -21,6 +21,7 @@ export interface StackedQuestionItem {
   options: QuestionOptionItem[];
   multi_select?: boolean;
   allow_other?: boolean;
+  recommended_default?: string | null;
 }
 
 interface Props {
@@ -56,13 +57,28 @@ function extractQuestions(args: Record<string, unknown>): StackedQuestionItem[] 
         const rec = raw as Record<string, unknown>;
         const qText = typeof rec.question === 'string' ? rec.question : '';
         if (!qText) return null;
+        const recDefault =
+          typeof rec.recommended_default === 'string' && rec.recommended_default.trim()
+            ? rec.recommended_default.trim()
+            : null;
+        const normalizedOpts = normalizeOptions(rec.options).map((opt) =>
+          recDefault && opt.label.toLowerCase() === recDefault.toLowerCase()
+            ? {
+                ...opt,
+                description: opt.description
+                  ? `${opt.description} · Recommended`
+                  : 'Recommended default',
+              }
+            : opt,
+        );
         return {
           id: typeof rec.id === 'string' && rec.id ? rec.id : `q_${idx + 1}`,
           header: typeof rec.header === 'string' ? rec.header : null,
           question: qText,
-          options: normalizeOptions(rec.options),
+          options: normalizedOpts,
           multi_select: Boolean(rec.multi_select),
           allow_other: true,
+          recommended_default: recDefault,
         };
       })
       .filter((x): x is StackedQuestionItem => x !== null);

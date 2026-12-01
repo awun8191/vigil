@@ -43,8 +43,12 @@ import type {
   MemorySearchResponse,
   TaskCreateRequest,
   TaskItem,
+  TaskRecommendation,
+  RecommenderRunResponse,
   TaskUpdateRequest,
   TodayResponse,
+  ErrataEntry,
+  ErrataCreateRequest,
   Widget,
 } from '@/types';
 
@@ -769,6 +773,20 @@ export const mockApi: VigilApi = {
       status: entry.run.status,
       cancelled_at: entry.run.ended_at ?? new Date().toISOString(),
     });
+  },
+
+  pauseRun(runId): Promise<Run> {
+    const entry = runs.get(runId);
+    if (!entry) return Promise.reject(new Error('Run not found'));
+    entry.run = { ...entry.run, status: 'paused_by_user' };
+    return later(entry.run);
+  },
+
+  resumeRun(runId): Promise<Run> {
+    const entry = runs.get(runId);
+    if (!entry) return Promise.reject(new Error('Run not found'));
+    entry.run = { ...entry.run, status: 'queued' };
+    return later(entry.run);
   },
 
   steerRun(runId: string, body: RunSteerRequest): Promise<RunSteerResponse> {
@@ -1722,9 +1740,98 @@ export const mockApi: VigilApi = {
     if (!updated) return Promise.reject(new Error(`Task ${taskId} not found`));
     return later(updated);
   },
+
+  listTaskRecommendations(params) {
+    let items = [...mockRecommendations];
+    if (params?.status) items = items.filter((r) => r.status === params.status);
+    return later(items);
+  },
+
+  runTaskRecommender(): Promise<RecommenderRunResponse> {
+    return later({
+      generated_count: 0,
+      skipped_unchanged: true,
+      disabled: false,
+      input_hash: 'mock',
+      cost_micros: 0,
+      model_used: 'fast',
+      recommendations: [],
+    });
+  },
+
+  acceptTaskRecommendation(recId: string) {
+    const rec = mockRecommendations.find((r) => r.id === recId);
+    if (!rec) return Promise.reject(new Error(`Recommendation ${recId} not found`));
+    const now = new Date().toISOString();
+    const task: TaskItem = {
+      id: `task-${Date.now()}`,
+      user_id: 'u-1',
+      assignee: rec.assignee,
+      title: rec.title,
+      notes: rec.rationale,
+      status: 'pending',
+      due_at: rec.proposed_due_at,
+      scheduled_at: null,
+      recurrence_rule: rec.proposed_recurrence_rule,
+      instruction: rec.proposed_instruction,
+      done_criteria: null,
+      approval_policy: 'require_approval',
+      last_run_id: null,
+      next_run_at: null,
+      created_at: now,
+      updated_at: now,
+    };
+    mockTasks = [task, ...mockTasks];
+    mockRecommendations = mockRecommendations.map((r) =>
+      r.id === recId ? { ...r, status: 'accepted', accepted_task_id: task.id, decided_at: now } : r,
+    );
+    return later(task);
+  },
+
+  dismissTaskRecommendation(recId: string) {
+    const rec = mockRecommendations.find((r) => r.id === recId);
+    if (!rec) return Promise.reject(new Error(`Recommendation ${recId} not found`));
+    const updated: TaskRecommendation = {
+      ...rec,
+      status: 'dismissed',
+      decided_at: new Date().toISOString(),
+    };
+    mockRecommendations = mockRecommendations.map((r) => (r.id === recId ? updated : r));
+    return later(updated);
+  },
+
+  listErrata() {
+    return later([...mockErrata]);
+  },
+
+  createErrata(body: ErrataCreateRequest) {
+    const created: ErrataEntry = {
+      id: `err-${Date.now()}`,
+      user_id: 'u-1',
+      run_id: body.run_id ?? null,
+      card_id: body.card_id ?? null,
+      subsystem: body.subsystem ?? 'general',
+      verbatim_text: body.verbatim_text,
+      severity: body.severity ?? 'medium',
+      resolved_at: null,
+      created_at: new Date().toISOString(),
+    };
+    mockErrata = [created, ...mockErrata];
+    return later(created);
+  },
+
+  resolveErrata(errataId: string) {
+    const found = mockErrata.find((e) => e.id === errataId);
+    if (!found) return Promise.reject(new Error(`Errata ${errataId} not found`));
+    const updated: ErrataEntry = { ...found, resolved_at: new Date().toISOString() };
+    mockErrata = mockErrata.map((e) => (e.id === errataId ? updated : e));
+    return later(updated);
+  },
 };
 
 let mockTasks: TaskItem[] = [];
+let mockRecommendations: TaskRecommendation[] = [];
+let mockErrata: ErrataEntry[] = [];
 let mockProjects: Project[] = [];
 
 function mockProvider(key: string): string {

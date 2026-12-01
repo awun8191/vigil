@@ -6,12 +6,22 @@ import { releaseIdempotencyKey } from '@/lib/idempotency';
 import type {
   ChatSession,
   RunAttachmentItem,
+  RunStatus,
   RunStepEvent,
+  SteeringPriority,
   StreamMessage,
   StreamState,
 } from '@/types';
 import { projectDetailKey } from './projects';
-import { runKey, useCancelRun, useDefaultAgentConfig, useRun } from './runs';
+import {
+  runKey,
+  useCancelRun,
+  useDefaultAgentConfig,
+  usePauseRun,
+  useResumeRun,
+  useRun,
+  useSteerRun,
+} from './runs';
 
 export const PRIMARY_SESSION_KEY = ['chat', 'primary'] as const;
 export const SESSIONS_KEY = ['chat', 'sessions'] as const;
@@ -113,8 +123,16 @@ export interface AgentChat {
   steps: RunStepEvent[];
   /** True when the run parked on an approval, the Approvals page holds the decision. */
   awaitingApproval: boolean;
+  /** True when the active run is paused by the user. */
+  paused: boolean;
+  activeRunId: string | null;
+  runStatus: RunStatus | null;
+  steerQueuedNotice: string | null;
   lastPrompt: string | null;
   send: (prompt: string, overrideSessionId?: string, files?: File[]) => void;
+  steer: (instruction: string, priority?: SteeringPriority) => Promise<void>;
+  pause: () => void;
+  resume: () => void;
   retry: () => void;
   stop: () => void;
   clearError: () => void;
@@ -132,10 +150,14 @@ export function useAgentChat(
   const queryClient = useQueryClient();
   const defaultConfig = useDefaultAgentConfig();
   const cancelRunMutation = useCancelRun();
+  const pauseRunMutation = usePauseRun();
+  const resumeRunMutation = useResumeRun();
+  const steerRunMutation = useSteerRun();
 
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const [sendingRun, setSendingRun] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [steerQueuedNotice, setSteerQueuedNotice] = useState<string | null>(null);
   const [lastPrompt, setLastPrompt] = useState<string | null>(null);
   const [finalisedRunId, setFinalisedRunId] = useState<string | null>(null);
   const optimisticIdRef = useRef<string | null>(null);
@@ -193,6 +215,7 @@ export function useAgentChat(
     (activeRunId !== null &&
       (run === null || !['completed', 'failed'].includes(run.status)));
   const awaitingApproval = run?.status === 'awaiting_approval';
+  const paused = run?.status === 'paused_by_user';
 
   // Swallow a stale reader's writes into a different session.
   // Do NOT reset activeRunId when transitioning from null -> newly created sessionId
@@ -469,6 +492,35 @@ export function useAgentChat(
     cancelRunMutation.mutate({ runId: activeRunId, scope: `run:cancel:${activeRunId}` });
   }, [activeRunId, cancelRunMutation]);
 
+  const pause = useCallback(() => {
+    if (!activeRunId) return;
+    pauseRunMutation.mutate(activeRunId);
+  }, [activeRunId, pauseRunMutation]);
+
+  const resume = useCallback(() => {
+    if (!activeRunId) return;
+    resumeRunMutation.mutate(activeRunId);
+  }, [activeRunId, resumeRunMutation]);
+
+  const steer = useCallback(
+    async (instruction: string, priority: SteeringPriority = 'urgent') => {
+      const cleaned = instruction.trim();
+      if (!activeRunId || !cleaned) return;
+      try {
+        await steerRunMutation.mutateAsync({
+          runId: activeRunId,
+          body: { instruction: cleaned, priority },
+          scope: `steer:chat:${activeRunId}:${Date.now()}`,
+        });
+        setSteerQueuedNotice(`Steering queued: "${cleaned.slice(0, 60)}${cleaned.length > 60 ? '...' : ''}"`);
+        window.setTimeout(() => setSteerQueuedNotice(null), 4000);
+      } catch (cause) {
+        setError(userMessageOf(cause));
+      }
+    },
+    [activeRunId, steerRunMutation],
+  );
+
   const retry = useCallback(() => {
     const last = lastSubmissionRef.current;
     if (last && (last.prompt || (last.files && last.files.length > 0))) {
@@ -487,8 +539,15 @@ export function useAgentChat(
     error,
     steps,
     awaitingApproval,
+    paused,
+    activeRunId,
+    runStatus: run?.status ?? null,
+    steerQueuedNotice,
     lastPrompt,
     send,
+    steer,
+    pause,
+    resume,
     retry,
     stop,
     clearError,

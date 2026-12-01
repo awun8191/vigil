@@ -79,6 +79,7 @@ def build_approvals_router(settings: Settings) -> APIRouter:
             note=payload.decision_note,
             answers=payload.answers,
             updated_arguments=payload.updated_arguments,
+            nonce=payload.nonce,
         )
 
     return router

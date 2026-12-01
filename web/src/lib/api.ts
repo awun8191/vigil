@@ -50,8 +50,12 @@ import type {
   MemorySearchResponse,
   TaskCreateRequest,
   TaskItem,
+  TaskRecommendation,
+  RecommenderRunResponse,
   TaskUpdateRequest,
   TodayResponse,
+  ErrataEntry,
+  ErrataCreateRequest,
   Widget,
 } from '@/types';
 
@@ -386,6 +390,18 @@ const liveApi: VigilApi = {
     return request<RunCancelResponse>(`/runs/${runId}/cancel`, {
       method: 'POST',
       scope,
+    });
+  },
+
+  pauseRun(runId) {
+    return request<Run>(`/runs/${runId}/pause`, {
+      method: 'POST',
+    });
+  },
+
+  resumeRun(runId) {
+    return request<Run>(`/runs/${runId}/resume`, {
+      method: 'POST',
     });
   },
 
@@ -801,6 +817,57 @@ const liveApi: VigilApi = {
 
   runTaskNow(taskId: string, scope: string) {
     return request<TaskItem>(`/tasks/${taskId}/run-now`, {
+      method: 'POST',
+      scope,
+    });
+  },
+
+  listTaskRecommendations(params) {
+    return request<TaskRecommendation[]>('/tasks/recommendations', {
+      query: { status: params?.status },
+    });
+  },
+
+  runTaskRecommender(force = false) {
+    return request<RecommenderRunResponse>('/tasks/recommendations/run', {
+      method: 'POST',
+      query: force ? { force: true } : undefined,
+    });
+  },
+
+  acceptTaskRecommendation(recId: string, scope: string) {
+    return request<TaskItem>(`/tasks/recommendations/${recId}/accept`, {
+      method: 'POST',
+      scope,
+    });
+  },
+
+  dismissTaskRecommendation(recId: string, scope: string) {
+    return request<TaskRecommendation>(`/tasks/recommendations/${recId}/dismiss`, {
+      method: 'POST',
+      scope,
+    });
+  },
+
+  listErrata(params) {
+    return request<ErrataEntry[]>('/errata', {
+      query: {
+        unresolved_only: params?.unresolved_only,
+        days: params?.days,
+      },
+    });
+  },
+
+  createErrata(body: ErrataCreateRequest, scope: string) {
+    return request<ErrataEntry>('/errata', {
+      method: 'POST',
+      body,
+      scope,
+    });
+  },
+
+  resolveErrata(errataId: string, scope: string) {
+    return request<ErrataEntry>(`/errata/${errataId}/resolve`, {
       method: 'POST',
       scope,
     });

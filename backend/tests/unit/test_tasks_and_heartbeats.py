@@ -241,7 +241,7 @@ async def test_proactivity_skips_llm_when_heartbeat_quiet_and_dedupes_72h() -> N
             )
 
     llm = _CountingLLM()
-    now = datetime(2026, 12, 1, 14, 0, tzinfo=timezone.utc)
+    now = datetime.now(timezone.utc)
 
     quiet = await run_ambient_proactivity_pass(
         user_id=user_id,

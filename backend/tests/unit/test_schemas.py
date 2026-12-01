@@ -24,6 +24,7 @@ from src.schemas import (
     ConnectorToolModel,
     ContextDocumentModel,
     DeviceModel,
+    ErrataEntryModel,
     IdempotencyRecordModel,
     JobModel,
     LLMModel,
@@ -41,6 +42,7 @@ from src.schemas import (
     SkillModel,
     SystemHeartbeatModel,
     TaskModel,
+    TaskRecommendationModel,
     ThreadModel,
     TriageDecisionModel,
     UserModel,
@@ -86,14 +88,16 @@ EXPECTED_TABLES = {
     "models",
     "tasks",
     "system_heartbeats",
+    "errata_entries",
+    "task_recommendations",
 }
 
 
 def test_central_schema_exports_all_tables() -> None:
-    """Verify that all 36 tables are registered in the centralized Base metadata."""
+    """Verify that all 38 tables are registered in the centralized Base metadata."""
     registered_tables = set(Base.metadata.tables.keys())
     assert registered_tables == EXPECTED_TABLES
-    assert len(registered_tables) == 36
+    assert len(registered_tables) == 38
 
 
 def test_models_map_to_expected_table_names() -> None:
@@ -133,6 +137,8 @@ def test_models_map_to_expected_table_names() -> None:
         LLMModel: "models",
         TaskModel: "tasks",
         SystemHeartbeatModel: "system_heartbeats",
+        ErrataEntryModel: "errata_entries",
+        TaskRecommendationModel: "task_recommendations",
     }
     for model, expected_table in model_table_map.items():
         assert model.__tablename__ == expected_table

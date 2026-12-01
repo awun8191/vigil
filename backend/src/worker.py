@@ -776,6 +776,23 @@ async def handle_ambient_proactivity(job: JobDTO, context: JobContext) -> None:
             raise PermanentJobError(str(exc)) from exc
         raise
 
+    if getattr(context.settings, "RECOMMENDER_ENABLED", True) and llm is not None:
+        try:
+            from src.modules.tasks.recommender import TaskRecommenderService
+
+            recommender = TaskRecommenderService(
+                session=context.session,
+                settings=context.settings,
+                llm_client=llm,
+            )
+            await recommender.generate_recommendations(user_id)
+        except Exception as rec_exc:  # noqa: BLE001 - recommender failure must not fail heartbeat
+            logger.warning(
+                "Scheduled task recommender pass skipped",
+                user_id=str(user_id),
+                error=str(rec_exc),
+            )
+
 
 async def handle_execute_vigil_task(job: JobDTO, context: JobContext) -> None:
     """Execute one autonomous For Vigil task by creating and driving an isolated run."""
@@ -844,6 +861,9 @@ async def handle_execute_vigil_task(job: JobDTO, context: JobContext) -> None:
     latest_run = await runs_service.journal.get_run(run.id)
     if latest_run is not None and latest_run.status == "awaiting_approval":
         next_status = "awaiting_approval"
+        next_run_at = task.next_run_at
+    elif latest_run is not None and latest_run.status == "paused_by_user":
+        next_status = "paused"
         next_run_at = task.next_run_at
     elif latest_run is not None and latest_run.status == "failed":
         next_status = "failed"

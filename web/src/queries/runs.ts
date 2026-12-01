@@ -41,6 +41,9 @@ const STEP_LABELS: Record<string, string> = {
   tool_result: 'Tool finished',
   approval_required: 'Waiting on you',
   steering_applied: 'Steered',
+  turn_interrupted: 'Turn interrupted',
+  run_paused: 'Paused',
+  run_resumed: 'Resumed',
   'subagent.completed': 'Subagent finished',
   run_completed: 'Done',
   run_failed: 'Failed',
@@ -262,6 +265,28 @@ export function useCancelRun() {
       releaseIdempotencyKey(variables.scope);
       void queryClient.invalidateQueries({ queryKey: runKey(variables.runId) });
       void queryClient.invalidateQueries({ queryKey: ['runs', 'subagents'] });
+    },
+  });
+}
+
+export function usePauseRun() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (runId: string) => api.pauseRun(runId),
+    onSuccess: (run) => {
+      queryClient.setQueryData<Run>(runKey(run.id), run);
+      void queryClient.invalidateQueries({ queryKey: runKey(run.id) });
+    },
+  });
+}
+
+export function useResumeRun() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (runId: string) => api.resumeRun(runId),
+    onSuccess: (run) => {
+      queryClient.setQueryData<Run>(runKey(run.id), run);
+      void queryClient.invalidateQueries({ queryKey: runKey(run.id) });
     },
   });
 }

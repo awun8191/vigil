@@ -1,12 +1,15 @@
-"""Human tool: ``ask_user``.
+"""Human tool: ``ask_user`` plus unanswered prompt audit helpers.
 
-Supports both a single question and multi-question stacked multiple-choice
-clarifications. The tool returns a pending marker and pauses the run on the
-approval path until the user submits structured answers.
+Supports a single question or up to 3 stacked multiple-choice clarifications.
+Never treats ``recommended_default`` as implicit user consent: if a run times out,
+cancels, or is rejected while pending, ``record_unanswered_ask_user`` logs
+``resolution="unanswered"`` to ``audit_log``.
 """
 from __future__ import annotations
 
-from typing import Union
+from datetime import datetime, timezone
+from typing import Any, Sequence, Union
+from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -14,6 +17,8 @@ from src.modules.runs.tools import Tool, ToolContext, ToolResult
 
 #: Status value of an unanswered question.
 PENDING_STATUS = "pending_user_input"
+ACTION_ASK_USER_UNANSWERED = "ask_user_resolution"
+MAX_STACKED_QUESTIONS = 3
 
 
 class QuestionOption(BaseModel):
@@ -50,6 +55,11 @@ class QuestionItem(BaseModel):
         default=True,
         description="True to include an inline 'Other' custom text input.",
     )
+    recommended_default: str | None = Field(
+        default=None,
+        max_length=255,
+        description="Optional highlighted default shown in the UI; never auto-executed without user submission.",
+    )
 
 
 class AskUserArgs(BaseModel):
@@ -75,6 +85,11 @@ class AskUserArgs(BaseModel):
         default=True,
         description="Allow a custom free-text response alongside preset options.",
     )
+    recommended_default: str | None = Field(
+        default=None,
+        max_length=255,
+        description="Optional UI highlight hint for the default answer; never treated as consent.",
+    )
     context: str | None = Field(
         default=None,
         max_length=2000,
@@ -82,8 +97,8 @@ class AskUserArgs(BaseModel):
     )
     questions: list[QuestionItem] = Field(
         default_factory=list,
-        max_length=6,
-        description="Stacked list of 1 to 6 multiple-choice or free-text questions.",
+        max_length=MAX_STACKED_QUESTIONS,
+        description="Stacked list of 1 to 3 multiple-choice or free-text questions.",
     )
 
     @model_validator(mode="after")
@@ -94,7 +109,7 @@ class AskUserArgs(BaseModel):
 
 
 async def ask_user(args: AskUserArgs, context: ToolContext) -> ToolResult:
-    """Return a pending marker for one or more structured questions."""
+    """Return a pending marker for one or up to 3 structured questions."""
     normalized_questions: list[dict[str, object]] = []
     if args.questions:
         for idx, q in enumerate(args.questions):
@@ -109,6 +124,7 @@ async def ask_user(args: AskUserArgs, context: ToolContext) -> ToolResult:
                     ],
                     "multi_select": q.multi_select,
                     "allow_other": q.allow_other,
+                    "recommended_default": q.recommended_default,
                 }
             )
     elif args.question:
@@ -123,44 +139,90 @@ async def ask_user(args: AskUserArgs, context: ToolContext) -> ToolResult:
                 ],
                 "multi_select": args.multi_select,
                 "allow_other": args.allow_other,
+                "recommended_default": args.recommended_default,
             }
         )
 
+    primary = args.question or (normalized_questions[0]["question"] if normalized_questions else "")
     return ToolResult.success(
         {
             "status": PENDING_STATUS,
-            "question": args.question or (normalized_questions[0]["question"] if normalized_questions else ""),
+            "question": primary,
             "options": [
                 opt.model_dump() if isinstance(opt, QuestionOption) else opt
                 for opt in args.options
             ],
-            "questions": normalized_questions,
+            "recommended_default": args.recommended_default,
             "context": args.context,
+            "questions": normalized_questions,
         }
     )
 
 
-HUMAN_TOOLS: tuple[Tool, ...] = (
-    Tool.define(
-        name="ask_user",
-        description=(
-            "Ask the user structured questions (supports stacked multiple-choice via `questions` with "
-            "`options`, `multi_select`, and `allow_other=True`). Invoke at most once per topic for initial "
-            "divergent choices; never re-ask already answered questions, and ask follow-ups as plain text in chat. "
-            "The run pauses until the user submits their answers."
-        ),
-        level="external",
-        args_model=AskUserArgs,
-        handler=ask_user,
+async def record_unanswered_ask_user(
+    *,
+    session: Any | None = None,
+    audit_service: Any | None = None,
+    run_id: UUID,
+    approvals: Sequence[Any],
+    reason: str = "cancelled",
+) -> int:
+    """Write ``resolution='unanswered'`` audit entries for any open ask_user approvals."""
+    count = 0
+    for approval in approvals:
+        if getattr(approval, "tool_name", None) != "ask_user":
+            continue
+        status = getattr(approval, "status", None)
+        if status not in ("pending", "stale", "voided"):
+            continue
+        approval_id = getattr(approval, "id", None)
+        details = {
+            "run_id": str(run_id),
+            "approval_id": str(approval_id) if approval_id else None,
+            "tool_call_id": getattr(approval, "tool_call_id", None),
+            "resolution": "unanswered",
+            "reason": reason,
+        }
+        if audit_service is not None:
+            from src.modules.audit.service import record_event
+
+            await record_event(
+                audit_service,
+                actor="system",
+                action=ACTION_ASK_USER_UNANSWERED,
+                subject=str(approval_id or run_id),
+                details=details,
+            )
+            count += 1
+        elif session is not None and hasattr(session, "add"):
+            from src.schemas.system import AuditLogModel
+
+            session.add(
+                AuditLogModel(
+                    id=uuid4(),
+                    actor="system",
+                    action=ACTION_ASK_USER_UNANSWERED,
+                    subject=str(approval_id or run_id),
+                    details=details,
+                    created_at=datetime.now(timezone.utc),
+                )
+            )
+            count += 1
+    return count
+
+
+ask_user_tool = Tool.define(
+    name="ask_user",
+    description=(
+        "Ask the user up to 3 structured questions (supports stacked multiple-choice via `questions` with "
+        "`options`, `multi_select`, `allow_other=True`, and non-binding `recommended_default`). Invoke at most "
+        "once per topic for initial divergent choices; never re-ask already answered questions, and ask follow-ups "
+        "as plain text in chat. Never treat recommended defaults as implicit consent."
     ),
+    args_model=AskUserArgs,
+    level="external",
+    handler=ask_user,
 )
 
+HUMAN_TOOLS: tuple[Tool, ...] = (ask_user_tool,)
 
-__all__ = [
-    "HUMAN_TOOLS",
-    "PENDING_STATUS",
-    "AskUserArgs",
-    "QuestionItem",
-    "QuestionOption",
-    "ask_user",
-]

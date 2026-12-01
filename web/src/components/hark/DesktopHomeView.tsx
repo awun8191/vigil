@@ -6,7 +6,11 @@ import WidgetsRail from '@/components/home/WidgetsRail';
 import { useCards } from '@/queries/cards';
 import { useContextUsage } from '@/queries/runs';
 import { useLimits, useMCPServers, useMemoryChunks, useModelCatalog, useUserSettings } from '@/queries/settings';
-import { useToday } from '@/queries/tasks';
+import {
+  useAcceptTaskRecommendation,
+  useDismissTaskRecommendation,
+  useToday,
+} from '@/queries/tasks';
 import { useSession } from '@/store/useSession';
 import { compareCards, timeOfDayGreeting } from '@/lib/format';
 import type { Card } from '@/types';
@@ -83,6 +87,8 @@ export function DesktopHomeView({ onCard, onCardVerb, onCreatePanel, onOpenTasks
   const device = useSession((state) => state.device);
   const cardsQuery = useCards();
   const todayQuery = useToday();
+  const acceptRec = useAcceptTaskRecommendation();
+  const dismissRec = useDismissTaskRecommendation();
   const limitsQuery = useLimits();
   const settingsQuery = useUserSettings();
   const modelCatalogQuery = useModelCatalog();
@@ -304,6 +310,55 @@ export function DesktopHomeView({ onCard, onCardVerb, onCreatePanel, onOpenTasks
                 </span>
               </div>
             </div>
+
+            {todayQuery.data?.recommended_move_status === 'ok' &&
+            todayQuery.data.recommended_move ? (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-[16px] border border-[var(--border)] bg-[var(--panel-inset)] px-4 py-3">
+                <div className="min-w-0 flex-1">
+                  <span className="text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[var(--text-muted)]">
+                    Recommended Move
+                  </span>
+                  <div className="mt-0.5 truncate text-[13.5px] font-medium text-[var(--text)]">
+                    {String(todayQuery.data.recommended_move.title ?? '')}
+                  </div>
+                  {todayQuery.data.recommended_move.evidence_quote ? (
+                    <p className="mt-0.5 line-clamp-1 text-[11.5px] italic text-[var(--text-muted)]">
+                      &ldquo;{String(todayQuery.data.recommended_move.evidence_quote)}&rdquo;
+                    </p>
+                  ) : null}
+                </div>
+                {typeof todayQuery.data.recommended_move.id === 'string' ? (
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={acceptRec.isPending}
+                      onClick={() =>
+                        acceptRec.mutate({
+                          recId: String(todayQuery.data?.recommended_move?.id),
+                          scope: `rec:accept:${Date.now()}`,
+                        })
+                      }
+                      className="chrome-pill h-7 rounded-full px-3 text-[11.5px] font-medium text-[var(--text)]"
+                    >
+                      Accept
+                    </button>
+                    <button
+                      type="button"
+                      disabled={dismissRec.isPending}
+                      onClick={() =>
+                        dismissRec.mutate({
+                          recId: String(todayQuery.data?.recommended_move?.id),
+                          scope: `rec:dismiss:${Date.now()}`,
+                        })
+                      }
+                      className="rounded-full px-2.5 py-1 text-[11.5px] text-[var(--text-muted)] hover:text-[var(--text)]"
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
           </div>
 
           {/* Memory & Compaction: 26px outer shell, 16px inner subcards, typographic */}

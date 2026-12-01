@@ -106,6 +106,17 @@ USER_REJECTED_RESULT: dict[str, str] = {
 }
 """The tool result that a rejected approval writes. The model then adapts."""
 
+_INTERRUPT_POLL_SECONDS = 0.25
+
+
+class _StreamInterrupted(Exception):
+    """Internal signal raised when an in-flight model stream is aborted cleanly."""
+
+    def __init__(self, reason: str, discarded_chars: int = 0) -> None:
+        self.reason = reason
+        self.discarded_chars = discarded_chars
+        super().__init__(reason)
+
 STREAM_DELTA_BATCH_CHARS = 48
 """Characters of streamed text that force a ``message_delta`` step.
 
@@ -424,7 +435,10 @@ class RunLoop:
         run = await self.journal.get_run(run_id)
         if run is None:
             raise RunNotFound(f"run {run_id} is absent from the journal")
-        if RunStateMachine.is_terminal(run.status):
+        if RunStateMachine.is_terminal(run.status) or run.status == "paused_by_user":
+            return LoopIteration(run=run, stages=())
+        if getattr(run, "cancel_requested_at", None) is not None:
+            run = await self.journal.update_run(run.id, status="failed")
             return LoopIteration(run=run, stages=())
 
         config = await self._config_for(run)
@@ -519,42 +533,94 @@ class RunLoop:
         if self.model is None:
             raise LoopDependencyMissing("the loop has no model client")
 
+        response: LLMResponseDTO | None = None
         consume_steering = getattr(self.journal, "consume_pending_steering_events", None)
-        if callable(consume_steering):
-            pending_steering = await consume_steering(run_id)
-            if pending_steering:
-                for event in pending_steering:
-                    prefix = (
-                        "[PARENT AGENT STEERING]"
-                        if event.source == "parent_agent"
-                        else "[USER STEERING]"
-                    )
-                    await self.journal.append_message(
-                        MessageCreateDTO(
-                            run_id=run_id,
-                            session_id=self._session_id,
-                            role="user",
-                            content=f"{prefix}: {event.instruction}",
+        for _steer_cycle in range(3):
+            if callable(consume_steering):
+                pending_steering = await consume_steering(run_id)
+                if pending_steering:
+                    for event in pending_steering:
+                        prefix = (
+                            "[PARENT AGENT STEERING]"
+                            if event.source == "parent_agent"
+                            else "[USER STEERING]"
                         )
+                        await self.journal.append_message(
+                            MessageCreateDTO(
+                                run_id=run_id,
+                                session_id=self._session_id,
+                                role="user",
+                                content=f"{prefix}: {event.instruction}",
+                            )
+                        )
+                        await self._record_step(
+                            run.id,
+                            "steering_applied",
+                            {
+                                "steering_id": str(event.id),
+                                "source": event.source,
+                                "priority": event.priority,
+                                "instruction": event.instruction,
+                            },
+                        )
+                    messages = await self.journal.list_messages(run_id)
+                    assembled = self._assemble(
+                        config,
+                        messages,
+                        prior_history=prior_history,
+                        rolling_summary=rolling_summary,
                     )
-                    await self._record_step(
-                        run.id,
-                        "steering_applied",
-                        {
-                            "steering_id": str(event.id),
-                            "source": event.source,
-                            "priority": event.priority,
-                            "instruction": event.instruction,
-                        },
-                    )
-                messages = await self.journal.list_messages(run_id)
-                assembled = self._assemble(config, messages)
 
-        # Stage 3: infer. The barrier is the hard assertion before the call.
-        # The stage ends only after the assistant message is a row, so a kill
-        # after this stage never loses a paid model response.
-        assert_run_barrier(messages)
-        response = await self._infer_streaming(run, assembled.model_messages)
+            # Stage 3: infer. The barrier is the hard assertion before the call.
+            # The stage ends only after the assistant message is a row, so a kill
+            # after this stage never loses a paid model response.
+            assert_run_barrier(messages)
+            try:
+                response = await self._infer_streaming(run, assembled.model_messages)
+                break
+            except _StreamInterrupted as exc:
+                await self._record_step(
+                    run.id,
+                    "turn_interrupted",
+                    {
+                        "reason": exc.reason,
+                        "discarded_chars": exc.discarded_chars,
+                    },
+                )
+                latest = await self.journal.get_run(run.id)
+                if latest is not None:
+                    run = latest
+                if exc.reason == "paused_by_user" or run.status == "paused_by_user":
+                    return LoopIteration(run=run, stages=tuple(stages))
+                if (
+                    "cancel" in exc.reason
+                    or getattr(run, "cancel_requested_at", None) is not None
+                    or run.status == "failed"
+                ):
+                    if not RunStateMachine.is_terminal(run.status):
+                        run = await self.journal.update_run(run.id, status="failed")
+                    return LoopIteration(run=run, stages=tuple(stages))
+                messages = await self.journal.list_messages(run_id)
+                assembled = self._assemble(
+                    config,
+                    messages,
+                    prior_history=prior_history,
+                    rolling_summary=rolling_summary,
+                )
+
+        if response is None:
+            latest = await self.journal.get_run(run.id)
+            return LoopIteration(run=latest or run, stages=tuple(stages))
+
+        latest_after_infer = await self.journal.get_run(run.id)
+        if latest_after_infer is not None and (
+            RunStateMachine.is_terminal(latest_after_infer.status)
+            or getattr(latest_after_infer, "cancel_requested_at", None) is not None
+        ):
+            if not RunStateMachine.is_terminal(latest_after_infer.status):
+                latest_after_infer = await self.journal.update_run(run.id, status="failed")
+            return LoopIteration(run=latest_after_infer, stages=tuple(stages))
+
         assistant = await self._record_assistant(run, response)
         stages.append("infer")
         await self.observer.on_stage(run_id, "infer")
@@ -915,18 +981,79 @@ class RunLoop:
                         },
                     )
                 else:
+                    import hashlib
+
                     effective_args = (
                         dict(approval.arguments)
                         if isinstance(approval.arguments, Mapping) and approval.arguments
                         else dict(call.arguments)
                     )
+                    canonical = json.dumps(
+                        {"tool_name": call.name, "arguments": effective_args},
+                        sort_keys=True,
+                        separators=(",", ":"),
+                        default=str,
+                        ensure_ascii=False,
+                    )
+                    expected_hash = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+                    recorded_hash = getattr(approval, "payload_sha256", None)
+                    if recorded_hash is not None and recorded_hash != expected_hash:
+                        await self.journal.decide_approval(
+                            approval.id,
+                            status="blocked_by_guard",
+                            note="Approval payload SHA-256 mismatch detected on worker resume.",
+                        )
+                        await self._write_tool_row(
+                            run,
+                            call,
+                            {
+                                "ok": False,
+                                "status": "blocked_by_guard",
+                                "error": "Approval payload hash mismatch; execution blocked.",
+                            },
+                        )
+                        outcome.refused.append(call.id)
+                        outcome.written.append(call.id)
+                        continue
                     effective_call = ToolCall(
                         id=call.id, name=call.name, arguments=effective_args
                     )
-                    await self._write_tool_row(
-                        run, call, await self._run_external(effective_call)
-                    )
+                    ext_result = await self._run_external(effective_call)
+                    if isinstance(ext_result, Mapping) and ext_result.get("status") == "blocked_by_guard":
+                        await self.journal.decide_approval(
+                            approval.id,
+                            status="blocked_by_guard",
+                            note=str(ext_result.get("error") or "Blocked by outbound egress guard."),
+                        )
+                    await self._write_tool_row(run, call, ext_result)
                 outcome.resolved.append(call.id)
+                outcome.written.append(call.id)
+                continue
+            if approval.status == "blocked_by_guard":
+                await self._write_tool_row(
+                    run,
+                    call,
+                    {
+                        "ok": False,
+                        "status": "blocked_by_guard",
+                        "error": approval.decision_note or "Blocked by guard.",
+                    },
+                )
+                outcome.refused.append(call.id)
+                outcome.written.append(call.id)
+                continue
+            if approval.status in ("voided", "stale"):
+                await self._write_tool_row(
+                    run,
+                    call,
+                    {
+                        "ok": False,
+                        "status": "cancelled" if approval.status == "voided" else "stale",
+                        "error": "USER_INTERRUPTED" if approval.status == "voided" else "STALE_APPROVAL",
+                        "message": approval.decision_note or "Approval is no longer active.",
+                    },
+                )
+                outcome.refused.append(call.id)
                 outcome.written.append(call.id)
                 continue
             await self._write_tool_row(
@@ -1104,15 +1231,45 @@ class RunLoop:
                 queue.put_nowait(end_of_stream)
 
         producer = asyncio.create_task(produce())
+        interrupted_reason: str | None = None
+        last_interrupt_check = time.monotonic()
+
+        async def _check_interrupt() -> str | None:
+            latest_run = await self.journal.get_run(run.id)
+            if latest_run is not None:
+                if (
+                    getattr(latest_run, "cancel_requested_at", None) is not None
+                    or latest_run.status == "failed"
+                ):
+                    return "cancelled"
+                if latest_run.status == "paused_by_user":
+                    return "paused_by_user"
+            has_urgent = getattr(self.journal, "has_urgent_steering_event", None)
+            if callable(has_urgent) and await has_urgent(run.id):
+                return "urgent_steering"
+            return None
+
         try:
             while True:
+                now_mono = time.monotonic()
+                if (now_mono - last_interrupt_check) >= _INTERRUPT_POLL_SECONDS:
+                    last_interrupt_check = now_mono
+                    reason = await _check_interrupt()
+                    if reason is not None:
+                        interrupted_reason = reason
+                        break
                 try:
+                    wait_for_seconds = min(batch_timeout(), _INTERRUPT_POLL_SECONDS)
                     item = await asyncio.wait_for(
-                        queue.get(), timeout=batch_timeout()
+                        queue.get(), timeout=wait_for_seconds
                     )
                 except TimeoutError:
-                    # No fragment arrived inside the window, so the open batch
-                    # closes on time. A timeout on an empty batch is a no-op.
+                    # No fragment arrived inside the window; check interrupts and close due batches.
+                    last_interrupt_check = time.monotonic()
+                    reason = await _check_interrupt()
+                    if reason is not None:
+                        interrupted_reason = reason
+                        break
                     await flush()
                     continue
                 if item is end_of_stream:
@@ -1149,7 +1306,7 @@ class RunLoop:
                 if chunk.finish_reason:
                     finish_reason = chunk.finish_reason
         finally:
-            # Every exit path stops the producer: normal end, provider failure
+            # Every exit path stops the producer: normal end, interrupt, provider failure
             # and outer cancellation all leave the task cancelled and awaited.
             producer.cancel()
             producer_error: BaseException | None = None
@@ -1159,10 +1316,15 @@ class RunLoop:
                 pass
             except BaseException as exc:  # noqa: BLE001 - re-raised after the flush
                 producer_error = exc
-            # The text produced before the failure is still the reply prefix.
-            await flush()
-            if producer_error is not None:
+            if interrupted_reason is None:
+                # The text produced before completion/failure is kept only when not aborted.
+                await flush()
+            if producer_error is not None and interrupted_reason is None:
                 raise producer_error
+
+        if interrupted_reason is not None:
+            discarded = sum(len(p) for p in parts) + pending_chars + reasoning_chars
+            raise _StreamInterrupted(interrupted_reason, discarded_chars=discarded)
 
         content = "".join(parts) or None
         prompt_tokens = int(usage.get("prompt_tokens", 0))
@@ -1228,6 +1390,19 @@ class RunLoop:
                 await self._record_step(
                     run.id, "approval_required", step_payload
                 )
+
+        latest_run = await self.journal.get_run(run.id)
+        if latest_run is not None and (
+            RunStateMachine.is_terminal(latest_run.status)
+            or latest_run.status == "paused_by_user"
+            or getattr(latest_run, "cancel_requested_at", None) is not None
+        ):
+            token_usage = self._usage(run, response) if response is not None else None
+            if getattr(latest_run, "cancel_requested_at", None) is not None and not RunStateMachine.is_terminal(latest_run.status):
+                return await self.journal.update_run(run.id, status="failed", token_usage=token_usage)
+            if token_usage is not None:
+                return await self.journal.update_run(run.id, token_usage=token_usage)
+            return latest_run
 
         status = await self._next_status(run, outcome)
         token_usage = None

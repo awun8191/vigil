@@ -15,10 +15,13 @@ class ApprovalDTO:
     tool_call_id: str
     tool_name: str
     arguments: dict[str, Any]
-    status: str  # pending, approved, rejected, stale
+    status: str  # pending, approved, rejected, stale, voided, blocked_by_guard
     decided_at: datetime | None
     decision_note: str | None
     created_at: datetime
+    payload_sha256: str | None = None
+    approval_nonce: str | None = None
+    nonce_expires_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -29,6 +32,9 @@ class ApprovalCreateDTO:
     tool_name: str
     arguments: dict[str, Any]
     status: str = "pending"
+    payload_sha256: str | None = None
+    approval_nonce: str | None = None
+    nonce_expires_at: datetime | None = None
 
 
 @runtime_checkable

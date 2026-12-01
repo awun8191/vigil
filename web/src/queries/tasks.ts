@@ -5,12 +5,14 @@ import type {
   TaskAssignee,
   TaskCreateRequest,
   TaskItem,
+  TaskRecommendation,
   TaskUpdateRequest,
   TodayResponse,
 } from '@/types';
 
 export const TASKS_KEY = ['tasks'] as const;
 export const TODAY_KEY = ['tasks', 'today'] as const;
+export const TASK_RECS_KEY = ['tasks', 'recommendations'] as const;
 
 export function useTasks(params?: { assignee?: TaskAssignee; status?: string }) {
   return useQuery<TaskItem[]>({
@@ -81,6 +83,51 @@ export function useRunTaskNow() {
     onSettled: (_data, _error, variables) => {
       releaseIdempotencyKey(variables.scope);
       void queryClient.invalidateQueries({ queryKey: TASKS_KEY });
+      void queryClient.invalidateQueries({ queryKey: TODAY_KEY });
+    },
+  });
+}
+
+export function useTaskRecommendations(status: 'pending' | 'accepted' | 'dismissed' = 'pending') {
+  return useQuery<TaskRecommendation[]>({
+    queryKey: [...TASK_RECS_KEY, status],
+    queryFn: () => api.listTaskRecommendations({ status }),
+  });
+}
+
+export function useRunTaskRecommender() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (force: boolean = false) => api.runTaskRecommender(force),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: TASK_RECS_KEY });
+      void queryClient.invalidateQueries({ queryKey: TODAY_KEY });
+    },
+  });
+}
+
+export function useAcceptTaskRecommendation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ recId, scope }: { recId: string; scope: string }) =>
+      api.acceptTaskRecommendation(recId, scope),
+    onSettled: (_data, _error, variables) => {
+      releaseIdempotencyKey(variables.scope);
+      void queryClient.invalidateQueries({ queryKey: TASKS_KEY });
+      void queryClient.invalidateQueries({ queryKey: TASK_RECS_KEY });
+      void queryClient.invalidateQueries({ queryKey: TODAY_KEY });
+    },
+  });
+}
+
+export function useDismissTaskRecommendation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ recId, scope }: { recId: string; scope: string }) =>
+      api.dismissTaskRecommendation(recId, scope),
+    onSettled: (_data, _error, variables) => {
+      releaseIdempotencyKey(variables.scope);
+      void queryClient.invalidateQueries({ queryKey: TASK_RECS_KEY });
       void queryClient.invalidateQueries({ queryKey: TODAY_KEY });
     },
   });

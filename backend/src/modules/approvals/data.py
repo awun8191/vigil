@@ -14,8 +14,19 @@ class ApprovalResponse(BaseModel):
     tool_call_id: str = Field(..., description="LLM tool call correlation ID.")
     tool_name: str = Field(..., description="External tool name (e.g. 'gmail_send').")
     arguments: dict[str, Any] = Field(..., description="Proposed tool invocation arguments.")
-    status: Literal["pending", "approved", "rejected", "stale"] = Field(
-        ..., description="Approval state."
+    status: Literal[
+        "pending",
+        "approved",
+        "rejected",
+        "stale",
+        "voided",
+        "blocked_by_guard",
+    ] = Field(..., description="Approval state.")
+    payload_sha256: str | None = Field(
+        default=None, description="Canonical SHA-256 digest of tool_name + arguments."
+    )
+    nonce_expires_at: datetime | None = Field(
+        default=None, description="Expiration timestamp for one-time action callback nonce."
     )
     decided_at: datetime | None = Field(default=None, description="Decision timestamp.")
     decision_note: str | None = Field(default=None, description="Optional explanation or reason.")
@@ -32,6 +43,10 @@ class ApprovalDecisionRequest(BaseModel):
     updated_arguments: dict[str, Any] | None = Field(
         default=None,
         description="Optional user-edited tool arguments (e.g. edited email draft before sending).",
+    )
+    nonce: str | None = Field(
+        default=None,
+        description="Optional single-use callback nonce (verified when present or from remote tap).",
     )
 
 

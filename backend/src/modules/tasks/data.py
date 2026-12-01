@@ -103,3 +103,38 @@ class TodayResponse(BaseModel):
     blockers: ProbeStateResponse
     recommended_move: dict[str, Any] | None = None
     recommended_move_status: Literal["ok", "unconfigured", "error"] = "unconfigured"
+
+
+class TaskRecommendationResponse(BaseModel):
+    """Outbound wire schema for one evidence-backed task recommendation."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    user_id: UUID
+    assignee: Literal["user", "vigil"]
+    title: str
+    rationale: str
+    evidence_quote: str
+    source_kind: str
+    proposed_instruction: str | None = None
+    proposed_recurrence_rule: str | None = None
+    proposed_due_at: datetime | None = None
+    status: Literal["pending", "accepted", "dismissed"]
+    accepted_task_id: UUID | None = None
+    cost_micros: int = 0
+    created_at: datetime
+    decided_at: datetime | None = None
+    expires_at: datetime | None = None
+
+
+class RecommenderRunResponse(BaseModel):
+    """Summary returned when triggering a task recommender pass."""
+
+    generated_count: int = 0
+    skipped_unchanged: bool = False
+    disabled: bool = False
+    input_hash: str = ""
+    cost_micros: int = 0
+    model_used: str = ""
+    recommendations: list[TaskRecommendationResponse] = Field(default_factory=list)

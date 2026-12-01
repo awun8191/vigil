@@ -312,7 +312,14 @@ export function HarkUnifiedApp() {
 
   const streamingTrailing = showThinking ? (
     <div className="w-full min-w-0 space-y-2">
-      <ThinkingCapsule active steps={chat.steps} />
+      <ThinkingCapsule
+        active
+        steps={chat.steps}
+        paused={chat.paused}
+        onPause={() => chat.pause()}
+        onResume={() => chat.resume()}
+        onStop={() => chat.stop()}
+      />
       {liveBrowserPreview ? <LiveBrowserCard preview={liveBrowserPreview} live /> : null}
     </div>
   ) : null;
@@ -477,6 +484,8 @@ export function HarkUnifiedApp() {
             <div className="flex items-center gap-2.5">
               <InputPill
                 onSend={handleSend}
+                onSteer={(text) => void chat.steer(text, 'urgent')}
+                steerNotice={chat.steerQueuedNotice}
                 onStop={() => chat.stop()}
                 streaming={chat.streaming}
                 seed={seed}
