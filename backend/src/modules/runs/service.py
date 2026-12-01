@@ -1364,7 +1364,7 @@ class RunsService:
             return existing
         tools = list(TOOLS.keys())
         skills = list(DEFAULT_BUNDLED_SKILLS)
-        expected_prompt = build_core_system_prompt(
+        expected_prompt = await build_core_system_prompt(
             custom_instructions,
             skills=skills,
         )
@@ -1707,10 +1707,20 @@ class RunsService:
         include_proactivity: bool = False,
     ) -> str | None:
         """Assemble the runtime system prompt with live SOUL.md, USER.md, and MEMORY.md."""
+        try:
+            owner_id = await self._resolve_run_owner_id(run)
+        except Exception:
+            # Loud on purpose. With CONTEXT_STORE=sql a missing owner makes this
+            # prompt read files while the database holds the current documents.
+            get_logger("virgil.runs.service").exception(
+                "run owner resolution failed, curated context may come from files"
+            )
+            owner_id = None
         return await self._assemble_system_prompt(
             config,
             project_id=run.project_id,
             include_proactivity=include_proactivity,
+            user_id=owner_id,
         )
 
     async def _assemble_system_prompt(
@@ -1719,14 +1729,25 @@ class RunsService:
         *,
         project_id: UUID | None = None,
         include_proactivity: bool = False,
+        user_id: UUID | None = None,
     ) -> str | None:
         """Build the effective system prompt for a config and optional project."""
         if config is None:
             return None
         try:
-            from src.modules.memory.store import MemoryStore
+            from src.modules.memory.curated import CuratedContextService
+            from src.modules.memory.dependencies import build_context_store
+            from src.modules.memory.file_context import FileContextStore
 
-            store = MemoryStore(settings=self.settings)
+            if self.session is not None and user_id is not None:
+                context_store = build_context_store(
+                    self.settings, session=self.session, user_id=user_id
+                )
+            else:
+                context_store = FileContextStore(settings=self.settings)
+            store: Any | None = CuratedContextService(
+                context_store, settings=self.settings
+            )
         except Exception:
             store = None
 
@@ -1771,9 +1792,11 @@ class RunsService:
             except Exception:
                 project_context = None
 
-        return compose_run_system_prompt(
+        return await compose_run_system_prompt(
             config.system_prompt,
             store=store,
+            session=self.session,
+            user_id=user_id,
             recalled_chunks=None,
             skills=merged_skills,
             project_context=project_context,
@@ -1793,7 +1816,7 @@ class RunsService:
         declared = self._expand_declared_tools(raw_declared)
         schemas = self.resolve_tool_schemas(declared)
 
-        system_prompt = await self._assemble_system_prompt(config)
+        system_prompt = await self._assemble_system_prompt(config, user_id=user_id)
         system_prompt_tokens = len(system_prompt or "") // 4
         tool_schemas_tokens = len(json.dumps(schemas, default=str)) // 4 if schemas else 0
 

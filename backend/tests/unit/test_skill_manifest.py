@@ -204,7 +204,7 @@ def test_collect_skill_files_rejects_a_missing_directory(tmp_path: Path) -> None
         collect_skill_files(tmp_path / "absent")
 
 
-def test_bundled_skills_have_valid_manifests_and_core_context_embeds_philosophy(tmp_path: Path) -> None:
+async def test_bundled_skills_have_valid_manifests_and_core_context_embeds_philosophy(tmp_path: Path) -> None:
     """Every bundled skill has a valid manifest, conversational voice is active, and ambient proactivity is background-only."""
     from src.modules.memory.store import MemoryStore
     from src.modules.runs.core_context import (
@@ -233,7 +233,7 @@ def test_bundled_skills_have_valid_manifests_and_core_context_embeds_philosophy(
         assert "SKILL.md" in files
 
     store = MemoryStore(home_dir=tmp_path)
-    prompt = build_core_system_prompt(skills=DEFAULT_BUNDLED_SKILLS, store=store)
+    prompt = await build_core_system_prompt(skills=DEFAULT_BUNDLED_SKILLS, store=store)
     assert "Verify before asserting" in prompt
     assert "Read primary sources, not just previews" in prompt
     assert "Do the unblocked work first, then ask once" in prompt
@@ -251,7 +251,7 @@ def test_bundled_skills_have_valid_manifests_and_core_context_embeds_philosophy(
     assert "## Ambient Proactivity" not in prompt
 
     # Scheduled background jobs can opt in explicitly
-    bg_prompt = build_core_system_prompt(
+    bg_prompt = await build_core_system_prompt(
         skills=DEFAULT_BUNDLED_SKILLS,
         store=store,
         include_proactivity=True,

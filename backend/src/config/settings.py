@@ -198,6 +198,8 @@ class Settings(BaseSettings):
     SOUL_CHAR_LIMIT: int = 8000
     USER_PROFILE_CHAR_LIMIT: int = 1500
     MEMORY_NOTES_CHAR_LIMIT: int = 2200
+    # Where curated SOUL/USER/MEMORY docs live. "sql" needs context_documents (migration 0016).
+    CONTEXT_STORE: Literal["file", "sql"] = "file"
 
     # --- Skills Registry ---
     # An install is extracted below this root. ``skill_load`` resolves a name

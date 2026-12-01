@@ -19,11 +19,29 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from src.config.settings import get_settings
-from src.modules.memory.store import MemoryStore, MemoryTarget
+from src.config.settings import Settings, get_settings
+from src.modules.memory.curated import CuratedContextService
+from src.modules.memory.dependencies import build_context_store
+from src.modules.memory.file_context import FileContextStore
+from src.modules.memory.store import MemoryTarget
 from src.modules.runs.tools import Tool, ToolContext, ToolResult
 
 MemoryAction = Literal["add", "patch", "remove", "read"]
+
+
+def _curated_service_for(settings: Settings, context: ToolContext) -> CuratedContextService:
+    """Build the curated service for a tool call.
+
+    SQL-backed when the call carries both session and user_id, otherwise
+    file-backed so sessionless single-user runs keep working.
+    """
+    if context.session is not None and context.user_id is not None:
+        context_store = build_context_store(
+            settings, session=context.session, user_id=context.user_id
+        )
+    else:
+        context_store = FileContextStore(settings=settings)
+    return CuratedContextService(context_store, settings=settings)
 
 
 class MemoryOperationItem(BaseModel):
@@ -150,9 +168,9 @@ async def _sync_user_display_name(
 
 
 async def memory_handler(args: MemoryToolArgs, context: ToolContext) -> ToolResult:
-    """Execute ``memory`` operations against ``MemoryStore`` and sync learned user name."""
+    """Execute ``memory`` operations against the curated store and sync learned user name."""
     settings = get_settings()
-    store = MemoryStore(settings=settings)
+    svc = _curated_service_for(settings, context)
 
     ops: list[dict[str, Any]] = []
     if args.operations:
@@ -168,7 +186,7 @@ async def memory_handler(args: MemoryToolArgs, context: ToolContext) -> ToolResu
     name_updated: str | None = None
     if args.user_name and args.user_name.strip():
         cleaned_name = args.user_name.strip()
-        name_res = store.upsert_user_name(cleaned_name)
+        name_res = await svc.upsert_user_name(cleaned_name)
         if not name_res.get("success"):
             return ToolResult.failure(
                 str(name_res.get("error") or "Failed to save user_name"),
@@ -186,7 +204,7 @@ async def memory_handler(args: MemoryToolArgs, context: ToolContext) -> ToolResu
             "a top-level 'action', or 'user_name'."
         )
 
-    outcome = store.apply_batch(args.target, ops)
+    outcome = await svc.apply_batch(args.target, ops)
     if not outcome.get("success"):
         return ToolResult.failure(
             str(outcome.get("error") or "Memory operation failed"),
@@ -194,7 +212,7 @@ async def memory_handler(args: MemoryToolArgs, context: ToolContext) -> ToolResu
         )
 
     if args.target == "user":
-        extracted_name = store.extract_user_name()
+        extracted_name = await svc.extract_user_name()
         if extracted_name:
             name_updated = extracted_name
             await _sync_user_display_name(context.session, context.user_id, extracted_name)
@@ -205,14 +223,14 @@ async def memory_handler(args: MemoryToolArgs, context: ToolContext) -> ToolResu
     return ToolResult.success(outcome)
 
 
-def _match_curated_entries(store: MemoryStore, query: str, top_n: int) -> list[dict[str, str]]:
+async def _match_curated_entries(svc: CuratedContextService, query: str, top_n: int) -> list[dict[str, str]]:
     """Search ``USER.md`` and ``MEMORY.md`` entries for query tokens."""
     tokens = [tok.lower() for tok in query.split() if len(tok.strip()) >= 2]
     q_lower = query.strip().lower()
     matches: list[tuple[int, dict[str, str]]] = []
 
     for target in ("user", "memory"):
-        for entry in store.get_entries(target):
+        for entry in await svc.get_entries(target):  # type: ignore[arg-type]
             entry_lower = entry.lower()
             score = 0
             if q_lower and q_lower in entry_lower:
@@ -299,9 +317,9 @@ async def _search_recent_session_messages(
 async def memory_search_handler(args: MemorySearchArgs, context: ToolContext) -> ToolResult:
     """Search curated memory files, pgvector semantic memory chunks, and recent session transcripts."""
     settings = get_settings()
-    store = MemoryStore(settings=settings)
+    svc = _curated_service_for(settings, context)
 
-    curated_matches = _match_curated_entries(store, args.query, args.top_n)
+    curated_matches = await _match_curated_entries(svc, args.query, args.top_n)
 
     semantic_chunks: list[dict[str, Any]] = []
     retrieval_path: str | None = None

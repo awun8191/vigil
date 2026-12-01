@@ -232,8 +232,8 @@ async def test_projects_http_endpoints_and_ownership(tmp_path: Path) -> None:
         assert (await client.get(f"/api/v1/projects/{project_id}", headers=headers)).status_code == 404
 
 
-def test_compose_run_system_prompt_injects_project_workspace() -> None:
-    prompt = compose_run_system_prompt(
+async def test_compose_run_system_prompt_injects_project_workspace() -> None:
+    prompt = await compose_run_system_prompt(
         None,
         project_context={
             "name": "Vigil Core",

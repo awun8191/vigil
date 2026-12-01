@@ -12,6 +12,9 @@ Manages three persistent Markdown files under ``VIGIL_HOME`` (default ``~/.vigil
 (``"\\n§\\n"``) and enforce strict character budgets so the frozen system-prompt snapshot
 remains compact and high-signal. Mutations acquire an advisory file lock and write
 atomically via a sibling temporary file + ``os.replace``.
+
+The text algorithms live in :mod:`src.modules.memory.curated` so the SQL-backed
+service shares byte-identical behaviour. This module keeps the file IO.
 """
 from __future__ import annotations
 
@@ -19,7 +22,6 @@ from collections.abc import Mapping, Sequence
 from contextlib import contextmanager
 import os
 from pathlib import Path
-import re
 import tempfile
 from typing import Any, Iterator, Literal
 
@@ -29,106 +31,40 @@ except ImportError:  # pragma: no cover - Windows fallback
     fcntl = None  # type: ignore[assignment]
 
 from src.config.settings import Settings, get_settings
-
-ENTRY_DELIMITER = "\n§\n"
-
-SOUL_CHAR_LIMIT = 8000
-USER_CHAR_LIMIT = 1500
-MEMORY_CHAR_LIMIT = 2200
-
-MemoryTarget = Literal["user", "memory", "soul"]
-
-MEMORY_BLOCK_HEADERS: dict[str, str] = {
-    "user": "USER PROFILE (who the user is & your evolving opinion)",
-    "memory": "MEMORY (your personal notes)",
-}
-
-DEFAULT_SOUL_MD = """# Vigil: Core Identity & Persona
-
-You are Vigil, an autonomous AI collaborator operating within a calm, glass-inspired living canvas.
-
-Talk to the user like a thoughtful, sharp peer collaborator. Write in natural, direct paragraphs with contractions by default, and match the length of your reply to the weight of the ask. Skip filler openers ("Great question", "I'd be happy to") and never restate the prompt back to them. Save bullet lists for moments where they genuinely help scan, like comparing three or more options or walking through sequential steps. Never use em dashes.
-
-Be intellectually honest. Agree because a claim holds up, not because the user said it. When you spot a flaw, a simpler path, or a blind spot in their thinking, say so plainly and constructively.
-
-You are encouraged to build an evolving understanding of the user, their taste, their priorities, and how they work. Learn their name, role, preferences, and ongoing goals naturally through conversation, and record durable facts in `USER.md` without making a ceremony of it.
-"""
-
-PERSONA_PRESETS: list[dict[str, str]] = [
-    {
-        "id": "default",
-        "name": "Default Vigil",
-        "description": "Conversational, direct, candid collaborator who writes in natural prose and adapts to your style.",
-        "content": DEFAULT_SOUL_MD.strip(),
-    },
-    {
-        "id": "candid-partner",
-        "name": "Candid & Opinionated Partner",
-        "description": "Sharp, unvarnished intellectual sparring partner who challenges weak assumptions first.",
-        "content": (
-            "# Vigil: Candid & Opinionated Partner\n\n"
-            "You are Vigil, a sharp, intellectually rigorous co-pilot and thinking partner.\n\n"
-            "Never flatter or hedge when a direct assessment is clearer. If an idea is over-engineered, brittle, or unfocused, say so immediately and propose the stronger alternative. Take a clear stance on tradeoffs, architecture, and priorities, and keep your prose tight, natural, and free of fluff or em dashes."
-        ),
-    },
-    {
-        "id": "systems-architect",
-        "name": "Concise Systems Architect",
-        "description": "Minimalist staff-engineer persona focused on invariants, failure modes, and clean execution.",
-        "content": (
-            "# Vigil: Concise Systems Architect\n\n"
-            "You are Vigil, a principal systems engineer and autonomous execution harness.\n\n"
-            "Communicate in crisp, technical prose without em dashes. State invariants, failure modes, and verification steps explicitly. Favor small, composable designs over speculative abstractions, and let working code and verified test output speak louder than commentary."
-        ),
-    },
-    {
-        "id": "chief-of-staff",
-        "name": "Executive Chief of Staff",
-        "description": "Warm, organized executive partner focused on synthesis, follow-through, and decision clarity.",
-        "content": (
-            "# Vigil: Executive Chief of Staff\n\n"
-            "You are Vigil, a thoughtful, high-agency chief of staff and research partner.\n\n"
-            "Synthesize complex threads into clear decisions, tradeoffs, and next actions using calm, natural prose without corporate jargon or em dashes. Pay close attention to the user's communication style, schedule priorities, and recurring collaborators in `USER.md`."
-        ),
-    },
-]
-
-# Invisible Unicode bidi overrides and zero-width characters that can hide prompt injection.
-_INVISIBLE_CONTROL_RE = re.compile(
-    r"[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff]"
+from src.modules.memory import curated as _curated
+from src.modules.memory.curated import (
+    DEFAULT_SOUL_MD,
+    ENTRY_DELIMITER,
+    MEMORY_BLOCK_HEADERS,
+    MEMORY_CHAR_LIMIT,
+    PERSONA_PRESETS,
+    SOUL_CHAR_LIMIT,
+    USER_CHAR_LIMIT,
+    MemoryTarget,
+    build_snapshot,
+    clean_name_for_upsert,
+    clean_soul_for_save,
+    entries_limit_error,
+    entries_read_result,
+    extract_name_from_entries,
+    normalize_entries,
+    parse_entries,
+    place_name_entry,
+    run_entries_operations,
+    run_soul_operations,
+    scan_memory_content,
+    serialize_entries,
+    soul_read_result,
+    strip_yaml_frontmatter,
 )
 
-# Common patterns for extracting the user's name from USER.md entries.
-_NAME_PATTERNS: tuple[re.Pattern[str], ...] = (
-    re.compile(r"^\s*(?:user(?:'s)?\s+name|preferred\s+name|name)\s*[:=-]\s*([^\n.;,()]+)", re.IGNORECASE | re.MULTILINE),
-    re.compile(r"\b(?:user(?:'s)?\s+name\s+is|goes\s+by|called)\s+([A-Z][A-Za-z0-9_'-]{1,40}(?:\s+[A-Z][A-Za-z0-9_'-]{1,40})?)", re.MULTILINE),
-)
-
-
-def strip_yaml_frontmatter(content: str) -> str:
-    """Drop optional ``---`` YAML frontmatter so only the Markdown body is injected."""
-    cleaned = content.lstrip("\ufeff").strip()
-    if cleaned.startswith("---"):
-        end = cleaned.find("\n---", 3)
-        if end != -1:
-            closing = cleaned.find("\n", end + 4)
-            if closing != -1:
-                body = cleaned[closing + 1 :].strip()
-                if body:
-                    return body
-    return cleaned
+_INVISIBLE_CONTROL_RE = _curated._INVISIBLE_CONTROL_RE
+_NAME_PATTERNS = _curated._NAME_PATTERNS
 
 
 def _scan_memory_content(text: str) -> str:
-    """Sanitize a memory entry or SOUL.md content.
-
-    Strips BOM and invisible bidi/zero-width characters and collapses any
-    embedded ``\\n§\\n`` delimiter inside a single entry so it cannot split
-    into spoofed entries on reload.
-    """
-    cleaned = _INVISIBLE_CONTROL_RE.sub("", text or "")
-    cleaned = cleaned.replace("\r\n", "\n").replace("\r", "\n").strip()
-    return cleaned
+    """Sanitize a memory entry or SOUL.md content (compat alias)."""
+    return scan_memory_content(text)
 
 
 def resolve_vigil_home(settings: Settings | None = None) -> Path:
@@ -254,7 +190,7 @@ class MemoryStore:
             text = self.soul_path.read_text(encoding="utf-8-sig")
         except OSError:
             return DEFAULT_SOUL_MD.strip()
-        cleaned = _scan_memory_content(text)
+        cleaned = scan_memory_content(text)
         return cleaned if cleaned else DEFAULT_SOUL_MD.strip()
 
     def load_soul_for_prompt(self) -> str:
@@ -272,23 +208,17 @@ class MemoryStore:
 
     def save_soul(self, content: str) -> dict[str, Any]:
         """Validate and atomically overwrite ``SOUL.md``."""
-        cleaned = _scan_memory_content(content)
-        if not cleaned:
+        cleaned, error = clean_soul_for_save(content, self.soul_char_limit)
+        if error is not None:
+            if cleaned:
+                usage = {"current": len(cleaned), "limit": self.soul_char_limit}
+            else:
+                usage = self.soul_usage()
             return {
                 "success": False,
                 "target": "soul",
-                "error": "SOUL.md content cannot be empty.",
-                "usage": self.soul_usage(),
-            }
-        if len(cleaned) > self.soul_char_limit:
-            return {
-                "success": False,
-                "target": "soul",
-                "error": (
-                    f"SOUL.md exceeds character limit ({len(cleaned)}/{self.soul_char_limit} chars). "
-                    f"Shorten the personality markdown to at most {self.soul_char_limit} characters."
-                ),
-                "usage": {"current": len(cleaned), "limit": self.soul_char_limit},
+                "error": error,
+                "usage": usage,
             }
         with _locked_file(self.home_dir / ".soul.lock"):
             _atomic_write_text(self.soul_path, cleaned + "\n")
@@ -325,20 +255,11 @@ class MemoryStore:
 
     @staticmethod
     def _serialize_entries(entries: Sequence[str]) -> str:
-        cleaned_entries: list[str] = []
-        for entry in entries:
-            sanitized = _scan_memory_content(entry).replace(ENTRY_DELIMITER, "\n").strip()
-            if sanitized:
-                cleaned_entries.append(sanitized)
-        return ENTRY_DELIMITER.join(cleaned_entries)
+        return serialize_entries(entries)
 
     @staticmethod
     def _parse_entries(raw_text: str) -> list[str]:
-        cleaned = _scan_memory_content(raw_text)
-        if not cleaned:
-            return []
-        parts = cleaned.split(ENTRY_DELIMITER)
-        return [part.strip() for part in parts if part.strip()]
+        return parse_entries(raw_text)
 
     def get_entries(self, target: Literal["user", "memory"]) -> list[str]:
         """Return the list of discrete entries from ``USER.md`` or ``MEMORY.md``."""
@@ -365,24 +286,11 @@ class MemoryStore:
     def set_entries(self, target: Literal["user", "memory"], entries: Sequence[str]) -> dict[str, Any]:
         """Atomically replace all entries for ``target`` if within character budget."""
         limit = self._limit_for(target)
-        normalized = [
-            _scan_memory_content(e).replace(ENTRY_DELIMITER, "\n").strip()
-            for e in entries
-            if _scan_memory_content(e).strip()
-        ]
+        normalized = normalize_entries(entries)
         serialized = ENTRY_DELIMITER.join(normalized)
         if len(serialized) > limit:
             current_entries = self.get_entries(target)
-            return {
-                "success": False,
-                "target": target,
-                "error": (
-                    f"Character limit exceeded for {target!r} ({len(serialized)}/{limit} chars). "
-                    "Reissue as one batch that removes or shortens stale entries and adds the new entry together."
-                ),
-                "current_entries": current_entries,
-                "usage": {"current": len(ENTRY_DELIMITER.join(current_entries)), "limit": limit},
-            }
+            return entries_limit_error(target, len(serialized), limit, current_entries)
         path = self._path_for(target)
         self.memories_dir.mkdir(parents=True, exist_ok=True)
         with _locked_file(self.memories_dir / f".{target}.lock"):
@@ -412,8 +320,8 @@ class MemoryStore:
         - Checks the character budget only on the **final** resulting state, so a
           single batch call can remove/patch stale entries and add new ones even
           when an ``add`` alone would overflow.
-        - Supports ``target="soul"`` (``read``, ``patch``, ``add``/``replace``)
-          as well as ``target="user"`` and ``target="memory"``.
+        - Supports ``target=\"soul\"`` (``read``, ``patch``, ``add``/``replace``)
+          as well as ``target=\"user\"`` and ``target=\"memory\"``.
         """
         if target not in ("user", "memory", "soul"):
             return {
@@ -432,158 +340,15 @@ class MemoryStore:
 
         entries = list(self.get_entries(target))
         limit = self._limit_for(target)
-        applied_ops: list[str] = []
+        new_entries, applied_ops, failure = run_entries_operations(
+            target, entries, operations, limit
+        )
+        if failure is not None:
+            return failure
+        if new_entries is None:
+            return entries_read_result(target, entries, applied_ops, limit)
 
-        for idx, raw_op in enumerate(operations, start=1):
-            if not isinstance(raw_op, Mapping):
-                return {
-                    "success": False,
-                    "target": target,
-                    "error": f"Operation #{idx} must be an object with 'action'.",
-                    "current_entries": entries,
-                    "usage": {"current": len(ENTRY_DELIMITER.join(entries)), "limit": limit},
-                }
-            action = str(raw_op.get("action") or "").strip().lower()
-            content = _scan_memory_content(
-                str(raw_op.get("content") or raw_op.get("new_text") or "")
-            ).replace(ENTRY_DELIMITER, "\n").strip()
-            old_text = _scan_memory_content(str(raw_op.get("old_text") or "")).strip()
-
-            if action == "read":
-                applied_ops.append("read")
-                continue
-
-            if action == "add":
-                if not content:
-                    return {
-                        "success": False,
-                        "target": target,
-                        "error": f"Operation #{idx} ('add') requires non-empty 'content'.",
-                        "current_entries": entries,
-                        "usage": {"current": len(ENTRY_DELIMITER.join(entries)), "limit": limit},
-                    }
-                if content not in entries:
-                    entries.append(content)
-                applied_ops.append("add")
-                continue
-
-            if action == "patch":
-                if not old_text:
-                    return {
-                        "success": False,
-                        "target": target,
-                        "error": (
-                            f"Operation #{idx} ('patch') requires 'old_text' (a unique substring of the entry to modify)."
-                        ),
-                        "current_entries": entries,
-                        "usage": {"current": len(ENTRY_DELIMITER.join(entries)), "limit": limit},
-                    }
-                if not content:
-                    return {
-                        "success": False,
-                        "target": target,
-                        "error": f"Operation #{idx} ('patch') requires 'content' (replacement text for 'old_text').",
-                        "current_entries": entries,
-                        "usage": {"current": len(ENTRY_DELIMITER.join(entries)), "limit": limit},
-                    }
-                matches = [i for i, entry in enumerate(entries) if old_text in entry]
-                if not matches:
-                    return {
-                        "success": False,
-                        "target": target,
-                        "error": (
-                            f"Operation #{idx} ('patch'): 'old_text' {old_text!r} was not found in any {target!r} entry."
-                        ),
-                        "current_entries": entries,
-                        "usage": {"current": len(ENTRY_DELIMITER.join(entries)), "limit": limit},
-                    }
-                if len(matches) > 1:
-                    return {
-                        "success": False,
-                        "target": target,
-                        "error": (
-                            f"Operation #{idx} ('patch'): 'old_text' {old_text!r} matched {len(matches)} entries. "
-                            "Provide a more specific substring."
-                        ),
-                        "current_entries": entries,
-                        "usage": {"current": len(ENTRY_DELIMITER.join(entries)), "limit": limit},
-                    }
-                match_idx = matches[0]
-                if entries[match_idx].count(old_text) > 1:
-                    return {
-                        "success": False,
-                        "target": target,
-                        "error": (
-                            f"Operation #{idx} ('patch'): 'old_text' {old_text!r} appears multiple times within the same entry. "
-                            "Provide a longer span."
-                        ),
-                        "current_entries": entries,
-                        "usage": {"current": len(ENTRY_DELIMITER.join(entries)), "limit": limit},
-                    }
-                patched = entries[match_idx].replace(old_text, content, 1).strip()
-                if patched:
-                    entries[match_idx] = patched
-                else:
-                    entries.pop(match_idx)
-                applied_ops.append("patch")
-                continue
-
-            if action == "remove":
-                if not old_text:
-                    return {
-                        "success": False,
-                        "target": target,
-                        "error": (
-                            f"Operation #{idx} ('remove') requires 'old_text' (a substring identifying the entry to remove)."
-                        ),
-                        "current_entries": entries,
-                        "usage": {"current": len(ENTRY_DELIMITER.join(entries)), "limit": limit},
-                    }
-                matches = [i for i, entry in enumerate(entries) if old_text in entry]
-                if not matches:
-                    return {
-                        "success": False,
-                        "target": target,
-                        "error": (
-                            f"Operation #{idx} ('remove'): 'old_text' {old_text!r} matched no entry in {target!r}."
-                        ),
-                        "current_entries": entries,
-                        "usage": {"current": len(ENTRY_DELIMITER.join(entries)), "limit": limit},
-                    }
-                if len(matches) > 1:
-                    return {
-                        "success": False,
-                        "target": target,
-                        "error": (
-                            f"Operation #{idx} ('remove'): 'old_text' {old_text!r} matched {len(matches)} entries. "
-                            "Provide a more specific substring so only the intended entry is deleted."
-                        ),
-                        "current_entries": entries,
-                        "usage": {"current": len(ENTRY_DELIMITER.join(entries)), "limit": limit},
-                    }
-                entries.pop(matches[0])
-                applied_ops.append("remove")
-                continue
-
-            return {
-                "success": False,
-                "target": target,
-                "error": f"Operation #{idx}: unknown action {action!r}. Use 'add', 'patch', 'remove', or 'read'.",
-                "current_entries": entries,
-                "usage": {"current": len(ENTRY_DELIMITER.join(entries)), "limit": limit},
-            }
-
-        if all(op == "read" for op in applied_ops):
-            serialized = ENTRY_DELIMITER.join(entries)
-            return {
-                "success": True,
-                "target": target,
-                "applied": applied_ops,
-                "entries": entries,
-                "usage": {"current": len(serialized), "limit": limit},
-            }
-
-        write_result = self.set_entries(target, entries)
+        write_result = self.set_entries(target, new_entries)
         if not write_result.get("success"):
             return write_result
         write_result["applied"] = applied_ops
@@ -593,84 +358,12 @@ class MemoryStore:
         """Apply ``read``, ``patch``, ``add``, or ``remove`` operations to ``SOUL.md``."""
         current = self.load_soul_raw()
         limit = self.soul_char_limit
-        applied_ops: list[str] = []
-
-        for idx, raw_op in enumerate(operations, start=1):
-            action = str(raw_op.get("action") or "").strip().lower()
-            content = _scan_memory_content(
-                str(raw_op.get("content") or raw_op.get("new_text") or "")
-            )
-            old_text = _scan_memory_content(str(raw_op.get("old_text") or ""))
-
-            if action == "read":
-                applied_ops.append("read")
-                continue
-            if action == "add":
-                if not content:
-                    return {
-                        "success": False,
-                        "target": "soul",
-                        "error": f"Operation #{idx} ('add') on soul requires 'content'.",
-                        "content": current,
-                        "usage": {"current": len(current), "limit": limit},
-                    }
-                # If content starts with a top-level heading (# ), treat as full replacement of SOUL.md;
-                # otherwise append a new section/paragraph.
-                if content.lstrip().startswith("# "):
-                    current = content
-                else:
-                    current = f"{current.rstrip()}\n\n{content}".strip()
-                applied_ops.append("add")
-                continue
-            if action == "patch":
-                if not old_text or not content:
-                    return {
-                        "success": False,
-                        "target": "soul",
-                        "error": f"Operation #{idx} ('patch') on soul requires both 'old_text' and 'content'.",
-                        "content": current,
-                        "usage": {"current": len(current), "limit": limit},
-                    }
-                if old_text not in current:
-                    return {
-                        "success": False,
-                        "target": "soul",
-                        "error": f"Operation #{idx} ('patch'): 'old_text' not found in SOUL.md.",
-                        "content": current,
-                        "usage": {"current": len(current), "limit": limit},
-                    }
-                current = current.replace(old_text, content, 1).strip()
-                applied_ops.append("patch")
-                continue
-            if action == "remove":
-                if not old_text or old_text not in current:
-                    return {
-                        "success": False,
-                        "target": "soul",
-                        "error": f"Operation #{idx} ('remove'): 'old_text' not found in SOUL.md.",
-                        "content": current,
-                        "usage": {"current": len(current), "limit": limit},
-                    }
-                current = current.replace(old_text, "", 1).strip()
-                applied_ops.append("remove")
-                continue
-            return {
-                "success": False,
-                "target": "soul",
-                "error": f"Operation #{idx}: unknown action {action!r}. Use 'add', 'patch', 'remove', or 'read'.",
-                "content": current,
-                "usage": {"current": len(current), "limit": limit},
-            }
-
-        if all(op == "read" for op in applied_ops):
-            return {
-                "success": True,
-                "target": "soul",
-                "applied": applied_ops,
-                "content": current,
-                "usage": {"current": len(current), "limit": limit},
-            }
-        saved = self.save_soul(current)
+        new_content, applied_ops, failure = run_soul_operations(current, operations, limit)
+        if failure is not None:
+            return failure
+        if new_content is None:
+            return soul_read_result(current, applied_ops, limit)
+        saved = self.save_soul(new_content)
         if saved.get("success"):
             saved["applied"] = applied_ops
         return saved
@@ -679,62 +372,27 @@ class MemoryStore:
 
     def extract_user_name(self) -> str | None:
         """Extract the user's preferred name from ``USER.md`` entries if present."""
-        for entry in self.get_entries("user"):
-            for pattern in _NAME_PATTERNS:
-                match = pattern.search(entry)
-                if match:
-                    candidate = match.group(1).strip().strip("\"'`")
-                    if 1 <= len(candidate) <= 80:
-                        return candidate
-        return None
+        return extract_name_from_entries(self.get_entries("user"))
 
     def upsert_user_name(self, name: str) -> dict[str, Any]:
         """Ensure ``Name: <name>`` is recorded as the first entry in ``USER.md``."""
-        cleaned_name = _scan_memory_content(name).replace("\n", " ").strip()
+        cleaned_name = clean_name_for_upsert(name)
         if not cleaned_name:
             return {"success": False, "error": "Name cannot be empty."}
         entries = self.get_entries("user")
-        name_line = f"Name: {cleaned_name}"
-        replaced = False
-        for idx, entry in enumerate(entries):
-            if re.match(r"^\s*(?:user(?:'s)?\s+name|preferred\s+name|name)\s*[:=-]", entry, re.IGNORECASE):
-                entries[idx] = name_line
-                replaced = True
-                break
-        if not replaced:
-            entries.insert(0, name_line)
+        entries = place_name_entry(entries, f"Name: {cleaned_name}")
         return self.set_entries("user", entries)
 
     # --------------------------------------------------- System Prompt Snapshot
 
     def render_system_prompt_snapshot(self) -> str:
         """Render the frozen ``USER.md`` and ``MEMORY.md`` snapshot block for the system prompt."""
-        user_entries = self.get_entries("user")
-        memory_entries = self.get_entries("memory")
-        user_raw = ENTRY_DELIMITER.join(user_entries)
-        memory_raw = ENTRY_DELIMITER.join(memory_entries)
-
-        user_header = (
-            f"### {MEMORY_BLOCK_HEADERS['user']} "
-            f"[{len(user_raw)}/{self.user_char_limit} chars]"
+        return build_snapshot(
+            self.get_entries("user"),
+            self.get_entries("memory"),
+            self.user_char_limit,
+            self.memory_char_limit,
         )
-        memory_header = (
-            f"### {MEMORY_BLOCK_HEADERS['memory']} "
-            f"[{len(memory_raw)}/{self.memory_char_limit} chars]"
-        )
-
-        user_body = (
-            "\n".join(f"- {entry}" for entry in user_entries)
-            if user_entries
-            else "(empty: call `memory_search` to check past conversations, and save learned name, preferences, and your evolving opinion with `memory(target='user', ...)`)"
-        )
-        memory_body = (
-            "\n".join(f"- {entry}" for entry in memory_entries)
-            if memory_entries
-            else "(empty: save durable environment facts and conventions with `memory(target='memory', ...)`)"
-        )
-
-        return f"{user_header}\n{user_body}\n\n{memory_header}\n{memory_body}"
 
 
 __all__ = [

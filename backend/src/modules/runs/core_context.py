@@ -15,6 +15,11 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Sequence
+from uuid import UUID
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.config.logging import get_logger
 
 DEFAULT_BUNDLED_SKILLS: tuple[str, ...] = (
     "brainstorming",
@@ -124,11 +129,71 @@ def _format_recalled_chunks(recalled_chunks: Sequence[Mapping[str, Any]] | None)
     return "\n".join(lines) if len(lines) > 2 else ""
 
 
-def build_core_system_prompt(
+class _LegacyMemoryStoreAdapter:
+    """Async facade over the sync MemoryStore for the prompt builders."""
+
+    def __init__(self, inner: Any) -> None:
+        self._inner = inner
+
+    async def load_soul_for_prompt(self) -> str:
+        """Return the soul prompt body from the wrapped file store."""
+        return self._inner.load_soul_for_prompt()
+
+    async def get_entries(self, target: str) -> list[str]:
+        """Return user or memory entries from the wrapped file store."""
+        return self._inner.get_entries(target)
+
+    async def render_system_prompt_snapshot(self) -> str:
+        """Render the snapshot block from the wrapped file store."""
+        return self._inner.render_system_prompt_snapshot()
+
+
+async def _resolve_curated_service(
+    store: Any | None,
+    session: AsyncSession | None,
+    user_id: UUID | None,
+) -> Any:
+    """Return an async curated service for the prompt builders.
+
+    A caller-supplied service is used as is. A legacy sync MemoryStore is
+    wrapped in an async facade. Otherwise a service is built from settings:
+    SQL-backed when session and user_id are available, file-backed if not.
+    """
+    from src.modules.memory.curated import CuratedContextService
+
+    if isinstance(store, (CuratedContextService, _LegacyMemoryStoreAdapter)):
+        return store
+    if store is not None:
+        return _LegacyMemoryStoreAdapter(store)
+    from src.config.settings import get_settings
+
+    settings = get_settings()
+    backend = (getattr(settings, "CONTEXT_STORE", "file") or "file").strip().lower()
+    if backend == "sql" and session is not None and user_id is not None:
+        from src.modules.memory.sql_context import SqlContextStore
+
+        context_store = SqlContextStore(session, user_id, settings=settings)
+    else:
+        from src.modules.memory.file_context import FileContextStore
+
+        if backend == "sql":
+            # Never silent. A SQL deployment that falls back to files reads
+            # stale documents while the database holds the current ones.
+            get_logger("virgil.runs.core_context").error(
+                "CONTEXT_STORE=sql but session or user_id is missing, "
+                "curated context falls back to files for this call"
+            )
+        context_store = FileContextStore(settings=settings)
+    return CuratedContextService(context_store, settings=settings)
+
+
+async def build_core_system_prompt(
     custom_instructions: str | None = None,
     *,
     skills: Sequence[str] | None = None,
     store: Any | None = None,
+    session: AsyncSession | None = None,
+    user_id: UUID | None = None,
     recalled_chunks: Sequence[Mapping[str, Any]] | None = None,
     project_context: Mapping[str, Any] | None = None,
     include_proactivity: bool = False,
@@ -137,12 +202,15 @@ def build_core_system_prompt(
 
     Args:
         custom_instructions: Optional role/task instructions prepended before the core philosophy.
-            When omitted, loads ``SOUL.md`` from :class:`MemoryStore` (Slot #1) paired with
+            When omitted, loads ``SOUL.md`` from the curated service (Slot #1) paired with
             :data:`DEFAULT_BASE_IDENTITY`.
         skills: Optional list of active skill names to highlight.
             Defaults to :data:`DEFAULT_BUNDLED_SKILLS`.
-        store: Optional :class:`MemoryStore` instance for loading ``SOUL.md``, ``USER.md``,
-            and ``MEMORY.md``.
+        store: Optional curated service (or legacy ``MemoryStore``) for ``SOUL.md``,
+            ``USER.md``, and ``MEMORY.md``. When None, a service is built from
+            settings, SQL-backed when session and user_id are available.
+        session: Optional database session used to build the SQL-backed service.
+        user_id: Optional owner used to build the SQL-backed service.
         recalled_chunks: Optional sequence of semantic memory chunks auto-recalled for the run.
         project_context: Optional active scoped project workspace metadata.
         include_proactivity: When True (intended for scheduled background jobs only), appends
@@ -155,18 +223,19 @@ def build_core_system_prompt(
     active = list(skills) if skills is not None else list(DEFAULT_BUNDLED_SKILLS)
     soul_block = ""
     snapshot_block = ""
+    svc: Any | None = None
     if store is None:
         try:
-            from src.modules.memory.store import MemoryStore
-
-            store = MemoryStore()
+            svc = await _resolve_curated_service(None, session, user_id)
         except Exception:
-            store = None
+            svc = None
+    elif store is not None:
+        svc = await _resolve_curated_service(store, session, user_id)
 
-    if store is not None:
+    if svc is not None:
         try:
-            soul_block = store.load_soul_for_prompt().strip()
-            snapshot_block = store.render_system_prompt_snapshot().strip()
+            soul_block = (await svc.load_soul_for_prompt()).strip()
+            snapshot_block = (await svc.render_system_prompt_snapshot()).strip()
         except Exception:
             soul_block = ""
             snapshot_block = ""
@@ -198,23 +267,26 @@ def build_core_system_prompt(
     return "\n\n".join(parts)
 
 
-def compose_run_system_prompt(
+async def compose_run_system_prompt(
     base_prompt: str | None,
     *,
     store: Any | None = None,
+    session: AsyncSession | None = None,
+    user_id: UUID | None = None,
     recalled_chunks: Sequence[Mapping[str, Any]] | None = None,
     skills: Sequence[str] | None = None,
     project_context: Mapping[str, Any] | None = None,
     include_proactivity: bool = False,
 ) -> str | None:
     """Compose the runtime system prompt for a run, refreshing ``SOUL.md``, ``USER.md``, ``MEMORY.md``, and auto-recall."""
+    svc: Any | None = None
     if store is None:
         try:
-            from src.modules.memory.store import MemoryStore
-
-            store = MemoryStore()
+            svc = await _resolve_curated_service(None, session, user_id)
         except Exception:
-            store = None
+            svc = None
+    else:
+        svc = await _resolve_curated_service(store, session, user_id)
 
     raw = (base_prompt or "").strip()
     is_default_vigil_prompt = (
@@ -223,10 +295,10 @@ def compose_run_system_prompt(
         or "## Core Engineering Philosophy (Karpathy Guidelines)" in raw
     )
     if is_default_vigil_prompt:
-        return build_core_system_prompt(
+        return await build_core_system_prompt(
             None,
             skills=skills,
-            store=store,
+            store=svc,
             recalled_chunks=recalled_chunks,
             project_context=project_context,
             include_proactivity=include_proactivity,
@@ -234,13 +306,13 @@ def compose_run_system_prompt(
 
     # Custom prompt: keep verbatim, and append non-empty user/memory entries or recalled chunks.
     extra_sections: list[str] = []
-    if store is not None:
+    if svc is not None:
         try:
-            user_entries = store.get_entries("user")
-            mem_entries = store.get_entries("memory")
+            user_entries = await svc.get_entries("user")
+            mem_entries = await svc.get_entries("memory")
             if user_entries or mem_entries:
                 extra_sections.append(
-                    f"## Active Memory Snapshot (Frozen at Run Start)\n\n{store.render_system_prompt_snapshot().strip()}"
+                    f"## Active Memory Snapshot (Frozen at Run Start)\n\n{(await svc.render_system_prompt_snapshot()).strip()}"
                 )
         except Exception:
             pass
