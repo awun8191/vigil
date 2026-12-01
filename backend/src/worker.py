@@ -26,7 +26,12 @@ from src.dependencies import (
     get_llm_client,
     get_memory_service,
 )
-from src.modules.jobs.repository import JobCreateDTO, JobDTO
+from src.modules.jobs.repository import (
+    JobCreateDTO,
+    JobDTO,
+    is_job_expired,
+    parse_job_ttl,
+)
 from src.modules.jobs.service import (
     HEARTBEAT_INTERVAL_SECONDS,
     REAP_INTERVAL_SECONDS,
@@ -148,6 +153,10 @@ async def _drive_run(job: JobDTO, context: JobContext, run_id: UUID) -> None:
     run_result = None
     try:
         run_result = await service.process(run_id, observer=context.observer)
+    except Exception as exc:
+        # RunsService.process() transitions the run to terminal 'failed' and checkpoints
+        # the run_failed step before re-raising; do not wastefully retry a terminal run.
+        raise PermanentJobError(str(exc)) from exc
     finally:
         keep_browser = (
             run_result is not None and run_result.status in AWAITING_RUN_STATUSES
@@ -254,7 +263,14 @@ async def handle_triage_item(job: JobDTO, context: JobContext) -> None:
         "labels": item.labels,
         "type": "email",
     }
-    await triage.triage_item(item_id=item.id, item_data=item_data, user_id=user_id)
+    from src.integrations.llm.client import LLMProviderError
+
+    try:
+        await triage.triage_item(item_id=item.id, item_data=item_data, user_id=user_id)
+    except LLMProviderError as exc:
+        if not exc.retryable:
+            raise PermanentJobError(str(exc)) from exc
+        raise
 
 
 async def handle_index_memory(job: JobDTO, context: JobContext) -> None:
@@ -379,6 +395,93 @@ async def handle_poll_connector(job: JobDTO, context: JobContext) -> None:
                     },
                 )
             )
+
+
+async def handle_background_task(job: JobDTO, context: JobContext) -> None:
+    """Execute a queued non-blocking sandbox command and record its output on the job."""
+    payload = _payload(job)
+    command = str(payload.get("command") or "").strip()
+    if not command:
+        raise PermanentJobError("background_task payload has no command")
+
+    raw_run_id = payload.get("run_id")
+    try:
+        run_id = UUID(str(raw_run_id)) if raw_run_id else uuid4()
+    except ValueError:
+        run_id = uuid4()
+
+    _, exp = parse_job_ttl(payload)
+    requested_timeout = int(payload.get("timeout_seconds") or 120)
+    if exp is not None:
+        rem = max(1, int((exp - datetime.now(timezone.utc)).total_seconds()))
+        effective_timeout = min(requested_timeout, rem)
+    else:
+        effective_timeout = requested_timeout
+
+    executor = build_tool_executor(
+        context.session,
+        context.settings,
+        run_id,
+        sandbox=context.sandbox,
+        mcp_host=context.mcp_host,
+    )
+    try:
+        result = await executor.execute(
+            "bash",
+            {"command": command, "timeout_seconds": max(1, min(effective_timeout, 3600))},
+        )
+    finally:
+        await executor.close()
+
+    if context.session is not None:
+        await SqlRunJournal(context.session).complete_job(job.id, result)
+    else:
+        from dataclasses import replace as dc_replace
+
+        stored = JobsService._jobs.get(job.id)
+        if stored is not None:
+            JobsService._jobs[job.id] = dc_replace(
+                stored,
+                payload={**dict(stored.payload), "result": dict(result)},
+            )
+
+
+async def _handle_expired_job(job: JobDTO, context: JobContext) -> None:
+    """Transition dependent runs when a job expires after its configured TTL."""
+    payload = _payload(job)
+    raw_run_id = payload.get("run_id")
+    if not raw_run_id:
+        return
+    try:
+        run_id = UUID(str(raw_run_id))
+    except ValueError:
+        return
+
+    if context.session is None:
+        return
+
+    ttl_s = job.ttl_seconds or parse_job_ttl(payload)[0]
+    ttl_msg = f"Expired after TTL ({ttl_s}s)" if ttl_s is not None else "Expired after TTL"
+
+    if job.type == "execute_run" and payload.get("kind") == "tool_call":
+        await JobsService(session=context.session, settings=context.settings).enqueue(
+            JobCreateDTO(
+                type="resume_run",
+                payload={"run_id": str(run_id), "kind": "run"},
+            )
+        )
+        return
+
+    if job.type == "execute_run":
+        service = build_runs_service(
+            context.session,
+            context.settings,
+            run_id=run_id,
+            llm=context.llm,
+            sandbox=context.sandbox,
+            mcp_host=context.mcp_host,
+        )
+        await service._fail_run(run_id, TimeoutError(ttl_msg))
 
 
 async def handle_cleanup_sandbox(job: JobDTO, context: JobContext) -> None:
@@ -658,12 +761,109 @@ async def handle_ambient_proactivity(job: JobDTO, context: JobContext) -> None:
         except Exception:
             llm = None
 
-    await run_ambient_proactivity_pass(
-        user_id=user_id,
-        session=context.session,
-        settings=context.settings,
-        llm=llm,
-        force=bool(payload.get("force")),
+    from src.integrations.llm.client import LLMProviderError
+
+    try:
+        await run_ambient_proactivity_pass(
+            user_id=user_id,
+            session=context.session,
+            settings=context.settings,
+            llm=llm,
+            force=bool(payload.get("force")),
+        )
+    except LLMProviderError as exc:
+        if not exc.retryable:
+            raise PermanentJobError(str(exc)) from exc
+        raise
+
+
+async def handle_execute_vigil_task(job: JobDTO, context: JobContext) -> None:
+    """Execute one autonomous For Vigil task by creating and driving an isolated run."""
+    from src.modules.runs.repository import MessageCreateDTO, RunCreateDTO
+    from src.modules.runs.service import RunsService
+    from src.modules.tasks.repository import TaskUpdateDTO
+    from src.modules.tasks.service import TasksService, compute_next_run_at
+
+    payload = _payload(job)
+    raw_task_id = payload.get("task_id")
+    raw_user_id = payload.get("user_id")
+    if not raw_task_id or not raw_user_id:
+        raise PermanentJobError("execute_vigil_task payload requires task_id and user_id")
+    try:
+        task_id = UUID(str(raw_task_id))
+        user_id = UUID(str(raw_user_id))
+    except ValueError as exc:
+        raise PermanentJobError(f"invalid task/user UUID: {exc}") from exc
+
+    tasks_service = TasksService(session=context.session, settings=context.settings)
+    task = await tasks_service.get_owned_task(task_id, user_id)
+    if task is None:
+        raise PermanentJobError(f"task {task_id} not found")
+    if task.assignee != "vigil":
+        raise PermanentJobError(f"task {task_id} is not assigned to vigil")
+
+    runs_service = build_runs_service(
+        context.session,
+        context.settings,
+        llm=context.llm,
+        sandbox=context.sandbox,
+        mcp_host=context.mcp_host,
+    )
+    prompt = task.instruction or task.title
+    if task.done_criteria:
+        prompt = f"{prompt}\n\nDone criteria:\n{task.done_criteria}"
+
+    run = await runs_service.journal.create_run(RunCreateDTO())
+    if context.session is not None:
+        from src.schemas.runtime import RunModel
+
+        run_row = await context.session.get(RunModel, run.id)
+        if run_row is not None:
+            run_row.user_id = user_id
+            await context.session.flush()
+
+    await runs_service.journal.append_message(
+        MessageCreateDTO(run_id=run.id, role="user", content=prompt)
+    )
+    await tasks_service.update_task(
+        task.id,
+        user_id,
+        TaskUpdateDTO(status="in_progress", last_run_id=run.id),
+    )
+
+    try:
+        await _drive_run(job, context, run.id)
+    except Exception:
+        await tasks_service.update_task(
+            task.id,
+            user_id,
+            TaskUpdateDTO(status="failed", last_run_id=run.id),
+        )
+        raise
+
+    latest_run = await runs_service.journal.get_run(run.id)
+    if latest_run is not None and latest_run.status == "awaiting_approval":
+        next_status = "awaiting_approval"
+        next_run_at = task.next_run_at
+    elif latest_run is not None and latest_run.status == "failed":
+        next_status = "failed"
+        next_run_at = task.next_run_at
+    elif task.recurrence_rule:
+        next_status = "pending"
+        next_run_at = compute_next_run_at(task.recurrence_rule)
+    else:
+        next_status = "completed"
+        next_run_at = None
+
+    await tasks_service.update_task(
+        task.id,
+        user_id,
+        TaskUpdateDTO(
+            status=next_status,
+            last_run_id=run.id,
+            next_run_at=next_run_at,
+            clear_next_run_at=next_run_at is None,
+        ),
     )
 
 
@@ -777,6 +977,8 @@ JOB_HANDLERS: dict[str, JobHandler] = {
 EXTRA_JOB_HANDLERS: dict[str, JobHandler] = {
     "discover_mcp_tools": handle_discover_mcp_tools,
     "ambient_proactivity": handle_ambient_proactivity,
+    "background_task": handle_background_task,
+    "execute_vigil_task": handle_execute_vigil_task,
 }
 
 UNWIRED_JOB_TYPES: frozenset[str] = frozenset(
@@ -955,13 +1157,40 @@ async def process_job(
     async def _no_heartbeat() -> None:
         return None
 
+    now = datetime.now(timezone.utc)
+    if is_job_expired(job, now):
+        ttl_s = job.ttl_seconds or parse_job_ttl(job.payload)[0]
+        msg = f"Expired after TTL ({ttl_s}s)" if ttl_s is not None else "Expired after TTL"
+        log.warning("Skipping expired job", job_id=str(job.id), job_type=job.type, error=msg)
+        await _handle_expired_job(job, context)
+        await jobs_service.mark_failed(job.id, error=msg, permanent=True)
+        await commit_job_outcome(context.session, log)
+        return
+
+    _, expires_at = parse_job_ttl(job.payload)
+    expires_at = job.expires_at or expires_at
+
     try:
-        await run_with_heartbeat(
+        coro = run_with_heartbeat(
             job,
             resolve_handler(job.type, handlers),
             context,
             heartbeat or _no_heartbeat,
         )
+        if expires_at is not None:
+            remaining = max(0.01, (expires_at - now).total_seconds())
+            await asyncio.wait_for(coro, timeout=remaining)
+        else:
+            await coro
+    except TimeoutError:
+        ttl_s = job.ttl_seconds or parse_job_ttl(job.payload)[0]
+        msg = f"Expired after TTL ({ttl_s}s)" if ttl_s is not None else "Expired after TTL"
+        log.warning("Job exceeded TTL", job_id=str(job.id), job_type=job.type, error=msg)
+        await rollback_failed_job(context.session, log)
+        await _handle_expired_job(job, context)
+        await jobs_service.mark_failed(job.id, error=msg, permanent=True)
+        await commit_job_outcome(context.session, log)
+        return
     except UnknownJobTypeError as err:
         log.error("Unknown job type", job_id=str(job.id), job_type=job.type)
         await rollback_failed_job(context.session, log)
@@ -969,7 +1198,12 @@ async def process_job(
         await commit_job_outcome(context.session, log)
         return
     except PermanentJobError as err:
-        log.error("Job failed permanently", job_id=str(job.id), job_type=job.type)
+        log.error(
+            "Job failed permanently",
+            job_id=str(job.id),
+            job_type=job.type,
+            error=str(err),
+        )
         # No rollback: writes before a PermanentJobError are deliberate,
         # such as rescheduling the next widget refresh after a poison payload.
         await jobs_service.mark_failed(job.id, error=str(err), permanent=True)
@@ -1017,67 +1251,46 @@ async def sweep_due_connector_polls(
     return enqueued
 
 
-async def run_worker(
+async def _worker_slot(
+    slot_index: int,
     *,
-    stop_event: asyncio.Event | None = None,
-    install_signal_handlers: bool = True,
+    settings: Settings,
+    stop_event: asyncio.Event,
+    logger: Any,
 ) -> None:
-    """Run background job worker loop."""
-    settings = get_settings()
-    if install_signal_handlers:
-        configure_logging(log_level=settings.LOG_LEVEL, log_format=settings.LOG_FORMAT)
-    logger = get_logger("vigil.worker")
-
-    worker_id = f"worker-{os.getpid()}-{uuid4().hex[:6]}"
-    logger.info(
-        "Starting Vigil background worker",
-        worker_id=worker_id,
-        poll_interval=settings.JOB_POLL_INTERVAL_SECONDS,
-        heartbeat_interval=HEARTBEAT_INTERVAL_SECONDS,
-        reap_interval=REAP_INTERVAL_SECONDS,
-    )
-
-    if stop_event is None:
-        stop_event = asyncio.Event()
-
-    if install_signal_handlers:
-        def handle_signal(sig: int, frame: object) -> None:
-            logger.info("Shutdown signal received", signal=sig)
-            stop_event.set()
-
-        signal.signal(signal.SIGINT, handle_signal)
-        signal.signal(signal.SIGTERM, handle_signal)
-
+    """Single concurrent worker slot claiming and processing jobs safely via SKIP LOCKED."""
+    worker_id = f"worker-{os.getpid()}-s{slot_index}-{uuid4().hex[:5]}"
+    is_leader = slot_index == 0
     last_reap = 0.0
     last_idle_sweep = 0.0
     last_widget_sweep = 0.0
     last_connector_sweep = 0.0
     last_proactivity_sweep = 0.0
+    heartbeats_registered = False
 
-    # Main worker poll loop
     while not stop_event.is_set():
         now_monotonic = time.monotonic()
-        should_reap = reap_is_due(now_monotonic, last_reap)
+        should_reap = is_leader and reap_is_due(now_monotonic, last_reap)
         if should_reap:
             last_reap = now_monotonic
-        should_sweep_idle = reap_is_due(
+        should_sweep_idle = is_leader and reap_is_due(
             now_monotonic, last_idle_sweep, IDLE_SWEEP_INTERVAL_SECONDS
         )
         if should_sweep_idle:
             last_idle_sweep = now_monotonic
-        should_sweep_widgets = reap_is_due(
+        should_sweep_widgets = is_leader and reap_is_due(
             now_monotonic, last_widget_sweep, WIDGET_SWEEP_INTERVAL_SECONDS
         )
         if should_sweep_widgets:
             last_widget_sweep = now_monotonic
-        should_sweep_connectors = reap_is_due(
+        should_sweep_connectors = is_leader and reap_is_due(
             now_monotonic,
             last_connector_sweep,
             float(getattr(settings, "CONNECTOR_POLL_INTERVAL_SECONDS", CONNECTOR_SWEEP_INTERVAL_SECONDS)),
         )
         if should_sweep_connectors:
             last_connector_sweep = now_monotonic
-        should_sweep_proactivity = reap_is_due(
+        should_sweep_proactivity = is_leader and reap_is_due(
             now_monotonic,
             last_proactivity_sweep,
             float(getattr(settings, "AMBIENT_PROACTIVITY_INTERVAL_SECONDS", AMBIENT_PROACTIVITY_INTERVAL_SECONDS)),
@@ -1088,21 +1301,32 @@ async def run_worker(
         try:
             async for session in get_db_session(settings):
                 jobs_service = JobsService(session=session, settings=settings)
-                # The real model client, not the stub. Without this the loop
-                # answers from its internal fake and no provider is ever called.
                 context = JobContext(
                     settings=settings,
                     session=session,
                     llm=get_llm_client(settings=settings),
                 )
 
-                # 1. Reap stale locks on the fixed interval, not on every poll.
+                # 1. Reap stale locks and expired TTL jobs on the fixed interval.
+                if is_leader and not heartbeats_registered:
+                    from src.modules.jobs.heartbeat_tick import register_expected_heartbeats
+
+                    await register_expected_heartbeats(session)
+                    await commit_job_outcome(session, logger)
+                    heartbeats_registered = True
+
                 if should_reap:
                     reaped = await jobs_service.reap_stale(
                         stale_threshold_seconds=STALE_LOCK_THRESHOLD_SECONDS
                     )
                     if reaped > 0:
                         logger.info("Reaped stale job locks", count=reaped)
+                    expired_jobs = await jobs_service.reap_expired()
+                    if expired_jobs:
+                        logger.info("Reaped expired TTL jobs", count=len(expired_jobs))
+                        for exp_job in expired_jobs:
+                            await _handle_expired_job(exp_job, context)
+                        await commit_job_outcome(session, logger)
 
                 # 2. Enqueue the index job of every session that went idle.
                 if should_sweep_idle:
@@ -1117,8 +1341,18 @@ async def run_worker(
 
                 # 2b. Enqueue one refresh job per due widget row.
                 if should_sweep_widgets:
+                    from src.modules.jobs.heartbeat_tick import (
+                        EXPECTED_SOURCES,
+                        record_heartbeat,
+                    )
+
                     widget_jobs = await sweep_due_widget_refreshes(
                         session=session, settings=settings
+                    )
+                    await record_heartbeat(
+                        session,
+                        "widget-sweeper",
+                        EXPECTED_SOURCES["widget-sweeper"],
                     )
                     if widget_jobs:
                         logger.info(
@@ -1127,8 +1361,18 @@ async def run_worker(
 
                 # 2c. Enqueue one poll_connector job per active connector account.
                 if should_sweep_connectors:
+                    from src.modules.jobs.heartbeat_tick import (
+                        EXPECTED_SOURCES,
+                        record_heartbeat,
+                    )
+
                     connector_jobs = await sweep_due_connector_polls(
                         session=session, settings=settings
+                    )
+                    await record_heartbeat(
+                        session,
+                        "gmail-poller",
+                        EXPECTED_SOURCES["gmail-poller"],
                     )
                     if connector_jobs:
                         logger.info(
@@ -1152,6 +1396,7 @@ async def run_worker(
 
                 logger.info(
                     "Claimed job",
+                    worker_id=worker_id,
                     job_id=str(job.id),
                     job_type=job.type,
                     priority=job.priority,
@@ -1176,7 +1421,7 @@ async def run_worker(
                 )
                 break
         except Exception as exc:
-            logger.error("Worker loop exception", error=str(exc))
+            logger.error("Worker loop exception", worker_id=worker_id, error=str(exc))
 
         # Wait before next poll or until stop_event is set
         poll_sleep = min(float(settings.JOB_POLL_INTERVAL_SECONDS), 0.25)
@@ -1185,7 +1430,52 @@ async def run_worker(
         except asyncio.TimeoutError:
             pass
 
-    logger.info("Vigil background worker stopped", worker_id=worker_id)
+
+async def run_worker(
+    *,
+    stop_event: asyncio.Event | None = None,
+    install_signal_handlers: bool = True,
+) -> None:
+    """Run concurrent background job worker slots."""
+    settings = get_settings()
+    if install_signal_handlers:
+        configure_logging(log_level=settings.LOG_LEVEL, log_format=settings.LOG_FORMAT)
+    logger = get_logger("vigil.worker")
+
+    concurrency = max(1, int(getattr(settings, "WORKER_CONCURRENCY", 4) or 4))
+    logger.info(
+        "Starting Vigil background worker",
+        pid=os.getpid(),
+        concurrency=concurrency,
+        poll_interval=settings.JOB_POLL_INTERVAL_SECONDS,
+        heartbeat_interval=HEARTBEAT_INTERVAL_SECONDS,
+        reap_interval=REAP_INTERVAL_SECONDS,
+    )
+
+    if stop_event is None:
+        stop_event = asyncio.Event()
+
+    if install_signal_handlers:
+        def handle_signal(sig: int, frame: object) -> None:
+            logger.info("Shutdown signal received", signal=sig)
+            stop_event.set()
+
+        signal.signal(signal.SIGINT, handle_signal)
+        signal.signal(signal.SIGTERM, handle_signal)
+
+    await asyncio.gather(
+        *(
+            _worker_slot(
+                idx,
+                settings=settings,
+                stop_event=stop_event,
+                logger=logger,
+            )
+            for idx in range(concurrency)
+        )
+    )
+
+    logger.info("Vigil background worker stopped", pid=os.getpid())
 
 
 def main() -> None:

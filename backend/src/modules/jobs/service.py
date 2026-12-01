@@ -12,8 +12,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config.settings import Settings
 from src.modules.jobs.repository import (
+    DEFAULT_JOB_TTL_SECONDS,
     JobCreateDTO,
     JobDTO,
+    apply_job_ttl,
+    is_job_expired,
+    parse_job_ttl,
 )
 from src.schemas.system import JobModel
 
@@ -99,10 +103,12 @@ class JobsService:
         return isinstance(self.session, AsyncSession)
 
     def _to_dto(self, model: JobModel) -> JobDTO:
+        payload = dict(model.payload or {})
+        ttl_seconds, expires_at = parse_job_ttl(payload)
         return JobDTO(
             id=model.id,
             type=model.type,
-            payload=model.payload,
+            payload=payload,
             run_at=model.run_at,
             attempts=model.attempts,
             max_attempts=model.max_attempts,
@@ -114,6 +120,8 @@ class JobsService:
             updated_at=model.updated_at,
             priority=model.priority,
             heartbeat_at=model.heartbeat_at,
+            ttl_seconds=ttl_seconds,
+            expires_at=expires_at,
         )
 
     def _aging_sort_key(self) -> sa.ColumnElement:
@@ -172,13 +180,23 @@ class JobsService:
         now = self._now()
         run_at = data.run_at or now
         priority = priority_for_job_type(data.type)
+        default_ttl = int(
+            getattr(self.settings, "BACKGROUND_TASK_TTL_SECONDS", DEFAULT_JOB_TTL_SECONDS)
+            or DEFAULT_JOB_TTL_SECONDS
+        )
+        stamped_payload, resolved_ttl, resolved_exp = apply_job_ttl(
+            data.payload,
+            ttl_seconds=data.ttl_seconds,
+            default_ttl_seconds=default_ttl,
+            now=now,
+        )
 
         if self._is_db_session_active():
             try:
                 job_model = JobModel(
                     id=job_id,
                     type=data.type,
-                    payload=data.payload,
+                    payload=stamped_payload,
                     run_at=run_at,
                     attempts=0,
                     max_attempts=data.max_attempts,
@@ -199,7 +217,7 @@ class JobsService:
         job = JobDTO(
             id=job_id,
             type=data.type,
-            payload=data.payload,
+            payload=stamped_payload,
             run_at=run_at,
             attempts=0,
             max_attempts=data.max_attempts,
@@ -211,6 +229,8 @@ class JobsService:
             updated_at=now,
             priority=priority,
             heartbeat_at=None,
+            ttl_seconds=resolved_ttl,
+            expires_at=resolved_exp,
         )
         self._jobs[job_id] = job
         return job
@@ -246,7 +266,9 @@ class JobsService:
         candidates = [
             job
             for job in self._jobs.values()
-            if job.status == "pending" and _as_utc(job.run_at) <= now
+            if job.status == "pending"
+            and _as_utc(job.run_at) <= now
+            and not is_job_expired(job, now)
         ]
         if not candidates:
             return None
@@ -461,6 +483,137 @@ class JobsService:
     ) -> int:
         """Alias for worker compatibility."""
         return await self.reap_stale(stale_threshold_seconds=timeout_seconds)
+
+    async def reap_expired(self) -> list[JobDTO]:
+        """Mark pending or locked jobs whose TTL ``expires_at`` has elapsed as failed."""
+        now = self._now()
+        expired_jobs: list[JobDTO] = []
+
+        if self._is_db_session_active():
+            try:
+                stmt = select(JobModel).where(JobModel.status.in_(("pending", "locked")))
+                rows = (await self.session.execute(stmt)).scalars().all()
+                for model in rows:
+                    dto = self._to_dto(model)
+                    if not is_job_expired(dto, now):
+                        continue
+                    ttl_label = f"{dto.ttl_seconds}s" if dto.ttl_seconds is not None else "configured"
+                    model.status = "failed"
+                    model.locked_by = None
+                    model.locked_at = None
+                    model.heartbeat_at = None
+                    model.last_error = f"Expired after TTL ({ttl_label})"
+                    model.updated_at = now
+                    expired_jobs.append(self._to_dto(model))
+                if expired_jobs:
+                    await self.session.commit()
+                return expired_jobs
+            except Exception:
+                try:
+                    await self.session.rollback()
+                except Exception:
+                    pass
+
+        for job_id, job in list(self._jobs.items()):
+            if job.status not in ("pending", "locked") or not is_job_expired(job, now):
+                continue
+            ttl_label = f"{job.ttl_seconds}s" if job.ttl_seconds is not None else "configured"
+            updated = replace(
+                job,
+                status="failed",
+                locked_by=None,
+                locked_at=None,
+                heartbeat_at=None,
+                last_error=f"Expired after TTL ({ttl_label})",
+                updated_at=now,
+            )
+            self._jobs[job_id] = updated
+            expired_jobs.append(updated)
+        return expired_jobs
+
+    async def list_jobs(
+        self,
+        *,
+        status: str | None = None,
+        job_type: str | None = None,
+        run_id: UUID | None = None,
+        limit: int = 50,
+    ) -> list[JobDTO]:
+        """List recent jobs for monitoring, filtered by optional status, type, or run_id."""
+        safe_limit = max(1, min(int(limit), 200))
+        if self._is_db_session_active():
+            try:
+                stmt = select(JobModel)
+                if status:
+                    stmt = stmt.where(JobModel.status == status)
+                if job_type:
+                    stmt = stmt.where(JobModel.type == job_type)
+                if run_id is not None:
+                    stmt = stmt.where(JobModel.payload["run_id"].astext == str(run_id))
+                stmt = stmt.order_by(JobModel.created_at.desc()).limit(safe_limit)
+                rows = (await self.session.execute(stmt)).scalars().all()
+                return [self._to_dto(row) for row in rows]
+            except Exception:
+                try:
+                    await self.session.rollback()
+                except Exception:
+                    pass
+
+        items = list(self._jobs.values())
+        if status:
+            items = [j for j in items if j.status == status]
+        if job_type:
+            items = [j for j in items if j.type == job_type]
+        if run_id is not None:
+            rid = str(run_id)
+            items = [
+                j
+                for j in items
+                if j.payload.get("run_id") == rid or j.payload.get("parent_run_id") == rid
+            ]
+        items.sort(key=lambda j: _as_utc(j.created_at), reverse=True)
+        return items[:safe_limit]
+
+    async def cancel_job(self, job_id: UUID, *, reason: str = "Cancelled by user") -> JobDTO | None:
+        """Cancel a pending or locked job by marking it permanently failed."""
+        now = self._now()
+        if self._is_db_session_active():
+            try:
+                stmt = select(JobModel).where(JobModel.id == job_id)
+                model = (await self.session.execute(stmt)).scalar_one_or_none()
+                if model is None:
+                    return None
+                if model.status in ("pending", "locked"):
+                    model.status = "failed"
+                    model.locked_by = None
+                    model.locked_at = None
+                    model.heartbeat_at = None
+                    model.last_error = reason
+                    model.updated_at = now
+                    await self.session.commit()
+                return self._to_dto(model)
+            except Exception:
+                try:
+                    await self.session.rollback()
+                except Exception:
+                    pass
+
+        job = self._jobs.get(job_id)
+        if job is None:
+            return None
+        if job.status in ("pending", "locked"):
+            updated = replace(
+                job,
+                status="failed",
+                locked_by=None,
+                locked_at=None,
+                heartbeat_at=None,
+                last_error=reason,
+                updated_at=now,
+            )
+            self._jobs[job_id] = updated
+            return updated
+        return job
 
     async def get_by_id(self, job_id: UUID) -> JobDTO | None:
         if self._is_db_session_active():

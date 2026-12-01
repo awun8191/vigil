@@ -17,13 +17,14 @@ from sqlalchemy import (
     UniqueConstraint,
     func,
 )
-from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.dialects.postgresql import ENUM, JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from src.schemas.base import Base
 
 if TYPE_CHECKING:
     from src.schemas.identity import UserModel
     from src.schemas.triage import CardModel, TriageDecisionModel
+    from src.schemas.vault import VaultSecretModel
 
 
 class ConnectedAccountModel(Base):
@@ -148,6 +149,31 @@ class ConnectorItemModel(Base):
         index=True,
     )
     external_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    item_type: Mapped[str] = mapped_column(
+        ENUM(
+            "email",
+            "calendar_event",
+            "issue",
+            "message",
+            "generic",
+            name="connector_item_type",
+            create_type=False,
+        ),
+        nullable=False,
+        default="email",
+        server_default=sa.text("'email'::connector_item_type"),
+    )
+    title: Mapped[str | None] = mapped_column(Text, nullable=True)
+    occurred_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
+    item_metadata: Mapped[dict[str, Any]] = mapped_column(
+        "metadata",
+        JSONB,
+        nullable=False,
+        default=dict,
+        server_default=sa.text("'{}'::jsonb"),
+    )
     thread_id: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
     sender: Mapped[str] = mapped_column(String(255), nullable=False)
     recipients: Mapped[list[str]] = mapped_column(
@@ -234,17 +260,35 @@ class ConnectorSyncStateModel(Base):
 
 
 class MCPServerModel(Base):
-    """Third party MCP server attached by a user over stdio or SSE."""
+    """Third party MCP server attached by a user over stdio, SSE, or streamable HTTP."""
 
     __tablename__ = "mcp_servers"
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
     )
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
     name: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
     transport: Mapped[str] = mapped_column(String(16), nullable=False)
     command: Mapped[str | None] = mapped_column(Text, nullable=True)
     url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    tool_loading_mode: Mapped[str] = mapped_column(
+        ENUM("eager", "on_demand", name="mcp_tool_loading_mode", create_type=False),
+        nullable=False,
+        default="eager",
+        server_default=sa.text("'eager'::mcp_tool_loading_mode"),
+    )
+    vault_secret_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("vault_secrets.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     enabled: Mapped[bool] = mapped_column(
         Boolean,
         nullable=False,
@@ -271,5 +315,12 @@ class MCPServerModel(Base):
     )
 
     __table_args__ = (
-        CheckConstraint("transport IN ('stdio', 'sse')", name="transport"),
+        CheckConstraint(
+            "transport IN ('stdio', 'sse', 'streamable_http')", name="transport"
+        ),
     )
+
+    user: Mapped[UserModel | None] = relationship(
+        "UserModel", back_populates="mcp_servers"
+    )
+    vault_secret: Mapped[VaultSecretModel | None] = relationship("VaultSecretModel")

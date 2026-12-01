@@ -22,11 +22,16 @@ import type {
   RunCancelResponse,
   RunCreateRequest,
   RunMessageResponse,
+  RunSteerRequest,
+  RunSteerResponse,
   RunStep,
   RunUploadResponse,
+  SubagentRun,
   SkillResponse,
   SyncTrigger,
   SystemLimits,
+  QueueStats,
+  JobItem,
   UserSettings,
   UserSettingsUpdateRequest,
   VaultSecretDTO,
@@ -36,6 +41,10 @@ import type {
   MemoryChunk,
   MemoryChunkListResponse,
   MemorySearchResponse,
+  TaskCreateRequest,
+  TaskItem,
+  TaskUpdateRequest,
+  TodayResponse,
   Widget,
 } from '@/types';
 
@@ -242,7 +251,37 @@ const userSettings: UserSettings = {
   preferred_model_tier: 'balanced',
   default_browser_driver: 'auto',
   disabled_browser_drivers: [],
+  sandbox_internet_enabled: false,
+  main_agent_max_iterations: 40,
+  subagent_max_iterations: 15,
+  background_task_ttl_seconds: 1800,
+  subagent_ttl_seconds: 900,
+  main_agent_reasoning_effort: 'medium',
+  subagent_reasoning_effort: 'medium',
+  preferred_model_provider: 'meta',
+  preferred_model_id: 'muse-spark-1.3-contributor',
 };
+
+let mockJobs: JobItem[] = [
+  {
+    id: 'job-bg-1',
+    type: 'background_task',
+    payload: { label: 'Build workspace bundle', command: 'npm run build' },
+    run_at: new Date().toISOString(),
+    attempts: 1,
+    max_attempts: 1,
+    status: 'completed',
+    locked_by: null,
+    locked_at: null,
+    last_error: null,
+    created_at: new Date(Date.now() - 120_000).toISOString(),
+    updated_at: new Date(Date.now() - 60_000).toISOString(),
+    priority: 0,
+    heartbeat_at: null,
+    ttl_seconds: 1800,
+    expires_at: new Date(Date.now() + 1680_000).toISOString(),
+  },
+];
 
 const limits: SystemLimits = {
   max_steps_per_run: 40,
@@ -732,6 +771,34 @@ export const mockApi: VigilApi = {
     });
   },
 
+  steerRun(runId: string, body: RunSteerRequest): Promise<RunSteerResponse> {
+    const entry = runs.get(runId);
+    if (!entry) return Promise.reject(new Error('Run not found'));
+    return later({
+      id: `steer-${Date.now()}`,
+      run_id: runId,
+      source: 'user',
+      priority: body.priority ?? 'next_step',
+      instruction: body.instruction,
+      created_at: new Date().toISOString(),
+    });
+  },
+
+  listSessionSubagents(): Promise<SubagentRun[]> {
+    return later([]);
+  },
+
+  viewSubagentRun(runId: string): Promise<SubagentRun> {
+    return Promise.reject(new Error(`Subagent run ${runId} not found`));
+  },
+
+  openSubagentStream(_sessionId: string, { handlers }) {
+    handlers.onStateChange?.('open');
+    return () => {
+      handlers.onStateChange?.('closed');
+    };
+  },
+
   openRunStream(runId, { sinceStep = 0, handlers }) {
     const entry = runs.get(runId);
     if (!entry) {
@@ -905,8 +972,335 @@ export const mockApi: VigilApi = {
     return later({ ...settings });
   },
 
+  getModelCatalog() {
+    return later({
+      active_provider: settings.preferred_model_provider || 'meta',
+      active_model_id: settings.preferred_model_id || 'muse-spark-1.3-contributor',
+      seeded_from_db: true,
+      providers: [
+        {
+          slug: 'meta',
+          display_name: 'Meta AI',
+          default_base_url: 'https://api.meta.ai/v1',
+          vault_key: 'META_API_KEY',
+          key_aliases: [],
+          hint: 'API key from api.meta.ai',
+          supports_public_access: false,
+          has_key: true,
+          key_source: 'env',
+          default_model_id: 'muse-spark-1.3',
+          models: [
+            {
+              id: 'muse-wonder-1.0',
+              display_name: 'Muse Wonder 1.0',
+              tier: 'reasoning',
+              vision: true,
+              free: false,
+              context_window: 1048576,
+              prompt_micros_per_mtok: null,
+              completion_micros_per_mtok: null,
+              notes: 'Meta flagship frontier SWE & agentic model',
+              source: 'catalog',
+            },
+            {
+              id: 'muse-spark-1.3',
+              display_name: 'Muse Spark 1.3',
+              tier: 'reasoning',
+              vision: true,
+              free: false,
+              context_window: 1048576,
+              prompt_micros_per_mtok: null,
+              completion_micros_per_mtok: null,
+              notes: 'Multimodal reasoning & agentic model',
+              source: 'catalog',
+            },
+            {
+              id: 'muse-spark-1.3-contributor',
+              display_name: 'Muse Spark 1.3 (Contributor)',
+              tier: 'reasoning',
+              vision: true,
+              free: false,
+              context_window: 1048576,
+              prompt_micros_per_mtok: null,
+              completion_micros_per_mtok: null,
+              notes: 'Discounted contributor tier',
+              source: 'catalog',
+            },
+            {
+              id: 'muse-ember-1.0',
+              display_name: 'Muse Ember 1.0',
+              tier: 'fast',
+              vision: true,
+              free: false,
+              context_window: 1048576,
+              prompt_micros_per_mtok: null,
+              completion_micros_per_mtok: null,
+              notes: 'Fast model for sub-agents & high-volume tool calls',
+              source: 'catalog',
+            },
+          ],
+        },
+        {
+          slug: 'xiaomi',
+          display_name: 'Xiaomi MiMo',
+          default_base_url: 'https://api.xiaomimimo.com/v1',
+          vault_key: 'XIAOMI_API_KEY',
+          key_aliases: [],
+          hint: 'API key from platform.xiaomimimo.com',
+          supports_public_access: false,
+          has_key: false,
+          key_source: 'missing',
+          default_model_id: 'mimo-v2.6-pro',
+          models: [
+            {
+              id: 'mimo-v2.6-pro',
+              display_name: 'MiMo v2.6 Pro',
+              tier: 'reasoning',
+              vision: true,
+              free: false,
+              context_window: 1048576,
+              prompt_micros_per_mtok: 435000,
+              completion_micros_per_mtok: 870000,
+              notes: 'Full-modal understanding & deep thinking',
+              source: 'catalog',
+            },
+            {
+              id: 'mimo-v2.6-flash',
+              display_name: 'MiMo v2.6 Flash',
+              tier: 'fast',
+              vision: true,
+              free: false,
+              context_window: 1048576,
+              prompt_micros_per_mtok: 140000,
+              completion_micros_per_mtok: 280000,
+              notes: 'Fast full-modal Xiaomi MiMo 2.6 Flash',
+              source: 'catalog',
+            },
+            {
+              id: 'mimo-v2.6-pro-ultraspeed',
+              display_name: 'MiMo v2.6 Pro UltraSpeed',
+              tier: 'reasoning',
+              vision: true,
+              free: false,
+              context_window: 1048576,
+              prompt_micros_per_mtok: 4350000,
+              completion_micros_per_mtok: 8700000,
+              notes: 'High-speed flagship variant',
+              source: 'catalog',
+            },
+          ],
+        },
+        {
+          slug: 'google',
+          display_name: 'Google Gemini',
+          default_base_url: 'https://generativelanguage.googleapis.com/v1beta/openai',
+          vault_key: 'GEMINI_API_KEY',
+          key_aliases: ['GOOGLE_API_KEY'],
+          hint: 'Create a Gemini API key at aistudio.google.com/apikey',
+          supports_public_access: false,
+          has_key: false,
+          key_source: 'missing',
+          default_model_id: 'gemini-4-argon',
+          models: [
+            {
+              id: 'gemini-4-carbon',
+              display_name: 'Gemini 4 Carbon',
+              tier: 'reasoning',
+              vision: true,
+              free: false,
+              context_window: 1048576,
+              prompt_micros_per_mtok: null,
+              completion_micros_per_mtok: null,
+              notes: 'Google flagship frontier SWE & deep research model',
+              source: 'catalog',
+            },
+            {
+              id: 'gemini-4-argon',
+              display_name: 'Gemini 4 Argon',
+              tier: 'reasoning',
+              vision: true,
+              free: false,
+              context_window: 1048576,
+              prompt_micros_per_mtok: null,
+              completion_micros_per_mtok: null,
+              notes: 'Generally available deep multi-step reasoning model',
+              source: 'catalog',
+            },
+            {
+              id: 'gemini-4-neon',
+              display_name: 'Gemini 4 Neon',
+              tier: 'reasoning',
+              vision: true,
+              free: false,
+              context_window: 1048576,
+              prompt_micros_per_mtok: null,
+              completion_micros_per_mtok: null,
+              notes: 'Balanced frontier reasoning',
+              source: 'catalog',
+            },
+            {
+              id: 'gemini-4-hydrogen',
+              display_name: 'Gemini 4 Hydrogen',
+              tier: 'fast',
+              vision: true,
+              free: false,
+              context_window: 1048576,
+              prompt_micros_per_mtok: null,
+              completion_micros_per_mtok: null,
+              notes: 'Efficient fast agentic & coding model',
+              source: 'catalog',
+            },
+            {
+              id: 'gemini-3.8-flash',
+              display_name: 'Gemini 3.8 Flash',
+              tier: 'fast',
+              vision: true,
+              free: false,
+              context_window: 1048576,
+              prompt_micros_per_mtok: null,
+              completion_micros_per_mtok: null,
+              notes: 'High-speed GA reasoning & multimodal model',
+              source: 'catalog',
+            },
+          ],
+        },
+        {
+          slug: 'openrouter',
+          display_name: 'OpenRouter',
+          default_base_url: 'https://openrouter.ai/api/v1',
+          vault_key: 'OPENROUTER_API_KEY',
+          key_aliases: [],
+          hint: 'Create a key at openrouter.ai/keys',
+          supports_public_access: false,
+          has_key: false,
+          key_source: 'missing',
+          default_model_id: 'anthropic/claude-sonnet-5.5',
+          models: [
+            {
+              id: 'anthropic/claude-sonnet-5.5',
+              display_name: 'Anthropic: Claude Sonnet 5.5',
+              tier: 'reasoning',
+              vision: true,
+              free: false,
+              context_window: 1000000,
+              prompt_micros_per_mtok: null,
+              completion_micros_per_mtok: null,
+              notes: '',
+              source: 'live',
+            },
+            {
+              id: 'openai/gpt-6.2-astra-pro',
+              display_name: 'OpenAI: GPT-6.2 Astra Pro',
+              tier: 'reasoning',
+              vision: true,
+              free: false,
+              context_window: 1050000,
+              prompt_micros_per_mtok: null,
+              completion_micros_per_mtok: null,
+              notes: '',
+              source: 'live',
+            },
+            {
+              id: 'google/gemini-4-neon',
+              display_name: 'Google: Gemini 4 Neon',
+              tier: 'reasoning',
+              vision: true,
+              free: false,
+              context_window: 1048576,
+              prompt_micros_per_mtok: null,
+              completion_micros_per_mtok: null,
+              notes: '',
+              source: 'live',
+            },
+          ],
+        },
+        {
+          slug: 'opencode',
+          display_name: 'OpenCode Zen',
+          default_base_url: 'https://opencode.ai/zen/v1',
+          vault_key: 'OPENCODE_API_KEY',
+          key_aliases: [],
+          hint: 'API key from opencode.ai/auth (free models work via public access)',
+          supports_public_access: true,
+          has_key: false,
+          key_source: 'public',
+          default_model_id: 'big-pickle',
+          models: [
+            {
+              id: 'big-pickle',
+              display_name: 'Big Pickle',
+              tier: 'reasoning',
+              vision: false,
+              free: true,
+              context_window: null,
+              prompt_micros_per_mtok: 0,
+              completion_micros_per_mtok: 0,
+              notes: '',
+              source: 'live',
+            },
+            {
+              id: 'mimo-v2.6-flash-free',
+              display_name: 'MiMo-V2.6-Flash Free',
+              tier: 'fast',
+              vision: false,
+              free: true,
+              context_window: null,
+              prompt_micros_per_mtok: 0,
+              completion_micros_per_mtok: 0,
+              notes: '',
+              source: 'live',
+            },
+            {
+              id: 'deepseek-v4.1-flash-free',
+              display_name: 'DeepSeek V4.1 Flash Free',
+              tier: 'fast',
+              vision: false,
+              free: true,
+              context_window: null,
+              prompt_micros_per_mtok: 0,
+              completion_micros_per_mtok: 0,
+              notes: '',
+              source: 'live',
+            },
+          ],
+        },
+      ],
+    });
+  },
+
   getLimits() {
     return later(limits);
+  },
+
+  getQueueStats() {
+    const counts: QueueStats = {
+      pending: mockJobs.filter((j) => j.status === 'pending').length,
+      locked: mockJobs.filter((j) => j.status === 'locked').length,
+      completed: mockJobs.filter((j) => j.status === 'completed').length,
+      failed: mockJobs.filter((j) => j.status === 'failed').length,
+      total: mockJobs.length,
+    };
+    return later(counts);
+  },
+
+  listJobs(params) {
+    let items = [...mockJobs];
+    if (params?.status) items = items.filter((j) => j.status === params.status);
+    if (params?.type) items = items.filter((j) => j.type === params.type);
+    return later(items.slice(0, params?.limit ?? 50));
+  },
+
+  cancelJob(jobId) {
+    mockJobs = mockJobs.map((j) =>
+      j.id === jobId && (j.status === 'pending' || j.status === 'locked')
+        ? { ...j, status: 'failed', last_error: 'Cancelled by user' }
+        : j,
+    );
+    const hit = mockJobs.find((j) => j.id === jobId);
+    if (!hit) {
+      return Promise.reject(new Error(`Job ${jobId} not found`));
+    }
+    return later({ ...hit });
   },
 
   listConnectors() {
@@ -1225,8 +1619,112 @@ export const mockApi: VigilApi = {
     mockProjects = mockProjects.filter((p) => p.id !== projectId);
     return later(undefined);
   },
+
+  listTasks(params) {
+    let items = [...mockTasks];
+    if (params?.assignee) items = items.filter((t) => t.assignee === params.assignee);
+    if (params?.status) items = items.filter((t) => t.status === params.status);
+    return later(items);
+  },
+
+  getToday() {
+    const forYou = mockTasks.filter((t) => t.assignee === 'user' && t.status !== 'completed');
+    const forVigil = mockTasks.filter((t) => t.assignee === 'vigil');
+    const blockers = mockTasks.filter(
+      (t) => t.status === 'awaiting_approval' || t.status === 'failed',
+    );
+    const response: TodayResponse = {
+      generated_at: new Date().toISOString(),
+      for_you: {
+        status: 'ok',
+        items: forYou as unknown as Record<string, unknown>[],
+        meta: { calendar_status: 'unconfigured', calendar_events: [], total_open: forYou.length },
+        error: null,
+      },
+      for_vigil: {
+        status: 'ok',
+        items: forVigil as unknown as Record<string, unknown>[],
+        meta: { heartbeats: [], active_count: forVigil.filter((t) => t.status === 'pending').length },
+        error: null,
+      },
+      blockers: {
+        status: 'ok',
+        items: blockers as unknown as Record<string, unknown>[],
+        meta: { count: blockers.length },
+        error: null,
+      },
+      recommended_move: null,
+      recommended_move_status: 'unconfigured',
+    };
+    return later(response);
+  },
+
+  createTask(body: TaskCreateRequest) {
+    const now = new Date().toISOString();
+    const created: TaskItem = {
+      id: `task-${Date.now()}`,
+      user_id: 'u-1',
+      assignee: body.assignee ?? 'user',
+      title: body.title,
+      notes: body.notes ?? null,
+      status: body.status ?? 'pending',
+      due_at: body.due_at ?? null,
+      scheduled_at: body.scheduled_at ?? null,
+      recurrence_rule: body.recurrence_rule ?? null,
+      instruction: body.instruction ?? null,
+      done_criteria: body.done_criteria ?? null,
+      approval_policy: body.approval_policy ?? 'require_approval',
+      last_run_id: null,
+      next_run_at: body.scheduled_at ?? null,
+      created_at: now,
+      updated_at: now,
+    };
+    mockTasks = [created, ...mockTasks];
+    return later(created);
+  },
+
+  updateTask(taskId: string, body: TaskUpdateRequest) {
+    let updated: TaskItem | null = null;
+    mockTasks = mockTasks.map((t) => {
+      if (t.id !== taskId) return t;
+      updated = {
+        ...t,
+        title: body.title ?? t.title,
+        notes: body.notes !== undefined ? body.notes : t.notes,
+        assignee: body.assignee ?? t.assignee,
+        status: body.status ?? t.status,
+        due_at: body.due_at !== undefined ? body.due_at : t.due_at,
+        scheduled_at: body.scheduled_at !== undefined ? body.scheduled_at : t.scheduled_at,
+        recurrence_rule: body.recurrence_rule !== undefined ? body.recurrence_rule : t.recurrence_rule,
+        instruction: body.instruction !== undefined ? body.instruction : t.instruction,
+        done_criteria: body.done_criteria !== undefined ? body.done_criteria : t.done_criteria,
+        approval_policy: body.approval_policy ?? t.approval_policy,
+        updated_at: new Date().toISOString(),
+      };
+      return updated;
+    });
+    if (!updated) return Promise.reject(new Error(`Task ${taskId} not found`));
+    return later(updated);
+  },
+
+  deleteTask(taskId: string) {
+    mockTasks = mockTasks.filter((t) => t.id !== taskId);
+    return later(undefined);
+  },
+
+  runTaskNow(taskId: string) {
+    let updated: TaskItem | null = null;
+    mockTasks = mockTasks.map((t) => {
+      if (t.id !== taskId) return t;
+      updated = { ...t, status: 'in_progress', updated_at: new Date().toISOString() };
+      return updated;
+    });
+    if (!updated) return Promise.reject(new Error(`Task ${taskId} not found`));
+    return later(updated);
+  },
 };
 
+let mockTasks: TaskItem[] = [];
 let mockProjects: Project[] = [];
 
 function mockProvider(key: string): string {

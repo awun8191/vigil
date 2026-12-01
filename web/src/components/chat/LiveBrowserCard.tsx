@@ -1,19 +1,14 @@
 import { useEffect, useState } from 'react';
 import {
   AlertCircle,
-  ChevronLeft,
-  ChevronRight,
-  ExternalLink,
   Eye,
   Globe,
   Hand,
   Lock,
   Maximize2,
-  Minimize2,
   MousePointerClick,
-  RotateCw,
-  X,
 } from 'lucide-react';
+import { DocumentModal } from '@/components/ui/DocumentModal';
 import { api } from '@/lib/api';
 import type { Artifact, RunStepEvent } from '@/types';
 
@@ -315,20 +310,6 @@ export function LiveBrowserCard({
   const showLive = Boolean(live && !expired && inlineLiveUrl && !selectedStep);
   const canTakeControl = Boolean(live && !expired && interactiveUrl);
 
-  useEffect(() => {
-    if (!expanded) return undefined;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setExpanded(false);
-    };
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.body.style.overflow = previousOverflow;
-      document.removeEventListener('keydown', onKeyDown);
-    };
-  }, [expanded]);
-
   const host = hostOf(preview.url);
   const canExpand = Boolean(expandedLiveUrl || screenshotUrl || preview.error);
   const statusLabel =
@@ -345,21 +326,8 @@ export function LiveBrowserCard({
   return (
     <>
       <div className="hark-card my-2.5 w-full max-w-[620px] overflow-hidden rounded-[24px]">
-        {/* Kite 00f Minimal Pop-up Browser Chrome: < > ↻ | Pill URL | Full screen */}
         <div className="flex h-12 items-center justify-between gap-2.5 border-b border-[var(--border)] bg-[var(--surface-solid)] px-3.5">
-          <div className="flex shrink-0 items-center gap-0.5 text-[var(--text-muted)]">
-            <span className="flex h-7 w-7 items-center justify-center rounded-full">
-              <ChevronLeft size={14} strokeWidth={1.75} />
-            </span>
-            <span className="flex h-7 w-7 items-center justify-center rounded-full opacity-40">
-              <ChevronRight size={14} strokeWidth={1.75} />
-            </span>
-            <span className="flex h-7 w-7 items-center justify-center rounded-full">
-              <RotateCw size={12} strokeWidth={1.75} />
-            </span>
-          </div>
-
-          <div className="flex h-8 min-w-0 max-w-sm flex-1 items-center justify-center gap-1.5 rounded-full bg-[var(--panel-inset-strong)] px-3.5">
+          <div className="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-full bg-[var(--panel-inset-strong)] px-3.5">
             <Lock size={11} className="shrink-0 text-[var(--text-muted)]" />
             <span className="truncate text-[12px] font-medium text-[var(--text)]">
               {preview.url ? preview.url.replace(/^https?:\/\//i, '') : host || 'about:blank'}
@@ -439,9 +407,9 @@ export function LiveBrowserCard({
             </div>
           )}
 
-          {canExpand && preview.status === 'running' ? (
+          {(preview.status === 'running' || preview.status === 'error') && canExpand ? (
             <div className="absolute bottom-3 right-3">
-              <StatusPill status={preview.status} label={statusLabel} />
+              <StatusPill status={preview.status} label={preview.status === 'error' ? 'Error' : statusLabel} />
             </div>
           ) : null}
         </div>
@@ -473,101 +441,57 @@ export function LiveBrowserCard({
         ) : null}
       </div>
 
-      {expanded ? (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={`Browser preview: ${preview.url}`}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-3 backdrop-blur-md sm:p-6"
-          onClick={() => setExpanded(false)}
-        >
-          <div
-            className="hark-card flex h-[min(90dvh,900px)] w-full max-w-6xl flex-col overflow-hidden rounded-[26px]"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--surface-solid)] px-4">
-              <div className="flex min-w-0 max-w-lg flex-1 items-center gap-2 rounded-full bg-[var(--panel-inset-strong)] px-3.5 py-1.5">
-                <Lock size={12} className="shrink-0 text-[var(--text-muted)]" />
-                <span className="truncate text-[12.5px] font-medium text-[var(--text)]">
-                  {preview.url ? preview.url.replace(/^https?:\/\//i, '') : host}
-                </span>
-              </div>
-              <div className="flex shrink-0 items-center gap-1.5">
-                {canTakeControl ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedStepId(null);
-                      setTakeControl((v) => !v);
-                    }}
-                    className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3 text-[11.5px] font-semibold transition-colors ${
-                      takeControl
-                        ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-ink)]'
-                        : 'bg-[var(--panel-inset-strong)] text-[var(--text-muted)] hover:text-[var(--text)]'
-                    }`}
-                  >
-                    {takeControl ? <Hand size={12} /> : <Eye size={12} />}
-                    {takeControl ? 'Interactive Control' : 'Take Control'}
-                  </button>
-                ) : null}
-                {expandedLiveUrl ? (
-                  <a
-                    href={expandedLiveUrl}
-                    target="_blank"
-                    rel="noreferrer noopener"
-                    aria-label="Open browser view in a new tab"
-                    title="Open in new tab"
-                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--panel-inset-strong)] text-[var(--text-muted)] transition-colors hover:text-[var(--text)]"
-                  >
-                    <ExternalLink size={14} strokeWidth={1.7} />
-                  </a>
-                ) : null}
-                <button
-                  type="button"
-                  onClick={() => setExpanded(false)}
-                  className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-[var(--panel-inset-strong)] px-3.5 text-[12px] font-medium text-[var(--text)] transition-colors hover:bg-[var(--card-hover)]"
-                >
-                  <Minimize2 size={12} strokeWidth={1.75} />
-                  <span>Exit full screen</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setExpanded(false)}
-                  aria-label="Close browser preview"
-                  className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[var(--panel-inset-strong)] text-[var(--text-muted)] transition-colors hover:text-[var(--text)]"
-                >
-                  <X size={15} strokeWidth={1.75} />
-                </button>
-              </div>
+      <DocumentModal
+        open={expanded}
+        onClose={() => setExpanded(false)}
+        ariaLabel={`Browser preview: ${preview.url}`}
+        title={preview.url ? preview.url.replace(/^https?:\/\//i, '') : host}
+        maxWidthClass="max-w-6xl"
+        action={
+          canTakeControl ? (
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedStepId(null);
+                setTakeControl((v) => !v);
+              }}
+              className={`inline-flex h-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-4 text-[13px] font-semibold shadow-sm transition-transform active:scale-95 ${
+                takeControl
+                  ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-ink)]'
+                  : 'chrome-pill text-white'
+              }`}
+            >
+              {takeControl ? <Hand size={14} /> : <Eye size={14} />}
+              {takeControl ? 'Interactive' : 'Take Control'}
+            </button>
+          ) : undefined
+        }
+      >
+        <div className="hark-card flex min-h-0 flex-1 flex-col overflow-hidden rounded-[24px] bg-[var(--surface-solid)]">
+          {!expired && expandedLiveUrl && !selectedStep ? (
+            <iframe
+              src={expandedLiveUrl}
+              title={`Browser preview: ${preview.url}`}
+              className="h-full w-full border-0 bg-white"
+            />
+          ) : screenshotUrl ? (
+            <div className="flex h-full items-center justify-center overflow-auto p-4">
+              <img
+                src={screenshotUrl}
+                alt={preview.title ? `Browser preview: ${preview.title}` : 'Browser preview'}
+                className="h-auto max-w-full rounded-[14px] object-contain"
+              />
             </div>
-
-            <div className="min-h-0 flex-1 bg-[var(--surface-solid)]">
-              {!expired && expandedLiveUrl && !selectedStep ? (
-                <iframe
-                  src={expandedLiveUrl}
-                  title={`Browser preview: ${preview.url}`}
-                  className="h-full w-full border-0 bg-white"
-                />
-              ) : screenshotUrl ? (
-                <div className="flex h-full items-center justify-center overflow-auto p-4">
-                  <img
-                    src={screenshotUrl}
-                    alt={preview.title ? `Browser preview: ${preview.title}` : 'Browser preview'}
-                    className="h-auto max-w-full object-contain"
-                  />
-                </div>
-              ) : (
-                <div className="flex h-full flex-col items-center justify-center gap-2 px-8 text-center">
-                  <Globe size={20} strokeWidth={1.7} className="text-[var(--text-muted)]" />
-                  <p className="text-[13px] text-[var(--text-muted)]">
-                    {preview.error ?? 'This browser session has closed.'}
-                  </p>
-                </div>
-              )}
+          ) : (
+            <div className="flex h-full flex-col items-center justify-center gap-2 px-8 text-center">
+              <Globe size={20} strokeWidth={1.7} className="text-[var(--text-muted)]" />
+              <p className="text-[13px] text-[var(--text-muted)]">
+                {preview.error ?? 'This browser session has closed.'}
+              </p>
             </div>
-          </div>
+          )}
         </div>
-      ) : null}
+      </DocumentModal>
     </>
   );
 }

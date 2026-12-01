@@ -241,7 +241,14 @@ def test_fixed_flags_present() -> None:
     argv = args.argv(docker="docker", name="virgil-test")
     assert argv[:3] == ["docker", "run", "--detach"]
     assert argv[argv.index(ALLOWED_IMAGE) + 1 :] == ["python3", "-c", "print(1)"]
-    for required in ("--read-only", "--cap-drop=ALL", "--network=none"):
+    for required in (
+        "--read-only",
+        "--cap-drop=ALL",
+        "--network=none",
+        "HOME=/workspace/.home",
+        "PYTHONUSERBASE=/workspace/.local",
+        "PIP_CACHE_DIR=/workspace/.cache/pip",
+    ):
         assert required in argv
 
 
@@ -276,13 +283,25 @@ def test_memory_and_cpu_ceilings_enforced() -> None:
         )
 
 
-def test_network_literal_only_none() -> None:
-    """No other network mode is expressible."""
+def test_network_literal_only_none_or_bridge() -> None:
+    """Only 'none' and 'bridge' network modes are expressible; host/custom are rejected."""
     with pytest.raises(ValidationError):
         SandboxSpec.from_payload(
             {"image": ALLOWED_IMAGE, "command": ["true"], "network": "host"},
             allowed_images=[ALLOWED_IMAGE],
         )
+
+    bridge_spec = SandboxSpec.from_payload(
+        {"image": ALLOWED_IMAGE, "command": ["true"], "network": "bridge"},
+        allowed_images=[ALLOWED_IMAGE],
+    )
+    assert bridge_spec.network == "bridge"
+    bridge_args = build_container_args(bridge_spec)
+    assert "--network=bridge" in bridge_args.flags
+    assert bridge_args.kwargs["network_mode"] == "bridge"
+    # Hardening remains active even with bridge networking enabled
+    assert "--read-only" in bridge_args.flags
+    assert "--cap-drop=ALL" in bridge_args.flags
 
 
 # =============================================================================

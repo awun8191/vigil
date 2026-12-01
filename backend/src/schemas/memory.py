@@ -16,9 +16,10 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    UniqueConstraint,
     func,
 )
-from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.dialects.postgresql import ENUM, JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from src.schemas.base import Base
 
@@ -99,4 +100,85 @@ class MemoryChunkModel(Base):
 
     user: Mapped[UserModel] = relationship(
         "UserModel", back_populates="memory_chunks"
+    )
+
+
+CONTEXT_DOC_TYPES: tuple[str, ...] = ("soul", "personality", "user", "memory", "general")
+
+
+class ContextDocumentModel(Base):
+    """Typed prompt-context document stored in Postgres for runtime slot injection."""
+
+    __tablename__ = "context_documents"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    doc_type: Mapped[str] = mapped_column(
+        ENUM(
+            "soul",
+            "personality",
+            "user",
+            "memory",
+            "general",
+            name="context_doc_type",
+            create_type=False,
+        ),
+        nullable=False,
+    )
+    name: Mapped[str] = mapped_column(
+        String(100),
+        nullable=False,
+        default="default",
+        server_default=sa.text("'default'"),
+    )
+    content: Mapped[str] = mapped_column(
+        Text,
+        nullable=False,
+        default="",
+        server_default=sa.text("''"),
+    )
+    char_limit: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=8000,
+        server_default=sa.text("8000"),
+    )
+    is_active: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=True,
+        server_default=sa.text("true"),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        server_default=func.now(),
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id",
+            "doc_type",
+            "name",
+            name="uq_context_documents_user_type_name",
+        ),
+        Index(
+            "ix_context_documents_user_type_active",
+            "user_id",
+            "doc_type",
+            "is_active",
+        ),
+    )
+
+    user: Mapped[UserModel] = relationship(
+        "UserModel", back_populates="context_documents"
     )

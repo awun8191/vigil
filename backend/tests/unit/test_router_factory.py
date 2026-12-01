@@ -44,6 +44,7 @@ def test_module_factories_list_covers_all_modules() -> None:
         "voice",
         "widgets",
         "projects",
+        "tasks",
     }
     registered_modules = {mod for mod, _ in MODULE_FACTORIES}
     assert registered_modules == expected_modules

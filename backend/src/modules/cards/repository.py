@@ -35,6 +35,7 @@ class CardDTO:
     created_at: datetime
     updated_at: datetime
     proactivity_tag: str | None = None
+    dedupe_key: str | None = None
     verb: str | None = None
 
 
@@ -52,6 +53,7 @@ class CardCreateDTO:
     status: str = "new"
     actions: list[CardActionDTO] = field(default_factory=list)
     proactivity_tag: str | None = None
+    dedupe_key: str | None = None
     verb: str | None = None
 
 

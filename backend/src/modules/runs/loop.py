@@ -519,6 +519,37 @@ class RunLoop:
         if self.model is None:
             raise LoopDependencyMissing("the loop has no model client")
 
+        consume_steering = getattr(self.journal, "consume_pending_steering_events", None)
+        if callable(consume_steering):
+            pending_steering = await consume_steering(run_id)
+            if pending_steering:
+                for event in pending_steering:
+                    prefix = (
+                        "[PARENT AGENT STEERING]"
+                        if event.source == "parent_agent"
+                        else "[USER STEERING]"
+                    )
+                    await self.journal.append_message(
+                        MessageCreateDTO(
+                            run_id=run_id,
+                            session_id=self._session_id,
+                            role="user",
+                            content=f"{prefix}: {event.instruction}",
+                        )
+                    )
+                    await self._record_step(
+                        run.id,
+                        "steering_applied",
+                        {
+                            "steering_id": str(event.id),
+                            "source": event.source,
+                            "priority": event.priority,
+                            "instruction": event.instruction,
+                        },
+                    )
+                messages = await self.journal.list_messages(run_id)
+                assembled = self._assemble(config, messages)
+
         # Stage 3: infer. The barrier is the hard assertion before the call.
         # The stage ends only after the assistant message is a row, so a kill
         # after this stage never loses a paid model response.
@@ -787,6 +818,21 @@ class RunLoop:
             partition = (partitions or {}).get(call.id) or policy.partition_for(call.name)
 
             if partition == "local":
+                has_urgent = getattr(self.journal, "has_urgent_steering_event", None)
+                if callable(has_urgent) and await has_urgent(run.id):
+                    await self._write_tool_row(
+                        run,
+                        call,
+                        {
+                            "ok": False,
+                            "status": "skipped",
+                            "reason": "STEERED",
+                            "message": "Skipped remaining tool call due to urgent steering directive.",
+                        },
+                    )
+                    outcome.executed.append(call.id)
+                    outcome.written.append(call.id)
+                    continue
                 await self._write_tool_row(run, call, await self._run_local(call))
                 outcome.executed.append(call.id)
                 outcome.written.append(call.id)
@@ -811,6 +857,18 @@ class RunLoop:
                     result = job.payload.get("result")
                     await self._write_tool_row(
                         run, call, result if isinstance(result, Mapping) else {}
+                    )
+                    outcome.resolved.append(call.id)
+                    outcome.written.append(call.id)
+                    continue
+                elif job.status == "failed":
+                    await self._write_tool_row(
+                        run,
+                        call,
+                        {
+                            "ok": False,
+                            "error": job.last_error or "Background job failed",
+                        },
                     )
                     outcome.resolved.append(call.id)
                     outcome.written.append(call.id)

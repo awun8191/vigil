@@ -49,10 +49,20 @@ EXPECTED_TABLES = [
     "skills",
     "audit_log",
     "mcp_servers",
+    "run_steering_events",
     "run_steps",
+    "subagent_runs",
     "model_prices",
     "vault_secrets",
     "widgets",
+    "projects",
+    "providers",
+    "configured_providers",
+    "models",
+    "user_skills",
+    "context_documents",
+    "tasks",
+    "system_heartbeats",
 ]
 
 
@@ -96,6 +106,25 @@ def test_alembic_offline_sql_generation(alembic_config: Config, capsys: pytest.C
     assert "refresh_interval_minutes in (15, 60, 240, 1440)" in sql_text
     assert "CREATE INDEX ix_widgets_user_id ON widgets (user_id)" in sql_text
     assert "CREATE INDEX ix_widgets_user_refresh ON widgets (user_id, next_refresh_at)" in sql_text
+
+    # Verify Cloud ERD v2 additive migration (0016) DDL
+    assert "CREATE TYPE skill_scope AS ENUM ('admin', 'user')" in sql_text
+    assert "CREATE TYPE context_doc_type AS ENUM ('soul', 'personality', 'user', 'memory', 'general')" in sql_text
+    assert "CREATE TYPE connector_item_type AS ENUM ('email', 'calendar_event', 'issue', 'message', 'generic')" in sql_text
+    assert "CREATE TYPE mcp_tool_loading_mode AS ENUM ('eager', 'on_demand')" in sql_text
+    assert "CREATE TABLE providers" in sql_text
+    assert "CREATE TABLE configured_providers" in sql_text
+    assert "CREATE TABLE models" in sql_text
+    assert "CREATE TABLE user_skills" in sql_text
+    assert "CREATE TABLE context_documents" in sql_text
+    assert "uq_models_global_provider_tag ON models (provider_id, model_tag) WHERE user_id IS NULL" in sql_text
+    assert "CONSTRAINT ck_models_prompt_non_negative" in sql_text
+    assert "ADD COLUMN user_id UUID" in sql_text
+
+    # Verify LifeOS PR 1 migration (0017) DDL
+    assert "CREATE TABLE tasks" in sql_text
+    assert "CREATE TABLE system_heartbeats" in sql_text
+    assert "ADD COLUMN dedupe_key VARCHAR(255)" in sql_text
 
 
 @pytest.mark.asyncio
@@ -233,7 +262,7 @@ async def test_alembic_live_upgrade_downgrade_lifecycle(alembic_config: Config) 
                 )
             )
             count = res_reapply.scalar()
-            assert count == 26, f"Expected 26 tables on re-upgrade, found {count}"
+            assert count == 36, f"Expected 36 tables on re-upgrade, found {count}"
     finally:
         await engine.dispose()
 

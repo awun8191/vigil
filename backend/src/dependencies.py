@@ -15,7 +15,7 @@ import importlib
 import inspect
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, AsyncGenerator, Callable
+from typing import Any, AsyncGenerator, Callable, Literal
 from uuid import UUID
 
 from fastapi import Depends, Header
@@ -278,6 +278,7 @@ get_settings_service = _resolve_service_dependency("settings", "get_settings_ser
 get_audit_service = _resolve_service_dependency("audit", "get_audit_service")
 get_jobs_service = _resolve_service_dependency("jobs", "get_jobs_service")
 get_projects_service = _resolve_service_dependency("projects", "get_projects_service")
+get_tasks_service = _resolve_service_dependency("tasks", "get_tasks_service")
 get_widgets_service = _resolve_service_dependency("widgets", "get_widgets_service")
 
 def get_key_vault_service(
@@ -727,6 +728,44 @@ class RunToolExecutor:
                     .limit(1)
                 )
             ).scalar_one_or_none()
+            if session_id is None:
+                from src.schemas.runtime import SubagentRunModel
+
+                session_id = (
+                    await self.session.execute(
+                        select(SubagentRunModel.session_id)
+                        .where(
+                            SubagentRunModel.run_id == self.run_id,
+                            SubagentRunModel.session_id.is_not(None),
+                        )
+                        .limit(1)
+                    )
+                ).scalar_one_or_none()
+            if session_id is None:
+                # Walk parent_run_id chain in case subagent_runs wasn't seeded yet
+                curr_id = self.run_id
+                for _ in range(5):
+                    parent_id = (
+                        await self.session.execute(
+                            select(RunModel.parent_run_id).where(RunModel.id == curr_id)
+                        )
+                    ).scalar_one_or_none()
+                    if parent_id is None:
+                        break
+                    parent_sid = (
+                        await self.session.execute(
+                            select(MessageModel.session_id)
+                            .where(
+                                MessageModel.run_id == parent_id,
+                                MessageModel.session_id.is_not(None),
+                            )
+                            .limit(1)
+                        )
+                    ).scalar_one_or_none()
+                    if parent_sid is not None:
+                        session_id = parent_sid
+                        break
+                    curr_id = parent_id
             if session_id is not None:
                 candidate = resolve_session_workspace_dir(self.settings, session_id)
                 if candidate.is_dir():
@@ -839,6 +878,16 @@ class RunToolExecutor:
                 except Exception:  # noqa: BLE001
                     pass
 
+    async def _resolve_sandbox_network(self) -> Literal["none", "bridge"]:
+        """Resolve whether this run's sandbox container permits outbound network access."""
+        secrets = await self._load_tool_secrets()
+        raw = secrets.get("SANDBOX_INTERNET_ENABLED")
+        if raw is not None:
+            enabled = raw.strip().lower() in ("1", "true", "yes", "on")
+        else:
+            enabled = bool(getattr(self.settings, "SANDBOX_INTERNET_ENABLED", False))
+        return "bridge" if enabled else "none"
+
     async def _create_container(self) -> str:
         """Create a live container through the runner spec path when it exists."""
         create: Any = getattr(self.sandbox, "create", None)
@@ -847,11 +896,13 @@ class RunToolExecutor:
             from src.integrations.sandbox.contract import resolve_image_allowlist
 
             image = resolve_image_allowlist(self.settings)[0]
+            network_mode = await self._resolve_sandbox_network()
             spec = validate(
                 {
                     "image": image,
                     "command": ["sleep", str(SANDBOX_IDLE_SECONDS)],
                     "timeout_seconds": SANDBOX_IDLE_SECONDS,
+                    "network": network_mode,
                 }
             )
             created = await create(spec, str(self.run_id))
@@ -885,46 +936,73 @@ class RunToolExecutor:
                         if value:
                             secrets[entry.key_name] = value
                     # Fallback explicit check in case list_secrets is mocked/omitted
-                    if "FIRECRAWL_API_KEY" not in secrets:
-                        value = await vault.get_secret(user_id, "FIRECRAWL_API_KEY")
-                        if value:
-                            secrets["FIRECRAWL_API_KEY"] = value
+                    for explicit_key in ("FIRECRAWL_API_KEY", "SANDBOX_INTERNET_ENABLED"):
+                        if explicit_key not in secrets:
+                            value = await vault.get_secret(user_id, explicit_key)
+                            if value:
+                                secrets[explicit_key] = value
             except Exception:  # noqa: BLE001 - a missing vault row must not fail the run
                 secrets = {}
         self._tool_secrets = secrets
         return secrets
 
     async def _run_owner_id(self) -> UUID | None:
-        """Return the user that owns this run, through its card or its chat thread."""
+        """Return the user that owns this run, walking parent runs up to the root."""
         from sqlalchemy import select
 
+        from src.schemas.projects import ProjectModel
         from src.schemas.runtime import MessageModel, RunModel, ThreadModel
         from src.schemas.triage import CardModel
 
         session = self.session
         assert session is not None
-        card_id = (
-            await session.execute(
-                select(RunModel.card_id).where(RunModel.id == self.run_id)
-            )
-        ).scalar_one_or_none()
-        if card_id is not None:
+        current_run_id: UUID | None = self.run_id
+        seen: set[UUID] = set()
+        for _ in range(10):
+            if current_run_id is None or current_run_id in seen:
+                break
+            seen.add(current_run_id)
+            row = (
+                await session.execute(
+                    select(
+                        RunModel.card_id,
+                        RunModel.project_id,
+                        RunModel.parent_run_id,
+                    ).where(RunModel.id == current_run_id)
+                )
+            ).first()
+            if row is None:
+                break
+            card_id, project_id, parent_run_id = row[0], row[1], row[2]
+            if card_id is not None:
+                owner = (
+                    await session.execute(
+                        select(CardModel.user_id).where(CardModel.id == card_id)
+                    )
+                ).scalar_one_or_none()
+                if owner is not None:
+                    return owner
+            if project_id is not None:
+                owner = (
+                    await session.execute(
+                        select(ProjectModel.user_id).where(ProjectModel.id == project_id)
+                    )
+                ).scalar_one_or_none()
+                if owner is not None:
+                    return owner
             owner = (
                 await session.execute(
-                    select(CardModel.user_id).where(CardModel.id == card_id)
+                    select(ThreadModel.user_id)
+                    .select_from(ThreadModel)
+                    .join(MessageModel, MessageModel.session_id == ThreadModel.id)
+                    .where(MessageModel.run_id == current_run_id)
+                    .limit(1)
                 )
             ).scalar_one_or_none()
             if owner is not None:
                 return owner
-        return (
-            await session.execute(
-                select(ThreadModel.user_id)
-                .select_from(ThreadModel)
-                .join(MessageModel, MessageModel.session_id == ThreadModel.id)
-                .where(MessageModel.run_id == self.run_id)
-                .limit(1)
-            )
-        ).scalar_one_or_none()
+            current_run_id = parent_run_id
+        return None
 
     async def _owner_id_or_none(self) -> UUID | None:
         """Return the run owner, or None when the session cannot say.
@@ -1266,6 +1344,7 @@ __all__ = [
     "get_audit_service",
     "get_jobs_service",
     "get_projects_service",
+    "get_tasks_service",
     "get_widgets_service",
     "get_key_vault_service",
 

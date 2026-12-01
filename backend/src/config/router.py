@@ -40,6 +40,7 @@ MODULE_FACTORIES: list[tuple[str, str]] = [
     ("jobs", "build_jobs_router"),
     ("voice", "build_voice_router"),
     ("projects", "build_projects_router"),
+    ("tasks", "build_tasks_router"),
     ("widgets", "build_widgets_router"),
 ]
 

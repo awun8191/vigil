@@ -22,9 +22,13 @@ RUN if ! id -u 1000 >/dev/null 2>&1; then \
         useradd -m -u 1000 -s /bin/bash vigil; \
     fi
 
-# Configure npm global directory and cache writable by user 1000
-ENV NPM_CONFIG_PREFIX=/workspace/.npm-global \
-    PATH=/workspace/.npm-global/bin:/usr/local/bin:$PATH \
+# Configure user package directories and caches inside writable /workspace
+ENV HOME=/workspace/.home \
+    PYTHONUSERBASE=/workspace/.local \
+    PIP_CACHE_DIR=/workspace/.cache/pip \
+    NPM_CONFIG_PREFIX=/workspace/.npm-global \
+    NPM_CONFIG_CACHE=/workspace/.npm-cache \
+    PATH=/workspace/.local/bin:/workspace/.npm-global/bin:/usr/local/bin:$PATH \
     NODE_PATH=/usr/local/lib/node_modules
 
 # Create workspace directory with proper permissions

@@ -20,7 +20,7 @@ Two journals implement :class:`RunJournal`:
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import Any, Literal, Protocol, runtime_checkable
@@ -31,8 +31,14 @@ from sqlalchemy import and_, delete, func, or_, select
 from src.config.exceptions import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.config.settings import get_settings
 from src.modules.approvals.repository import ApprovalDTO
-from src.modules.jobs.repository import JobDTO
+from src.modules.jobs.repository import (
+    DEFAULT_JOB_TTL_SECONDS,
+    JobDTO,
+    apply_job_ttl,
+    parse_job_ttl,
+)
 from src.modules.jobs.service import priority_for_job_type
 from src.modules.runs.repository import (
     AgentConfigDTO,
@@ -42,13 +48,17 @@ from src.modules.runs.repository import (
     RunDTO,
     RunStepCreateDTO,
     RunStepDTO,
+    SteeringEventDTO,
+    SubagentRunDTO,
 )
 from src.schemas.runtime import (
     AgentConfigModel,
     ApprovalModel,
     MessageModel,
     RunModel,
+    RunSteeringEventModel,
     RunStepModel,
+    SubagentRunModel,
     ThreadModel,
 )
 from src.schemas.system import JobModel
@@ -71,6 +81,7 @@ __all__ = [
     "TOOL_PARTITIONS",
     "ToolCall",
     "ToolPartition",
+    "compress_subagent_summary",
 ]
 
 
@@ -84,6 +95,66 @@ def _as_utc(value: datetime) -> datetime:
     if value.tzinfo is None:
         return value.replace(tzinfo=timezone.utc)
     return value
+
+
+def compress_subagent_summary(
+    *,
+    run_id: UUID,
+    parent_run_id: UUID,
+    role: str,
+    status: str,
+    reasoning_effort: str | None,
+    completed_at: datetime | None,
+    full_output: str | None,
+    error: str | None,
+    documents: Sequence[str] | None = None,
+    max_chars: int = 3600,
+) -> str:
+    """Return a structured token-bounded summary prefixed with subagent provenance and document refs."""
+    finished_at = (completed_at or _utc_now()).isoformat()
+    effort = (reasoning_effort or "default").lower()
+    lines: list[str] = [
+        f"[SUBAGENT PROVENANCE | role={role} | run_id={run_id} | parent_run_id={parent_run_id} "
+        f"| status={status} | reasoning={effort} | finished={finished_at}]"
+    ]
+    doc_list = [d.strip() for d in (documents or ()) if isinstance(d, str) and d.strip()]
+    if doc_list:
+        lines.append("Documents: " + " | ".join(doc_list))
+
+    raw = (
+        (full_output or "").strip()
+        if status == "completed"
+        else (error or full_output or "").strip()
+    )
+    if not raw:
+        body = "(No output returned.)"
+    else:
+        normalized_lines: list[str] = []
+        blank_run = 0
+        for raw_line in raw.splitlines():
+            stripped = raw_line.rstrip()
+            if not stripped.strip():
+                blank_run += 1
+                if blank_run == 1 and normalized_lines:
+                    normalized_lines.append("")
+                continue
+            blank_run = 0
+            normalized_lines.append(stripped)
+        normalized = "\n".join(normalized_lines).strip()
+        if len(normalized) > max_chars:
+            cutoff = normalized.rfind("\n", 0, max_chars - 64)
+            if cutoff < int(max_chars * 0.5):
+                cutoff = normalized.rfind(" ", 0, max_chars - 64)
+            if cutoff < int(max_chars * 0.5):
+                cutoff = max_chars - 64
+            body = (
+                normalized[:cutoff].rstrip()
+                + "\n[... truncated; full output archived in subagent_runs ...]"
+            )
+        else:
+            body = normalized
+    lines.append(body)
+    return "\n".join(lines)
 
 
 # ---------------------------------------------------------------------------
@@ -444,6 +515,78 @@ class RunJournal(Protocol):
         """Return the direct children of one run."""
         ...
 
+    async def list_session_subagents(self, run_id: UUID) -> list[RunDTO]:
+        """Return all sub-agent runs spawned across the chat session containing ``run_id``."""
+        ...
+
+    async def enqueue_steering_event(
+        self,
+        *,
+        run_id: UUID,
+        instruction: str,
+        source: Literal["user", "parent_agent"] = "user",
+        priority: Literal["next_step", "urgent"] = "next_step",
+        user_id: UUID | None = None,
+    ) -> SteeringEventDTO:
+        """Queue a steering directive targeting an active run."""
+        ...
+
+    async def consume_pending_steering_events(self, run_id: UUID) -> list[SteeringEventDTO]:
+        """Mark all unconsumed steering events for ``run_id`` as consumed and return them."""
+        ...
+
+    async def has_urgent_steering_event(self, run_id: UUID) -> bool:
+        """Return True when an unconsumed urgent steering event awaits ``run_id``."""
+        ...
+
+    async def upsert_subagent_run(
+        self,
+        *,
+        run_id: UUID,
+        parent_run_id: UUID,
+        session_id: UUID | None = None,
+        user_id: UUID | None = None,
+        role: str | None = None,
+        task_prompt: str | None = None,
+        reasoning_effort: str | None = None,
+        status: str | None = None,
+        full_output: str | None = None,
+        compressed_summary: str | None = None,
+        error: str | None = None,
+        step_count: int | None = None,
+        token_usage: Mapping[str, int] | None = None,
+        cost_micros: int | None = None,
+        documents: Sequence[str] | None = None,
+        completed_at: datetime | None = None,
+    ) -> SubagentRunDTO:
+        """Insert or update the durable ``subagent_runs`` provenance record."""
+        ...
+
+    async def get_subagent_run(self, run_id: UUID) -> SubagentRunDTO | None:
+        """Return the durable subagent record for ``run_id``, or None."""
+        ...
+
+    async def list_subagent_runs_for_session(
+        self,
+        session_id: UUID,
+        *,
+        status: str | None = None,
+        since: datetime | None = None,
+        limit: int | None = None,
+    ) -> list[SubagentRunDTO]:
+        """Return subagent provenance records scoped to ``session_id`` with optional filters."""
+        ...
+
+    async def mark_subagent_run_viewed(self, run_id: UUID) -> SubagentRunDTO | None:
+        """Record when the user clicked View on a subagent record."""
+        ...
+
+    async def claim_pending_subagent_injections(
+        self, session_id: UUID, *, run_id: UUID | None = None
+    ) -> list[SubagentRunDTO]:
+        """Atomically stamp ``injected_at`` and return un-injected terminal subagent summaries."""
+        ...
+
     async def get_cost_micros(self, run_id: UUID) -> int:
         """Return the recorded cost of one run in micro-USD."""
         ...
@@ -490,6 +633,8 @@ class InMemoryRunJournal:
         self.cost_micros: dict[UUID, int] = {}
         self.workspaces: dict[UUID, str] = {}
         self.session_compaction: dict[UUID, SessionCompactionState] = {}
+        self.steering_events: dict[UUID, list[SteeringEventDTO]] = {}
+        self.subagent_runs: dict[UUID, SubagentRunDTO] = {}
 
     async def get_run(self, run_id: UUID) -> RunDTO | None:
         return self.runs.get(run_id)
@@ -570,6 +715,213 @@ class InMemoryRunJournal:
         return [
             run for run in self.runs.values() if run.parent_run_id == parent_run_id
         ]
+
+    async def list_session_subagents(self, run_id: UUID) -> list[RunDTO]:
+        """Return all sub-agent runs spawned across the chat session containing ``run_id``."""
+        run_msgs = self.messages.get(run_id, [])
+        session_id = next((m.session_id for m in run_msgs if m.session_id is not None), None)
+        if session_id is None:
+            children = await self.list_child_runs(run_id)
+            return sorted(children, key=lambda r: (r.started_at, str(r.id)))
+        parent_ids = {
+            r_id
+            for r_id, msgs in self.messages.items()
+            if any(m.session_id == session_id for m in msgs)
+        } | {run_id}
+        subagents = [
+            run
+            for run in self.runs.values()
+            if run.parent_run_id is not None and run.parent_run_id in parent_ids
+        ]
+        return sorted(subagents, key=lambda r: (r.started_at, str(r.id)))
+
+    async def enqueue_steering_event(
+        self,
+        *,
+        run_id: UUID,
+        instruction: str,
+        source: Literal["user", "parent_agent"] = "user",
+        priority: Literal["next_step", "urgent"] = "next_step",
+        user_id: UUID | None = None,
+    ) -> SteeringEventDTO:
+        if run_id not in self.runs:
+            raise KeyError(f"run {run_id} is absent from the journal")
+        event = SteeringEventDTO(
+            id=uuid4(),
+            run_id=run_id,
+            user_id=user_id,
+            source=source,
+            instruction=instruction,
+            priority=priority,
+            consumed_at=None,
+            created_at=_utc_now(),
+        )
+        self.steering_events.setdefault(run_id, []).append(event)
+        return event
+
+    async def consume_pending_steering_events(self, run_id: UUID) -> list[SteeringEventDTO]:
+        events = self.steering_events.get(run_id, [])
+        if not events:
+            return []
+        now = _utc_now()
+        consumed: list[SteeringEventDTO] = []
+        updated: list[SteeringEventDTO] = []
+        for event in events:
+            if event.consumed_at is None:
+                done = replace(event, consumed_at=now)
+                consumed.append(done)
+                updated.append(done)
+            else:
+                updated.append(event)
+        self.steering_events[run_id] = updated
+        return consumed
+
+    async def has_urgent_steering_event(self, run_id: UUID) -> bool:
+        return any(
+            e.consumed_at is None and e.priority == "urgent"
+            for e in self.steering_events.get(run_id, ())
+        )
+
+    async def upsert_subagent_run(
+        self,
+        *,
+        run_id: UUID,
+        parent_run_id: UUID,
+        session_id: UUID | None = None,
+        user_id: UUID | None = None,
+        role: str | None = None,
+        task_prompt: str | None = None,
+        reasoning_effort: str | None = None,
+        status: str | None = None,
+        full_output: str | None = None,
+        compressed_summary: str | None = None,
+        error: str | None = None,
+        step_count: int | None = None,
+        token_usage: Mapping[str, int] | None = None,
+        cost_micros: int | None = None,
+        documents: Sequence[str] | None = None,
+        completed_at: datetime | None = None,
+    ) -> SubagentRunDTO:
+        now = _utc_now()
+        existing = self.subagent_runs.get(run_id)
+        eff_role = role if role is not None else (existing.role if existing else "subagent")
+        eff_status = status if status is not None else (existing.status if existing else "queued")
+        eff_effort = reasoning_effort if reasoning_effort is not None else (existing.reasoning_effort if existing else None)
+        eff_output = full_output if full_output is not None else (existing.full_output if existing else None)
+        eff_error = error if error is not None else (existing.error if existing else None)
+        eff_completed_at = (
+            completed_at
+            or (existing.completed_at if existing else None)
+            or (now if eff_status in ("completed", "failed", "cancelled") else None)
+        )
+        eff_summary = compressed_summary
+        if eff_summary is None and eff_status in ("completed", "failed", "cancelled"):
+            eff_summary = compress_subagent_summary(
+                run_id=run_id,
+                parent_run_id=parent_run_id,
+                role=eff_role,
+                status=eff_status,
+                reasoning_effort=eff_effort,
+                completed_at=eff_completed_at,
+                full_output=eff_output,
+                error=eff_error,
+                documents=documents,
+            )
+        elif eff_summary is None and existing is not None:
+            eff_summary = existing.compressed_summary
+
+        dto = SubagentRunDTO(
+            id=existing.id if existing else uuid4(),
+            run_id=run_id,
+            parent_run_id=parent_run_id,
+            session_id=session_id if session_id is not None else (existing.session_id if existing else None),
+            user_id=user_id if user_id is not None else (existing.user_id if existing else None),
+            role=eff_role,
+            task_prompt=task_prompt if task_prompt is not None else (existing.task_prompt if existing else None),
+            reasoning_effort=eff_effort,
+            status=eff_status,
+            full_output=eff_output,
+            compressed_summary=eff_summary,
+            error=eff_error,
+            step_count=step_count if step_count is not None else (existing.step_count if existing else 0),
+            token_usage={str(k): int(v) for k, v in token_usage.items()}
+            if token_usage is not None
+            else (dict(existing.token_usage) if existing else {}),
+            cost_micros=cost_micros if cost_micros is not None else (existing.cost_micros if existing else 0),
+            viewed_at=existing.viewed_at if existing else None,
+            injected_at=existing.injected_at if existing else None,
+            created_at=existing.created_at if existing else now,
+            completed_at=eff_completed_at,
+        )
+        self.subagent_runs[run_id] = dto
+        return dto
+
+    async def get_subagent_run(self, run_id: UUID) -> SubagentRunDTO | None:
+        return self.subagent_runs.get(run_id)
+
+    async def list_subagent_runs_for_session(
+        self,
+        session_id: UUID,
+        *,
+        status: str | None = None,
+        since: datetime | None = None,
+        limit: int | None = None,
+    ) -> list[SubagentRunDTO]:
+        rows = [
+            row for row in self.subagent_runs.values() if row.session_id == session_id
+        ]
+        if status == "active":
+            rows = [r for r in rows if r.status in ("queued", "running")]
+        elif status and status != "all":
+            rows = [r for r in rows if r.status == status]
+        if since is not None:
+            rows = [
+                r
+                for r in rows
+                if r.status in ("queued", "running") or r.created_at >= since
+            ]
+        if limit is not None and limit > 0:
+            newest = sorted(
+                rows,
+                key=lambda r: (
+                    1 if r.status in ("queued", "running") else 0,
+                    r.created_at,
+                    str(r.id),
+                ),
+                reverse=True,
+            )[:limit]
+            return sorted(newest, key=lambda r: (r.created_at, str(r.id)))
+        return sorted(rows, key=lambda r: (r.created_at, str(r.id)))
+
+    async def mark_subagent_run_viewed(self, run_id: UUID) -> SubagentRunDTO | None:
+        row = self.subagent_runs.get(run_id)
+        if row is None:
+            return None
+        updated = replace(row, viewed_at=row.viewed_at or _utc_now())
+        self.subagent_runs[run_id] = updated
+        return updated
+
+    async def claim_pending_subagent_injections(
+        self, session_id: UUID, *, run_id: UUID | None = None
+    ) -> list[SubagentRunDTO]:
+        now = _utc_now()
+        claimed: list[SubagentRunDTO] = []
+        candidates = sorted(
+            (
+                row
+                for row in self.subagent_runs.values()
+                if row.session_id == session_id
+                and (run_id is None or row.run_id == run_id)
+                and row.status in ("completed", "failed", "cancelled")
+                and row.injected_at is None
+            ),
+            key=lambda r: (r.created_at, str(r.id)),
+        )
+        for row in candidates:
+            done = replace(row, injected_at=now)
+            self.subagent_runs[row.run_id] = done
+            claimed.append(done)
+        return claimed
 
     async def get_cost_micros(self, run_id: UUID) -> int:
         """Return the recorded cost of one run in micro-USD."""
@@ -783,10 +1135,17 @@ class InMemoryRunJournal:
         max_attempts: int = 5,
     ) -> JobDTO:
         now = _utc_now()
+        default_ttl = int(
+            getattr(get_settings(), "BACKGROUND_TASK_TTL_SECONDS", DEFAULT_JOB_TTL_SECONDS)
+            or DEFAULT_JOB_TTL_SECONDS
+        )
+        stamped_payload, resolved_ttl, resolved_exp = apply_job_ttl(
+            payload, default_ttl_seconds=default_ttl, now=now
+        )
         job = JobDTO(
             id=uuid4(),
             type=job_type,
-            payload=dict(payload),
+            payload=stamped_payload,
             run_at=now,
             attempts=0,
             max_attempts=max_attempts,
@@ -798,6 +1157,8 @@ class InMemoryRunJournal:
             updated_at=now,
             priority=priority_for_job_type(job_type),
             heartbeat_at=None,
+            ttl_seconds=resolved_ttl,
+            expires_at=resolved_exp,
         )
         self.jobs[job.id] = job
         return job
@@ -899,10 +1260,12 @@ class SqlRunJournal:
 
     @staticmethod
     def _job_dto(model: JobModel) -> JobDTO:
+        payload = dict(model.payload or {})
+        ttl_seconds, expires_at = parse_job_ttl(payload)
         return JobDTO(
             id=model.id,
             type=model.type,
-            payload=dict(model.payload or {}),
+            payload=payload,
             run_at=_as_utc(model.run_at),
             attempts=model.attempts,
             max_attempts=model.max_attempts,
@@ -914,6 +1277,8 @@ class SqlRunJournal:
             updated_at=_as_utc(model.updated_at),
             priority=model.priority,
             heartbeat_at=_as_utc(model.heartbeat_at) if model.heartbeat_at else None,
+            ttl_seconds=ttl_seconds,
+            expires_at=expires_at,
         )
 
     @staticmethod
@@ -1020,6 +1385,315 @@ class SqlRunJournal:
             .order_by(RunModel.started_at.asc(), RunModel.id.asc())
         )
         return [self._run_dto(row) for row in result.scalars().all()]
+
+    async def list_session_subagents(self, run_id: UUID) -> list[RunDTO]:
+        """Return all sub-agent runs spawned across the chat session containing ``run_id``."""
+        sess_res = await self.session.execute(
+            select(MessageModel.session_id)
+            .where(MessageModel.run_id == run_id, MessageModel.session_id.is_not(None))
+            .limit(1)
+        )
+        session_id = sess_res.scalar()
+        if session_id is None:
+            return await self.list_child_runs(run_id)
+        parent_runs_subq = (
+            select(MessageModel.run_id)
+            .where(
+                MessageModel.session_id == session_id,
+                MessageModel.run_id.is_not(None),
+            )
+            .distinct()
+        )
+        result = await self.session.execute(
+            select(RunModel)
+            .where(
+                RunModel.parent_run_id.is_not(None),
+                or_(
+                    RunModel.parent_run_id == run_id,
+                    RunModel.parent_run_id.in_(parent_runs_subq),
+                ),
+            )
+            .order_by(RunModel.started_at.asc(), RunModel.id.asc())
+        )
+        return [self._run_dto(row) for row in result.scalars().all()]
+
+    async def enqueue_steering_event(
+        self,
+        *,
+        run_id: UUID,
+        instruction: str,
+        source: Literal["user", "parent_agent"] = "user",
+        priority: Literal["next_step", "urgent"] = "next_step",
+        user_id: UUID | None = None,
+    ) -> SteeringEventDTO:
+        model = RunSteeringEventModel(
+            id=uuid4(),
+            run_id=run_id,
+            user_id=user_id,
+            source=source,
+            instruction=instruction,
+            priority=priority,
+            consumed_at=None,
+            created_at=_utc_now(),
+        )
+        self.session.add(model)
+        await self.session.flush()
+        return SteeringEventDTO(
+            id=model.id,
+            run_id=model.run_id,
+            user_id=model.user_id,
+            source=model.source,
+            instruction=model.instruction,
+            priority=model.priority,
+            consumed_at=model.consumed_at,
+            created_at=model.created_at,
+        )
+
+    async def consume_pending_steering_events(self, run_id: UUID) -> list[SteeringEventDTO]:
+        result = await self.session.execute(
+            select(RunSteeringEventModel)
+            .where(
+                RunSteeringEventModel.run_id == run_id,
+                RunSteeringEventModel.consumed_at.is_(None),
+            )
+            .order_by(RunSteeringEventModel.created_at.asc(), RunSteeringEventModel.id.asc())
+            .with_for_update()
+        )
+        rows = list(result.scalars().all())
+        if not rows:
+            return []
+        now = _utc_now()
+        out: list[SteeringEventDTO] = []
+        for row in rows:
+            row.consumed_at = now
+            out.append(
+                SteeringEventDTO(
+                    id=row.id,
+                    run_id=row.run_id,
+                    user_id=row.user_id,
+                    source=row.source,
+                    instruction=row.instruction,
+                    priority=row.priority,
+                    consumed_at=now,
+                    created_at=row.created_at,
+                )
+            )
+        await self.session.flush()
+        return out
+
+    async def has_urgent_steering_event(self, run_id: UUID) -> bool:
+        result = await self.session.execute(
+            select(RunSteeringEventModel.id)
+            .where(
+                RunSteeringEventModel.run_id == run_id,
+                RunSteeringEventModel.consumed_at.is_(None),
+                RunSteeringEventModel.priority == "urgent",
+            )
+            .limit(1)
+        )
+        return result.scalar() is not None
+
+    @staticmethod
+    def _subagent_dto(model: SubagentRunModel) -> SubagentRunDTO:
+        return SubagentRunDTO(
+            id=model.id,
+            run_id=model.run_id,
+            parent_run_id=model.parent_run_id,
+            session_id=model.session_id,
+            user_id=model.user_id,
+            role=model.role,
+            task_prompt=model.task_prompt,
+            reasoning_effort=model.reasoning_effort,
+            status=model.status,
+            full_output=model.full_output,
+            compressed_summary=model.compressed_summary,
+            error=model.error,
+            step_count=int(model.step_count or 0),
+            token_usage={str(k): int(v) for k, v in (model.token_usage or {}).items()},
+            cost_micros=int(model.cost_micros or 0),
+            viewed_at=_as_utc(model.viewed_at) if model.viewed_at else None,
+            injected_at=_as_utc(model.injected_at) if model.injected_at else None,
+            created_at=_as_utc(model.created_at),
+            completed_at=_as_utc(model.completed_at) if model.completed_at else None,
+        )
+
+    async def upsert_subagent_run(
+        self,
+        *,
+        run_id: UUID,
+        parent_run_id: UUID,
+        session_id: UUID | None = None,
+        user_id: UUID | None = None,
+        role: str | None = None,
+        task_prompt: str | None = None,
+        reasoning_effort: str | None = None,
+        status: str | None = None,
+        full_output: str | None = None,
+        compressed_summary: str | None = None,
+        error: str | None = None,
+        step_count: int | None = None,
+        token_usage: Mapping[str, int] | None = None,
+        cost_micros: int | None = None,
+        documents: Sequence[str] | None = None,
+        completed_at: datetime | None = None,
+    ) -> SubagentRunDTO:
+        now = _utc_now()
+        res = await self.session.execute(
+            select(SubagentRunModel).where(SubagentRunModel.run_id == run_id)
+        )
+        model = res.scalars().first()
+        if model is None:
+            model = SubagentRunModel(
+                id=uuid4(),
+                run_id=run_id,
+                parent_run_id=parent_run_id,
+                session_id=session_id,
+                user_id=user_id,
+                role=role or "subagent",
+                task_prompt=task_prompt,
+                reasoning_effort=reasoning_effort,
+                status=status or "queued",
+                full_output=full_output,
+                compressed_summary=compressed_summary,
+                error=error,
+                step_count=step_count or 0,
+                token_usage={str(k): int(v) for k, v in (token_usage or {}).items()},
+                cost_micros=cost_micros or 0,
+                created_at=now,
+                completed_at=completed_at,
+            )
+            self.session.add(model)
+        else:
+            if session_id is not None:
+                model.session_id = session_id
+            if user_id is not None:
+                model.user_id = user_id
+            if role is not None:
+                model.role = role
+            if task_prompt is not None:
+                model.task_prompt = task_prompt
+            if reasoning_effort is not None:
+                model.reasoning_effort = reasoning_effort
+            if status is not None:
+                model.status = status
+            if full_output is not None:
+                model.full_output = full_output
+            if error is not None:
+                model.error = error
+            if step_count is not None:
+                model.step_count = step_count
+            if token_usage is not None:
+                model.token_usage = {str(k): int(v) for k, v in token_usage.items()}
+            if cost_micros is not None:
+                model.cost_micros = cost_micros
+            if completed_at is not None:
+                model.completed_at = completed_at
+            if compressed_summary is not None:
+                model.compressed_summary = compressed_summary
+
+        if model.status in ("completed", "failed", "cancelled"):
+            if model.completed_at is None:
+                model.completed_at = completed_at or now
+            if model.compressed_summary is None or compressed_summary is None:
+                model.compressed_summary = compress_subagent_summary(
+                    run_id=model.run_id,
+                    parent_run_id=model.parent_run_id,
+                    role=model.role,
+                    status=model.status,
+                    reasoning_effort=model.reasoning_effort,
+                    completed_at=model.completed_at,
+                    full_output=model.full_output,
+                    error=model.error,
+                    documents=documents,
+                )
+
+        await self.session.flush()
+        return self._subagent_dto(model)
+
+    async def get_subagent_run(self, run_id: UUID) -> SubagentRunDTO | None:
+        res = await self.session.execute(
+            select(SubagentRunModel).where(SubagentRunModel.run_id == run_id)
+        )
+        model = res.scalars().first()
+        return None if model is None else self._subagent_dto(model)
+
+    async def list_subagent_runs_for_session(
+        self,
+        session_id: UUID,
+        *,
+        status: str | None = None,
+        since: datetime | None = None,
+        limit: int | None = None,
+    ) -> list[SubagentRunDTO]:
+        stmt = select(SubagentRunModel).where(SubagentRunModel.session_id == session_id)
+        if status == "active":
+            stmt = stmt.where(SubagentRunModel.status.in_(("queued", "running")))
+        elif status and status != "all":
+            stmt = stmt.where(SubagentRunModel.status == status)
+        if since is not None:
+            stmt = stmt.where(
+                or_(
+                    SubagentRunModel.status.in_(("queued", "running")),
+                    SubagentRunModel.created_at >= since,
+                )
+            )
+        if limit is not None and limit > 0:
+            from sqlalchemy import case
+
+            is_active_expr = case(
+                (SubagentRunModel.status.in_(("queued", "running")), 1),
+                else_=0,
+            )
+            stmt = stmt.order_by(
+                is_active_expr.desc(),
+                SubagentRunModel.created_at.desc(),
+                SubagentRunModel.id.desc(),
+            ).limit(limit)
+            res = await self.session.execute(stmt)
+            rows = [self._subagent_dto(row) for row in res.scalars().all()]
+            return sorted(rows, key=lambda r: (r.created_at, str(r.id)))
+        stmt = stmt.order_by(SubagentRunModel.created_at.asc(), SubagentRunModel.id.asc())
+        res = await self.session.execute(stmt)
+        return [self._subagent_dto(row) for row in res.scalars().all()]
+
+    async def mark_subagent_run_viewed(self, run_id: UUID) -> SubagentRunDTO | None:
+        res = await self.session.execute(
+            select(SubagentRunModel).where(SubagentRunModel.run_id == run_id)
+        )
+        model = res.scalars().first()
+        if model is None:
+            return None
+        if model.viewed_at is None:
+            model.viewed_at = _utc_now()
+            await self.session.flush()
+        return self._subagent_dto(model)
+
+    async def claim_pending_subagent_injections(
+        self, session_id: UUID, *, run_id: UUID | None = None
+    ) -> list[SubagentRunDTO]:
+        stmt = (
+            select(SubagentRunModel)
+            .where(
+                SubagentRunModel.session_id == session_id,
+                SubagentRunModel.status.in_(("completed", "failed", "cancelled")),
+                SubagentRunModel.injected_at.is_(None),
+            )
+            .order_by(SubagentRunModel.created_at.asc(), SubagentRunModel.id.asc())
+            .with_for_update()
+        )
+        if run_id is not None:
+            stmt = stmt.where(SubagentRunModel.run_id == run_id)
+        res = await self.session.execute(stmt)
+        rows = list(res.scalars().all())
+        if not rows:
+            return []
+        now = _utc_now()
+        out: list[SubagentRunDTO] = []
+        for row in rows:
+            row.injected_at = now
+            out.append(self._subagent_dto(row))
+        await self.session.flush()
+        return out
 
     async def get_cost_micros(self, run_id: UUID) -> int:
         """Return the recorded cost of one run in micro-USD."""
@@ -1311,10 +1985,17 @@ class SqlRunJournal:
         max_attempts: int = 5,
     ) -> JobDTO:
         now = _utc_now()
+        default_ttl = int(
+            getattr(get_settings(), "BACKGROUND_TASK_TTL_SECONDS", DEFAULT_JOB_TTL_SECONDS)
+            or DEFAULT_JOB_TTL_SECONDS
+        )
+        stamped_payload, _, _ = apply_job_ttl(
+            payload, default_ttl_seconds=default_ttl, now=now
+        )
         model = JobModel(
             id=uuid4(),
             type=job_type,
-            payload=dict(payload),
+            payload=stamped_payload,
             run_at=now,
             attempts=0,
             max_attempts=max_attempts,

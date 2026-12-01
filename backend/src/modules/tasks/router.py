@@ -1,0 +1,155 @@
+"""Tasks router exposing CRUD, run-now, and the honest Today View endpoint."""
+from __future__ import annotations
+
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Query, Response, status
+
+from src.config.settings import Settings
+from src.dependencies import get_current_user, get_tasks_service
+from src.modules.auth.repository import UserDTO
+from src.modules.tasks.data import (
+    TaskCreateRequest,
+    TaskResponse,
+    TaskUpdateRequest,
+    TodayResponse,
+)
+from src.modules.tasks.repository import TaskCreateDTO, TaskUpdateDTO
+from src.modules.tasks.service import TasksService
+
+
+def build_tasks_router(settings: Settings) -> APIRouter:
+    """Build and configure tasks APIRouter instance."""
+    router = APIRouter(prefix="/tasks", tags=["Tasks"])
+
+    @router.get(
+        "/today",
+        response_model=TodayResponse,
+        status_code=status.HTTP_200_OK,
+        summary="Honest Today View Aggregator",
+    )
+    async def get_today(
+        service: TasksService = Depends(get_tasks_service),
+        user: UserDTO = Depends(get_current_user),
+    ) -> TodayResponse:
+        payload = await service.build_today_payload(user.id)
+        return TodayResponse.model_validate(payload)
+
+    @router.get(
+        "",
+        response_model=list[TaskResponse],
+        status_code=status.HTTP_200_OK,
+        summary="List Tasks",
+    )
+    async def list_tasks(
+        assignee: str | None = Query(default=None, pattern="^(user|vigil)$"),
+        task_status: str | None = Query(default=None, alias="status"),
+        limit: int = Query(default=100, ge=1, le=250),
+        service: TasksService = Depends(get_tasks_service),
+        user: UserDTO = Depends(get_current_user),
+    ) -> list[TaskResponse]:
+        items = await service.list_tasks(
+            user.id, assignee=assignee, status=task_status, limit=limit
+        )
+        return [TaskResponse.model_validate(item) for item in items]
+
+    @router.post(
+        "",
+        response_model=TaskResponse,
+        status_code=status.HTTP_201_CREATED,
+        summary="Create Task",
+    )
+    async def create_task(
+        payload: TaskCreateRequest,
+        service: TasksService = Depends(get_tasks_service),
+        user: UserDTO = Depends(get_current_user),
+    ) -> TaskResponse:
+        task = await service.create_task(
+            TaskCreateDTO(
+                user_id=user.id,
+                assignee=payload.assignee,
+                title=payload.title,
+                notes=payload.notes,
+                status=payload.status,
+                due_at=payload.due_at,
+                scheduled_at=payload.scheduled_at,
+                recurrence_rule=payload.recurrence_rule,
+                instruction=payload.instruction,
+                done_criteria=payload.done_criteria,
+                approval_policy=payload.approval_policy,
+            )
+        )
+        return TaskResponse.model_validate(task)
+
+    @router.patch(
+        "/{task_id}",
+        response_model=TaskResponse,
+        status_code=status.HTTP_200_OK,
+        summary="Update Task",
+    )
+    async def update_task(
+        task_id: UUID,
+        payload: TaskUpdateRequest,
+        service: TasksService = Depends(get_tasks_service),
+        user: UserDTO = Depends(get_current_user),
+    ) -> TaskResponse:
+        fields = payload.model_fields_set
+        updated = await service.update_task(
+            task_id,
+            user.id,
+            TaskUpdateDTO(
+                title=payload.title,
+                notes=payload.notes,
+                assignee=payload.assignee,
+                status=payload.status,
+                due_at=payload.due_at,
+                scheduled_at=payload.scheduled_at,
+                recurrence_rule=payload.recurrence_rule,
+                instruction=payload.instruction,
+                done_criteria=payload.done_criteria,
+                approval_policy=payload.approval_policy,
+                clear_due_at="due_at" in fields and payload.due_at is None,
+                clear_scheduled_at="scheduled_at" in fields
+                and payload.scheduled_at is None,
+                clear_recurrence_rule="recurrence_rule" in fields
+                and payload.recurrence_rule is None,
+            ),
+        )
+        if updated is None:
+            from src.config.exceptions import NotFoundError
+
+            raise NotFoundError(f"Task {task_id} not found")
+        return TaskResponse.model_validate(updated)
+
+    @router.delete(
+        "/{task_id}",
+        status_code=status.HTTP_204_NO_CONTENT,
+        summary="Delete Task",
+    )
+    async def delete_task(
+        task_id: UUID,
+        service: TasksService = Depends(get_tasks_service),
+        user: UserDTO = Depends(get_current_user),
+    ) -> Response:
+        deleted = await service.delete_task(task_id, user.id)
+        if not deleted:
+            from src.config.exceptions import NotFoundError
+
+            raise NotFoundError(f"Task {task_id} not found")
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @router.post(
+        "/{task_id}/run-now",
+        response_model=TaskResponse,
+        status_code=status.HTTP_200_OK,
+        summary="Trigger For Vigil Task Immediately",
+    )
+    async def run_task_now(
+        task_id: UUID,
+        service: TasksService = Depends(get_tasks_service),
+        user: UserDTO = Depends(get_current_user),
+    ) -> TaskResponse:
+        task = await service.run_now(task_id, user.id)
+        return TaskResponse.model_validate(task)
+
+    return router

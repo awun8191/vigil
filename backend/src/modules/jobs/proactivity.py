@@ -220,11 +220,13 @@ async def run_ambient_proactivity_pass(
     store: Any | None = None,
     now: datetime | None = None,
     force: bool = False,
+    tick_result: Any | None = None,
 ) -> dict[str, Any]:
     """Run one ambient proactivity check for a user, surfacing Home cards only.
 
-    Returns a summary dictionary with ``status`` and ``cards_created``.
-    Never writes to chat sessions or message tables.
+    Executes the zero-token deterministic heartbeat pre-check when a database
+    session is active (or ``tick_result`` is supplied) so quiet periods wake
+    zero LLM calls. Never writes to chat sessions or message tables.
     """
     if not getattr(settings, "AMBIENT_PROACTIVITY_ENABLED", True) and not force:
         return {"status": "disabled", "cards_created": 0}
@@ -255,8 +257,37 @@ async def run_ambient_proactivity_pass(
     ):
         return {"status": "skipped_quiet_hours", "cards_created": 0, "timezone": tz_name}
 
+    if tick_result is None and isinstance(session, AsyncSession):
+        from src.modules.jobs.heartbeat_tick import run_heartbeat_tick
+
+        tick_result = await run_heartbeat_tick(
+            session=session,
+            settings=settings,
+            user_id=user_id,
+            now=now,
+        )
+
+    if tick_result is not None and not tick_result.wake_agent and not force:
+        return {
+            "status": "quiet_heartbeat",
+            "cards_created": 0,
+            "enqueued_tasks": len(getattr(tick_result, "enqueued_task_ids", [])),
+            "digest_items": len(getattr(tick_result, "digest_items", [])),
+        }
+
     cards_service = CardsService(session=session, settings=settings)
     signals = await _gather_ambient_signals(session, user_id, cards_service)
+    if tick_result is not None and getattr(tick_result, "findings", None):
+        signals["heartbeat_findings"] = [
+            {
+                "kind": f.kind,
+                "title": f.title,
+                "severity": f.severity,
+                "dedupe_key": f.dedupe_key,
+                "details": f.details,
+            }
+            for f in tick_result.findings
+        ]
     if signals["ambient_cards_today"] >= MAX_DAILY_AMBIENT_CARDS and not force:
         return {"status": "daily_cap_reached", "cards_created": 0}
 
@@ -299,6 +330,19 @@ async def run_ambient_proactivity_pass(
         card_type = "general"
     thread_id = parsed.get("thread_id")
     thread_key = str(thread_id).strip()[:255] if thread_id else f"ambient:{user_id}:{title[:64]}"
+    raw_dedupe = parsed.get("dedupe_key")
+    if not raw_dedupe and tick_result is not None and getattr(tick_result, "findings", None):
+        raw_dedupe = tick_result.findings[0].dedupe_key
+    dedupe_key = str(raw_dedupe).strip()[:255] if raw_dedupe else None
+    if (
+        dedupe_key
+        and urgency != "critical"
+        and await cards_service.has_recent_dedupe_key(
+            user_id, dedupe_key, window_hours=72, now=now
+        )
+    ):
+        return {"status": "deduped", "cards_created": 0, "dedupe_key": dedupe_key}
+
     initial_prompt = str(
         parsed.get("initial_prompt") or f"Help me with: {title}. {summary or ''}".strip()
     )[:2000]
@@ -310,6 +354,7 @@ async def run_ambient_proactivity_pass(
             type=card_type,
             urgency=urgency,
             proactivity_tag="Ambient Check-In",
+            dedupe_key=dedupe_key,
             verb=verb,
             title=title,
             summary=summary,

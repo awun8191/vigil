@@ -102,10 +102,7 @@ export default function App() {
                 <Route path="/agent" element={<HomeRoute />} />
                 <Route path="/agent/chat" element={<ChatRoute />} />
                 <Route path="/agent/chat/:sessionId" element={<ChatRoute />} />
-                <Route
-                  path="/agent/settings"
-                  element={<Navigate to="/agent/settings/memory" replace />}
-                />
+                <Route path="/agent/settings" element={<SettingsRoute />} />
                 <Route path="/agent/settings/:section" element={<SettingsRoute />} />
               </Route>
 

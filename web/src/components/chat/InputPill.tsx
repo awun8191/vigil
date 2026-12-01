@@ -13,6 +13,7 @@ import {
 import { AnimatePresence, motion } from 'framer-motion';
 import { useEffect, useRef, useState } from 'react';
 import type { ClipboardEvent, DragEvent } from 'react';
+import { DocumentModal } from '@/components/ui/DocumentModal';
 import { HandoffBeam, type BeamPhase } from '@/components/ui/handoff-beam';
 import { API_BASE, getEffectiveBearerToken } from '@/lib/api';
 
@@ -21,31 +22,25 @@ const spring = { type: 'spring' as const, stiffness: 400, damping: 30 };
 interface PendingFile {
   id: string;
   file: File;
+  isImage: boolean;
   previewUrl: string | null;
-}
-
-function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function FileChipIcon({ name, mimeType }: { name: string; mimeType: string }) {
   const ext = name.includes('.') ? (name.split('.').pop()?.toLowerCase() ?? '') : '';
   if (mimeType.startsWith('image/') || ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg'].includes(ext)) {
-    return <ImageIcon size={13} strokeWidth={1.65} className="shrink-0 text-[var(--text-muted)]" />;
+    return <ImageIcon size={17} strokeWidth={1.65} className="shrink-0 text-[var(--text-muted)]" />;
   }
   if (['xlsx', 'xlsm', 'csv', 'tsv'].includes(ext)) {
-    return <FileSpreadsheet size={13} strokeWidth={1.65} className="shrink-0 text-[var(--text-muted)]" />;
+    return <FileSpreadsheet size={17} strokeWidth={1.65} className="shrink-0 text-[var(--text-muted)]" />;
   }
   if (['html', 'htm', 'json', 'yaml', 'yml', 'py', 'ts', 'tsx', 'js', 'sh', 'sql'].includes(ext)) {
-    return <FileCode2 size={13} strokeWidth={1.65} className="shrink-0 text-[var(--text-muted)]" />;
+    return <FileCode2 size={17} strokeWidth={1.65} className="shrink-0 text-[var(--text-muted)]" />;
   }
   if (['pdf', 'docx', 'pptx', 'md', 'txt'].includes(ext)) {
-    return <FileText size={13} strokeWidth={1.65} className="shrink-0 text-[var(--text-muted)]" />;
+    return <FileText size={17} strokeWidth={1.65} className="shrink-0 text-[var(--text-muted)]" />;
   }
-  return <Paperclip size={12} strokeWidth={1.5} className="shrink-0 text-[var(--text-muted)]" />;
+  return <Paperclip size={16} strokeWidth={1.6} className="shrink-0 text-[var(--text-muted)]" />;
 }
 
 /**
@@ -83,6 +78,7 @@ export function InputPill({
   const [dragActive, setDragActive] = useState(false);
   const [recording, setRecording] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [previewItem, setPreviewItem] = useState<PendingFile | null>(null);
   const [analyser, setAnalyser] = useState<AnalyserNode | null>(null);
 
   const areaRef = useRef<HTMLTextAreaElement>(null);
@@ -117,14 +113,16 @@ export function InputPill({
             item.file.lastModified === file.lastModified,
         );
         if (isDuplicate) continue;
-        const isImage = file.type.startsWith('image/');
+        const ext = file.name.includes('.') ? (file.name.split('.').pop()?.toLowerCase() ?? '') : '';
+        const isImage =
+          file.type.startsWith('image/') ||
+          ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg'].includes(ext);
         const previewUrl =
-          isImage && typeof URL.createObjectURL === 'function'
-            ? URL.createObjectURL(file)
-            : null;
+          typeof URL.createObjectURL === 'function' ? URL.createObjectURL(file) : null;
         next.push({
           id: `${file.name}-${file.size}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
           file,
+          isImage,
           previewUrl,
         });
       }
@@ -370,36 +368,60 @@ export function InputPill({
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 8 }}
               transition={spring}
-              className="mb-2 flex flex-wrap gap-2 px-2"
+              className="mb-2.5 flex flex-wrap items-end gap-2.5 px-1"
             >
-              {files.map((item) => (
-                <span
-                  key={item.id}
-                  className="glass inline-flex items-center gap-2 rounded-[var(--r-inner)] py-1 pl-2.5 pr-1.5 text-xs text-[var(--text)]"
-                >
-                  {item.previewUrl ? (
-                    <img
-                      src={item.previewUrl}
-                      alt={item.file.name}
-                      className="h-6 w-6 rounded-[6px] object-cover border border-[var(--border)]"
-                    />
-                  ) : (
-                    <FileChipIcon name={item.file.name} mimeType={item.file.type} />
-                  )}
-                  <span className="max-w-[180px] truncate font-medium">{item.file.name}</span>
-                  <span className="font-mono text-[10.5px] text-[var(--text-muted)]">
-                    {formatBytes(item.file.size)}
-                  </span>
-                  <button
-                    type="button"
-                    aria-label={`Remove ${item.file.name}`}
-                    onClick={() => removeFile(item.id)}
-                    className="flex h-5 w-5 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[color-mix(in_srgb,var(--text)_10%,transparent)] hover:text-[var(--text)]"
+              {files.map((item) =>
+                item.isImage && item.previewUrl ? (
+                  <div
+                    key={item.id}
+                    className="hark-card group relative h-[96px] w-[96px] overflow-hidden rounded-[20px]"
                   >
-                    <X size={12} strokeWidth={1.5} />
-                  </button>
-                </span>
-              ))}
+                    <button
+                      type="button"
+                      onClick={() => setPreviewItem(item)}
+                      aria-label={`Preview ${item.file.name}`}
+                      className="block h-full w-full cursor-pointer"
+                    >
+                      <img
+                        src={item.previewUrl}
+                        alt={item.file.name}
+                        className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
+                      />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Remove ${item.file.name}`}
+                      onClick={() => removeFile(item.id)}
+                      className="absolute right-2 top-2 flex h-6 w-6 items-center justify-center rounded-full bg-black/65 text-white backdrop-blur-sm transition-colors hover:bg-black/80 active:scale-95"
+                    >
+                      <X size={12} strokeWidth={2} />
+                    </button>
+                  </div>
+                ) : (
+                  <div
+                    key={item.id}
+                    className="hark-card relative inline-flex max-w-[260px] items-center rounded-[20px] text-[13.5px] text-[var(--text)]"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setPreviewItem(item)}
+                      aria-label={`Preview ${item.file.name}`}
+                      className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 py-3.5 pl-4 pr-10 text-left"
+                    >
+                      <FileChipIcon name={item.file.name} mimeType={item.file.type} />
+                      <span className="truncate font-medium text-[var(--text)]">{item.file.name}</span>
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Remove ${item.file.name}`}
+                      onClick={() => removeFile(item.id)}
+                      className="absolute right-2 top-2 flex h-6 w-6 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--text)_14%,transparent)] text-[var(--text)] transition-colors hover:bg-[color-mix(in_srgb,var(--text)_24%,transparent)] active:scale-95"
+                    >
+                      <X size={12} strokeWidth={2} />
+                    </button>
+                  </div>
+                ),
+              )}
             </motion.div>
           )}
         </AnimatePresence>
@@ -540,6 +562,33 @@ export function InputPill({
           </div>
         </HandoffBeam>
       </div>
+      <DocumentModal
+        open={Boolean(previewItem && previewItem.previewUrl)}
+        onClose={() => setPreviewItem(null)}
+        ariaLabel={previewItem?.file.name ?? 'Attachment preview'}
+        title={previewItem?.file.name}
+        maxWidthClass="max-w-4xl"
+      >
+        {previewItem && previewItem.previewUrl ? (
+          previewItem.isImage ? (
+            <div className="flex min-h-0 flex-1 items-center justify-center">
+              <img
+                src={previewItem.previewUrl}
+                alt={previewItem.file.name}
+                className="max-h-full max-w-full rounded-[22px] object-contain"
+              />
+            </div>
+          ) : (
+            <div className="hark-card flex min-h-0 flex-1 flex-col overflow-hidden rounded-[24px] bg-[var(--surface-solid)]">
+              <iframe
+                src={`${previewItem.previewUrl}#toolbar=0&navpanes=0`}
+                title={previewItem.file.name}
+                className="h-full w-full border-0 bg-white"
+              />
+            </div>
+          )
+        ) : null}
+      </DocumentModal>
     </div>
   );
 }

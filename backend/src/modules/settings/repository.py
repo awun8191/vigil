@@ -17,6 +17,15 @@ class UserSettingsDTO:
     preferred_model_tier: str
     default_browser_driver: str = "auto"
     disabled_browser_drivers: list[str] = field(default_factory=list)
+    sandbox_internet_enabled: bool = False
+    main_agent_max_iterations: int = 40
+    subagent_max_iterations: int = 15
+    main_agent_reasoning_effort: str = "medium"
+    subagent_reasoning_effort: str = "medium"
+    background_task_ttl_seconds: int = 1800
+    subagent_ttl_seconds: int = 900
+    preferred_model_provider: str = ""
+    preferred_model_id: str = ""
 
 
 @dataclass(frozen=True)

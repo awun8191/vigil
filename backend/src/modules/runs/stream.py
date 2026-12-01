@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from typing import AsyncIterator
+from typing import Any, AsyncIterator
 from uuid import UUID
 
 from src.modules.runs.repository import RunStepDTO, RunsRepository
@@ -156,6 +156,114 @@ async def stream_run_events(
             if max_duration_seconds is not None:
                 if (now - started_at) >= max_duration_seconds:
                     return
+            if (now - last_write_at) >= keepalive_interval:
+                yield KEEPALIVE_COMMENT
+                last_write_at = now
+
+            await asyncio.sleep(poll_interval)
+    except asyncio.CancelledError:
+        await _release_read_tx()
+        return
+
+
+def format_subagent_sse_event(
+    subagent: Any,
+    *,
+    event_name: str,
+    documents: list[dict[str, Any]] | None = None,
+) -> str:
+    """Encode a subagent lifecycle update (e.g. ``subagent.completed``) as an SSE frame without full_output."""
+    payload = {
+        "event": event_name,
+        "id": str(subagent.id),
+        "run_id": str(subagent.run_id),
+        "parent_run_id": str(subagent.parent_run_id),
+        "session_id": str(subagent.session_id) if subagent.session_id else None,
+        "role": subagent.role,
+        "reasoning_effort": subagent.reasoning_effort,
+        "status": subagent.status,
+        "compressed_summary": subagent.compressed_summary,
+        "error": subagent.error,
+        "step_count": int(getattr(subagent, "step_count", 0) or 0),
+        "token_usage": dict(getattr(subagent, "token_usage", {}) or {}),
+        "cost_usd": round(int(getattr(subagent, "cost_micros", 0) or 0) / 1_000_000, 6),
+        "documents": list(documents or ()),
+        "viewed_at": subagent.viewed_at.isoformat() if subagent.viewed_at else None,
+        "injected_at": subagent.injected_at.isoformat() if subagent.injected_at else None,
+        "created_at": subagent.created_at.isoformat() if subagent.created_at else None,
+        "completed_at": subagent.completed_at.isoformat() if subagent.completed_at else None,
+    }
+    frame_id = f"{subagent.run_id}:{subagent.status}"
+    return f"id: {frame_id}\nevent: {event_name}\ndata: {json.dumps(payload)}\n\n"
+
+
+async def stream_session_subagent_events(
+    store: Any,
+    session_id: UUID,
+    *,
+    last_event_id: str | None = None,
+    poll_interval: float = 0.5,
+    keepalive_interval: float = KEEPALIVE_INTERVAL_SECONDS,
+    max_duration_seconds: float | None = None,
+) -> AsyncIterator[str]:
+    """Stream ``subagent.updated`` and ``subagent.completed`` frames for a chat session."""
+    loop = asyncio.get_running_loop()
+    started_at = loop.time()
+    last_write_at = started_at
+    seen_statuses: dict[UUID, str] = {}
+
+    if last_event_id and ":" in last_event_id:
+        raw_id, raw_status = last_event_id.split(":", 1)
+        try:
+            seen_statuses[UUID(raw_id)] = raw_status
+        except ValueError:
+            pass
+
+    async def _release_read_tx() -> None:
+        session = getattr(store, "session", None) or getattr(
+            getattr(store, "journal", None), "session", None
+        )
+        in_tx = getattr(session, "in_transaction", None)
+        rollback = getattr(session, "rollback", None)
+        if callable(rollback) and (not callable(in_tx) or in_tx()):
+            try:
+                await asyncio.shield(rollback())
+            except BaseException:
+                pass
+
+    terminal_statuses = {"completed", "failed", "cancelled"}
+    get_docs_fn = getattr(store, "get_subagent_documents", None)
+    try:
+        while True:
+            try:
+                rows = await store.list_session_subagent_records(session_id, limit=25)
+            except TypeError:
+                rows = await store.list_session_subagent_records(session_id)
+            emitted_pairs: list[tuple[Any, str, list[dict[str, Any]]]] = []
+            for row in rows:
+                prev = seen_statuses.get(row.run_id)
+                if prev == row.status:
+                    continue
+                seen_statuses[row.run_id] = row.status
+                event_name = (
+                    "subagent.completed"
+                    if row.status in terminal_statuses
+                    else "subagent.updated"
+                )
+                docs = (
+                    await get_docs_fn(row.run_id)
+                    if callable(get_docs_fn) and row.status in terminal_statuses
+                    else []
+                )
+                emitted_pairs.append((row, event_name, docs))
+            await _release_read_tx()
+            for row, event_name, docs in emitted_pairs:
+                yield format_subagent_sse_event(row, event_name=event_name, documents=docs)
+                last_write_at = loop.time()
+
+            now = loop.time()
+            if max_duration_seconds is not None and (now - started_at) >= max_duration_seconds:
+                return
             if (now - last_write_at) >= keepalive_interval:
                 yield KEEPALIVE_COMMENT
                 last_write_at = now

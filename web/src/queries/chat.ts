@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
-import { userMessageOf } from '@/lib/errors';
+import { friendlyErrorMessage, userMessageOf } from '@/lib/errors';
 import { releaseIdempotencyKey } from '@/lib/idempotency';
 import type {
   ChatSession,
@@ -117,6 +117,7 @@ export interface AgentChat {
   send: (prompt: string, overrideSessionId?: string, files?: File[]) => void;
   retry: () => void;
   stop: () => void;
+  clearError: () => void;
 }
 
 /**
@@ -139,6 +140,7 @@ export function useAgentChat(
   const [finalisedRunId, setFinalisedRunId] = useState<string | null>(null);
   const optimisticIdRef = useRef<string | null>(null);
   const sessionIdRef = useRef<string | null>(sessionId);
+  const lastSubmissionRef = useRef<{ prompt: string; files?: File[] } | null>(null);
 
   const subscription = useRun(activeRunId);
   const steps = subscription.steps;
@@ -272,21 +274,36 @@ export function useAgentChat(
       if (optimisticId) clearOptimisticFlag(optimisticId);
       appendAnswer({ content: finalContent || 'The run finished without producing a reply.' });
     } else {
-      const reason =
-        typeof terminal.payload['reason'] === 'string' ? (terminal.payload['reason'] as string) : 'The run failed.';
-      if (reason === 'cancelled') {
+      const isCancelled = terminal.payload['reason'] === 'cancelled';
+      if (isCancelled) {
         // Stopped on purpose: no reply, no failure notice.
         if (optimisticId) clearOptimisticFlag(optimisticId);
-      } else if (optimisticId && target) {
-        queryClient.setQueryData<StreamMessage[]>(messagesKey(target), (current) =>
-          current
-            ? current.map((m) =>
-                m.id === optimisticId
-                  ? { ...m, local_state: 'failed', failure_class: 'network', failure_reason: reason }
-                  : m,
-              )
-            : current,
-        );
+      } else {
+        const rawMessage =
+          typeof terminal.payload['message'] === 'string' && terminal.payload['message'].length > 0
+            ? (terminal.payload['message'] as string)
+            : typeof terminal.payload['reason'] === 'string' && terminal.payload['reason'].length > 0
+              ? (terminal.payload['reason'] as string)
+              : 'The run failed.';
+        const code =
+          typeof terminal.payload['code'] === 'string' ? (terminal.payload['code'] as string) : undefined;
+        const statusCode =
+          typeof terminal.payload['status_code'] === 'number'
+            ? (terminal.payload['status_code'] as number)
+            : undefined;
+        const friendlyReason = friendlyErrorMessage(rawMessage, { code, statusCode });
+        setError(friendlyReason);
+        if (target) {
+          queryClient.setQueryData<StreamMessage[]>(messagesKey(target), (current) => {
+            if (!current) return current;
+            const hasOptimistic = optimisticId && current.some((m) => m.id === optimisticId);
+            return current.map((m) =>
+              (hasOptimistic ? m.id === optimisticId : m.role === 'user' && m.run_id === activeRunId)
+                ? { ...m, local_state: 'failed', failure_class: 'network', failure_reason: friendlyReason }
+                : m,
+            );
+          });
+        }
       }
     }
     optimisticIdRef.current = null;
@@ -331,6 +348,8 @@ export function useAgentChat(
           workspace_path: `/workspace/${f.name}`,
           content_type: f.type || 'application/octet-stream',
           size_bytes: f.size,
+          local_preview_url:
+            typeof URL.createObjectURL === 'function' ? URL.createObjectURL(f) : null,
         }));
 
         const displayPrompt =
@@ -341,6 +360,10 @@ export function useAgentChat(
 
         const localId = `local-user-${Date.now()}`;
         optimisticIdRef.current = localId;
+        lastSubmissionRef.current = {
+          prompt: trimmed,
+          files: attachedFiles.length > 0 ? attachedFiles : undefined,
+        };
         setLastPrompt(displayPrompt);
         setError(null);
         queryClient.setQueryData<StreamMessage[]>(messagesKey(target), (current) => {
@@ -365,7 +388,13 @@ export function useAgentChat(
               sessionId: target,
               projectId,
             });
-            uploadedAttachments = uploadRes.files;
+            uploadedAttachments = uploadRes.files.map((item, idx) => ({
+              ...item,
+              local_preview_url:
+                optimisticAttachments[idx]?.local_preview_url ??
+                optimisticAttachments.find((opt) => opt.name === item.name)?.local_preview_url ??
+                null,
+            }));
             if (projectId) {
               void queryClient.invalidateQueries({
                 queryKey: projectDetailKey(projectId),
@@ -373,14 +402,18 @@ export function useAgentChat(
             }
           }
 
+          const payloadAttachments = uploadedAttachments.map(
+            ({ local_preview_url: _local, ...rest }) => rest,
+          );
+
           const run = await api.createRun(
             {
               config_id: configId,
               session_id: target,
               initial_prompt: trimmed || null,
               project_id: projectId ?? null,
-              ...(uploadedAttachments.length > 0
-                ? { attachments: uploadedAttachments }
+              ...(payloadAttachments.length > 0
+                ? { attachments: payloadAttachments }
                 : {}),
             },
             `chat:send:${target}:${Date.now()}`,
@@ -437,8 +470,15 @@ export function useAgentChat(
   }, [activeRunId, cancelRunMutation]);
 
   const retry = useCallback(() => {
-    if (lastPrompt) send(lastPrompt);
+    const last = lastSubmissionRef.current;
+    if (last && (last.prompt || (last.files && last.files.length > 0))) {
+      void send(last.prompt, undefined, last.files);
+    } else if (lastPrompt) {
+      void send(lastPrompt);
+    }
   }, [lastPrompt, send]);
+
+  const clearError = useCallback(() => setError(null), []);
 
   return {
     streaming,
@@ -451,5 +491,6 @@ export function useAgentChat(
     send,
     retry,
     stop,
+    clearError,
   };
 }

@@ -28,14 +28,19 @@ import type {
   RunCancelResponse,
   RunCreateRequest,
   RunMessageResponse,
+  RunSteerRequest,
+  RunSteerResponse,
   RunStep,
   RunUploadResponse,
+  SubagentRun,
   SseEvent,
   SkillInstallRequest,
   SkillResponse,
   StreamState,
   SyncTrigger,
   SystemLimits,
+  QueueStats,
+  JobItem,
   UserSettings,
   UserSettingsUpdateRequest,
   VaultSecretDTO,
@@ -45,6 +50,10 @@ import type {
   PersonalizationUpdateRequest,
   MemoryChunkListResponse,
   MemorySearchResponse,
+  TaskCreateRequest,
+  TaskItem,
+  TaskUpdateRequest,
+  TodayResponse,
   Widget,
 } from '@/types';
 
@@ -102,7 +111,14 @@ export interface VigilApi {
   /** Resolves the pinned server-side default agent config, creating it on the first call. */
   getDefaultAgentConfig(): Promise<AgentConfigResponse>;
   getContextUsage(sessionId?: string): Promise<ContextUsageResponse>;
+  listSessionSubagents(sessionId: string): Promise<SubagentRun[]>;
+  viewSubagentRun(runId: string): Promise<SubagentRun>;
+  openSubagentStream(
+    sessionId: string,
+    options: { handlers: StreamHandlers },
+  ): () => void;
   cancelRun(runId: string, scope: string): Promise<RunCancelResponse>;
+  steerRun(runId: string, body: RunSteerRequest, scope: string): Promise<RunSteerResponse>;
 
   /**
    * Subscribe to `GET /runs/{id}/events`. Frames carry `id: <step_number>`,
@@ -134,7 +150,11 @@ export interface VigilApi {
   health(): Promise<HealthStatus>;
   getSettings(): Promise<UserSettings>;
   updateSettings(body: UserSettingsUpdateRequest, scope: string): Promise<UserSettings>;
+  getModelCatalog(opts?: { refresh?: boolean }): Promise<import('@/types').ModelCatalogResponse>;
   getLimits(): Promise<SystemLimits>;
+  getQueueStats(): Promise<QueueStats>;
+  listJobs(params?: { status?: string; type?: string; run_id?: string; limit?: number }): Promise<JobItem[]>;
+  cancelJob(jobId: string, scope: string): Promise<JobItem>;
   listConnectors(): Promise<ConnectorAccount[]>;
   syncConnector(accountId: string, scope: string): Promise<SyncTrigger>;
   authorizeGoogleConnector(connectorId?: string): Promise<{ authorization_url: string }>;
@@ -202,5 +222,13 @@ export interface VigilApi {
   ): Promise<Project>;
   uploadProjectFiles(projectId: string, files: File[]): Promise<ProjectFile[]>;
   deleteProject(projectId: string, scope: string): Promise<void>;
+
+  /* Persistent Tasks & Honest Today View */
+  listTasks(params?: { assignee?: 'user' | 'vigil'; status?: string }): Promise<TaskItem[]>;
+  getToday(): Promise<TodayResponse>;
+  createTask(body: TaskCreateRequest, scope: string): Promise<TaskItem>;
+  updateTask(taskId: string, body: TaskUpdateRequest, scope: string): Promise<TaskItem>;
+  deleteTask(taskId: string, scope: string): Promise<void>;
+  runTaskNow(taskId: string, scope: string): Promise<TaskItem>;
 }
 

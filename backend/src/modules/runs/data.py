@@ -86,6 +86,27 @@ class RunMessageResponse(BaseModel):
     created_at: datetime = Field(..., description="Row creation timestamp.")
 
 
+class RunSteerRequest(BaseModel):
+    """Inbound request to steer an active run (typically a background subagent)."""
+
+    instruction: str = Field(..., min_length=1, max_length=4000, description="Mid-run steering directive.")
+    priority: Literal["next_step", "urgent"] = Field(
+        default="next_step",
+        description="Whether to inject at the next reasoning turn or short-circuit remaining queued local tool calls.",
+    )
+
+
+class RunSteerResponse(BaseModel):
+    """Confirmation that a steering instruction has been queued for an active run."""
+
+    id: UUID = Field(..., description="Steering event UUID.")
+    run_id: UUID = Field(..., description="Target run UUID.")
+    source: Literal["user", "parent_agent"] = Field(..., description="Origin of the steering instruction.")
+    priority: Literal["next_step", "urgent"] = Field(..., description="Delivery priority.")
+    instruction: str = Field(..., description="Queued instruction text.")
+    created_at: datetime = Field(..., description="Timestamp queued.")
+
+
 class RunStepResponse(BaseModel):
     """Wire representation of an execution step event."""
     model_config = ConfigDict(from_attributes=True)
@@ -99,6 +120,8 @@ class RunStepResponse(BaseModel):
         "tool_result",
         "message_delta",
         "approval_required",
+        "steering_applied",
+        "subagent.completed",
         "run_completed",
         "run_failed",
         "compaction",
@@ -163,3 +186,40 @@ class ContextUsageResponse(BaseModel):
     last_run_id: UUID | None = None
     last_run_status: str | None = None
     last_run_at: datetime | None = None
+
+
+class SubagentDocumentRef(BaseModel):
+    """Document/artifact generated or referenced by a subagent run."""
+
+    name: str
+    path: str | None = None
+    artifact_id: UUID | None = None
+    kind: str | None = None
+    relation: Literal["generated", "referenced"] = "referenced"
+
+
+class SubagentRunResponse(BaseModel):
+    """Durable subagent metadata, compressed provenance summary, and optional full archived output."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    run_id: UUID
+    parent_run_id: UUID
+    session_id: UUID | None = None
+    role: str
+    task_prompt: str | None = None
+    reasoning_effort: str | None = None
+    status: Literal["queued", "running", "completed", "failed", "cancelled"]
+    full_output: str | None = None
+    compressed_summary: str | None = None
+    error: str | None = None
+    step_count: int = 0
+    token_usage: dict[str, int] = Field(default_factory=dict)
+    cost_micros: int = 0
+    cost_usd: float = 0.0
+    documents: list[SubagentDocumentRef] = Field(default_factory=list)
+    viewed_at: datetime | None = None
+    injected_at: datetime | None = None
+    created_at: datetime
+    completed_at: datetime | None = None

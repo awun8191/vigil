@@ -105,6 +105,49 @@ class RunStepCreateDTO:
     payload: dict[str, Any]
 
 
+@dataclass(frozen=True)
+class SteeringEventDTO:
+    """Queued steering instruction targeting an active run."""
+
+    id: UUID
+    run_id: UUID
+    user_id: UUID | None
+    source: str  # "user" | "parent_agent"
+    instruction: str
+    priority: str  # "next_step" | "urgent"
+    consumed_at: datetime | None
+    created_at: datetime
+
+
+@dataclass(frozen=True)
+class SubagentRunDTO:
+    """Durable record of a delegated background subagent and compressed provenance summary."""
+
+    id: UUID
+    run_id: UUID
+    parent_run_id: UUID
+    session_id: UUID | None
+    user_id: UUID | None
+    role: str
+    task_prompt: str | None
+    reasoning_effort: str | None
+    status: str
+    full_output: str | None
+    compressed_summary: str | None
+    error: str | None
+    step_count: int
+    token_usage: dict[str, int]
+    cost_micros: int
+    viewed_at: datetime | None
+    injected_at: datetime | None
+    created_at: datetime
+    completed_at: datetime | None
+
+    @property
+    def cost_usd(self) -> float:
+        return self.cost_micros / 1_000_000
+
+
 @runtime_checkable
 class RunsRepository(Protocol):
     """Protocol contract for agent run state, turns, steps, and configurations."""

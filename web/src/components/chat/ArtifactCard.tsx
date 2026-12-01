@@ -1,17 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
-import { createPortal } from 'react-dom';
 import { useSearchParams } from 'react-router-dom';
 import {
   Download,
-  ExternalLink,
   FileCode2,
   FileSpreadsheet,
   FileText,
   Image as ImageIcon,
-  X,
-  ZoomIn,
-  ZoomOut,
   Pin,
   Eye,
   Code,
@@ -22,6 +17,7 @@ import {
 import { api } from '@/lib/api';
 import type { Artifact, RunStepEvent } from '@/types';
 import { buildThemedMicroAppSrcDoc } from '@/components/widgets/microAppTheme';
+import { DocumentModal } from '@/components/ui/DocumentModal';
 import { MarkdownContent } from './MarkdownContent';
 
 export const PINNED_WIDGETS_STORAGE_KEY = 'vigil_pinned_widgets';
@@ -93,9 +89,11 @@ export interface DeliverableItem {
   sha256: string | null;
   preview: string | null;
   format: 'markdown' | 'pdf' | 'docx' | 'xlsx' | 'csv' | 'image' | 'html' | 'text';
+  /** Optional local object URL used for instant preview before/without an artifact row. */
+  localUrl?: string | null;
 }
 
-function detectDeliverableFormat(name: string, rawFormat?: string | null): DeliverableItem['format'] {
+export function detectDeliverableFormat(name: string, rawFormat?: string | null): DeliverableItem['format'] {
   const ext = name.includes('.') ? (name.split('.').pop()?.toLowerCase() ?? '') : '';
   const fmt = (rawFormat ?? '').toLowerCase();
   if (ext === 'md' || ext === 'markdown' || fmt === 'markdown') return 'markdown';
@@ -322,21 +320,25 @@ export function buildDeliverables(
   return items;
 }
 
-function FormatIcon({ format }: { format: DeliverableItem['format'] }) {
+function FormatIcon({
+  format,
+  className = 'text-[var(--text-muted)]',
+}: {
+  format: DeliverableItem['format'];
+  className?: string;
+}) {
   switch (format) {
     case 'xlsx':
     case 'csv':
-      return <FileSpreadsheet size={15} strokeWidth={1.65} className="shrink-0 text-[var(--text-muted)]" />;
+      return <FileSpreadsheet size={16} strokeWidth={1.7} className={`shrink-0 ${className}`} />;
     case 'image':
-      return <ImageIcon size={15} strokeWidth={1.65} className="shrink-0 text-[var(--text-muted)]" />;
+      return <ImageIcon size={16} strokeWidth={1.7} className={`shrink-0 ${className}`} />;
     case 'html':
-      return <FileCode2 size={15} strokeWidth={1.65} className="shrink-0 text-[var(--text-muted)]" />;
+      return <FileCode2 size={16} strokeWidth={1.7} className={`shrink-0 ${className}`} />;
     case 'pdf':
-      return <FileText size={15} strokeWidth={1.65} className="shrink-0 text-[var(--text-muted)]" />;
     case 'docx':
-      return <FileText size={15} strokeWidth={1.65} className="shrink-0 text-[var(--text-muted)]" />;
     default:
-      return <FileText size={15} strokeWidth={1.65} className="shrink-0 text-[var(--text)]" />;
+      return <FileText size={16} strokeWidth={1.7} className={`shrink-0 ${className}`} />;
   }
 }
 
@@ -387,7 +389,15 @@ function ViewerSegment({
   );
 }
 
-export function ArtifactCard({ item, compact = false }: { item: DeliverableItem; compact?: boolean }) {
+export function ArtifactCard({
+  item,
+  compact = false,
+  variant = 'deliverable',
+}: {
+  item: DeliverableItem;
+  compact?: boolean;
+  variant?: 'deliverable' | 'attachment';
+}) {
   const viewerKey = item.artifactId ?? item.id;
   const [searchParams, setSearchParams] = useSearchParams();
   const rawParam = searchParams.get('artifact');
@@ -409,7 +419,6 @@ export function ArtifactCard({ item, compact = false }: { item: DeliverableItem;
   const [fullText, setFullText] = useState<string | null>(item.preview);
   const [loadingBlob, setLoadingBlob] = useState(false);
   const [activeSheet, setActiveSheet] = useState(0);
-  const [zoom, setZoom] = useState(100);
   const [viewMode, setViewMode] = useState<'preview' | 'code'>('preview');
   const [viewportWidth, setViewportWidth] = useState<'375px' | '768px' | '100%'>('100%');
 
@@ -449,8 +458,24 @@ export function ArtifactCard({ item, compact = false }: { item: DeliverableItem;
     item.format === 'docx' ||
     item.format === 'xlsx';
 
+  const effectiveBlobUrl = blobUrl ?? item.localUrl ?? null;
+
   useEffect(() => {
-    if (!item.artifactId) return;
+    if (!item.artifactId) {
+      if (isTextFormat && item.localUrl && !fullText) {
+        let active = true;
+        void fetch(item.localUrl)
+          .then((r) => r.text())
+          .then((text) => {
+            if (active && text) setFullText(text);
+          })
+          .catch(() => undefined);
+        return () => {
+          active = false;
+        };
+      }
+      return;
+    }
     const artifactId = item.artifactId;
     let active = true;
     let createdUrl: string | null = null;
@@ -479,29 +504,11 @@ export function ArtifactCard({ item, compact = false }: { item: DeliverableItem;
       active = false;
       if (createdUrl) URL.revokeObjectURL(createdUrl);
     };
-  }, [item.artifactId, item.format, needsBlobForInline, isTextFormat]);
-
-  useEffect(() => {
-    if (!modalOpen) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') closeViewer();
-    };
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.body.style.overflow = previousOverflow;
-      document.removeEventListener('keydown', onKeyDown);
-    };
-  }, [modalOpen]);
-
-  const handleOpenExternal = () => {
-    if (blobUrl) window.open(blobUrl, '_blank', 'noopener,noreferrer');
-  };
+  }, [item.artifactId, item.localUrl, item.format, needsBlobForInline, isTextFormat]);
 
   const handleDownload = async () => {
     try {
-      let url = blobUrl;
+      let url = effectiveBlobUrl;
       let revokeAfter = false;
       if (!url) {
         if (item.artifactId) {
@@ -533,7 +540,6 @@ export function ArtifactCard({ item, compact = false }: { item: DeliverableItem;
   }, [item.format, fullText, item.preview]);
 
   const currentSheet = sheets[activeSheet] ?? sheets[0];
-  const canOpenExternal = item.format === 'image' || item.format === 'pdf';
   const documentText = fullText ?? item.preview ?? '';
 
   const documentParagraphs = useMemo(() => {
@@ -546,6 +552,75 @@ export function ArtifactCard({ item, compact = false }: { item: DeliverableItem;
 
   return (
     <>
+      {variant === 'attachment' ? (
+        item.format === 'image' ? (
+          <button
+            type="button"
+            onClick={openViewer}
+            aria-label={`Open ${item.name}`}
+            className="group relative block max-w-[260px] cursor-pointer overflow-hidden rounded-[20px] shadow-sm transition-transform hover:scale-[1.01] active:scale-[0.98]"
+          >
+            {effectiveBlobUrl ? (
+              <img
+                src={effectiveBlobUrl}
+                alt={item.name}
+                className="max-h-[220px] w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
+              />
+            ) : (
+              <div className="hark-card flex h-28 w-44 items-center justify-center rounded-[20px] text-[12px] text-[var(--text-muted)]">
+                {loadingBlob ? 'Loading image...' : item.name}
+              </div>
+            )}
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={openViewer}
+            aria-label={`Open ${item.name}`}
+            className="inline-flex h-[52px] max-w-[280px] cursor-pointer items-center gap-3 rounded-[22px] bg-[var(--btn-primary-bg)] px-4 text-left text-[var(--btn-primary-ink)] shadow-sm transition-transform hover:scale-[1.01] active:scale-[0.98]"
+          >
+            <FormatIcon format={item.format} className="text-current opacity-85" />
+            <span className="min-w-0 flex-1 truncate text-[13.5px] font-medium">
+              {item.name}
+            </span>
+          </button>
+        )
+      ) : !compact && item.format !== 'html' ? (
+        item.format === 'image' ? (
+          <button
+            type="button"
+            onClick={openViewer}
+            aria-label={`Open ${item.name}`}
+            className="group my-2 block max-w-[280px] cursor-pointer overflow-hidden rounded-[20px] shadow-sm transition-transform hover:scale-[1.01] active:scale-[0.98]"
+          >
+            {effectiveBlobUrl ? (
+              <img
+                src={effectiveBlobUrl}
+                alt={item.name}
+                className="max-h-[260px] w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
+              />
+            ) : (
+              <div className="hark-card flex h-28 w-44 items-center justify-center rounded-[20px] text-[12px] text-[var(--text-muted)]">
+                {loadingBlob ? 'Loading image...' : item.name}
+              </div>
+            )}
+          </button>
+        ) : (
+          <div className="my-2">
+            <button
+              type="button"
+              onClick={openViewer}
+              aria-label={`Open ${item.name}`}
+              className="inline-flex h-[52px] max-w-full cursor-pointer items-center gap-3 rounded-[22px] bg-[var(--btn-primary-bg)] px-4 text-left text-[var(--btn-primary-ink)] shadow-sm transition-transform hover:scale-[1.01] active:scale-[0.98]"
+            >
+              <FormatIcon format={item.format} className="text-current opacity-85" />
+              <span className="min-w-0 flex-1 truncate text-[13.5px] font-medium">
+                {item.name}
+              </span>
+            </button>
+          </div>
+        )
+      ) : (
       <div className="my-2.5 w-full min-w-0 max-w-full overflow-hidden rounded-squircle-md border border-[var(--border)] bg-[var(--hark-card-bg)]">
         <div className="flex items-center gap-1 pl-3.5 pr-2 py-2">
           <button
@@ -566,14 +641,14 @@ export function ArtifactCard({ item, compact = false }: { item: DeliverableItem;
           <div className="px-3.5 pb-3.5">
             {item.format === 'image' ? (
               <div className="flex flex-col items-center justify-center overflow-hidden rounded-[8px] border border-[var(--border)] bg-[color-mix(in_srgb,var(--text)_2%,transparent)] p-2">
-                {blobUrl ? (
+                {effectiveBlobUrl ? (
                   <button
                     type="button"
                     onClick={openViewer}
                     className="group/img relative block max-h-[340px] cursor-zoom-in overflow-hidden rounded-[6px]"
                   >
                     <img
-                      src={blobUrl}
+                      src={effectiveBlobUrl}
                       alt={item.name}
                       className="max-h-[320px] w-auto max-w-full object-contain transition-transform duration-200 group-hover/img:scale-[1.01]"
                     />
@@ -586,9 +661,9 @@ export function ArtifactCard({ item, compact = false }: { item: DeliverableItem;
               </div>
             ) : item.format === 'pdf' ? (
               <div className="overflow-hidden rounded-[8px] border border-[var(--border)] bg-[color-mix(in_srgb,var(--text)_2%,transparent)]">
-                {blobUrl ? (
+                {effectiveBlobUrl ? (
                   <iframe
-                    src={blobUrl}
+                    src={effectiveBlobUrl}
                     title={item.name}
                     className="h-[340px] w-full border-0"
                   />
@@ -696,70 +771,60 @@ export function ArtifactCard({ item, compact = false }: { item: DeliverableItem;
           </div>
         )}
       </div>
+      )}
 
-      {/* Full-Width Modal Viewer */}
-      {modalOpen
-        ? createPortal(
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={item.name}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-3 backdrop-blur-sm sm:p-6"
-          onClick={closeViewer}
-        >
-          <div
-            className="hark-card flex h-[min(92dvh,940px)] w-full max-w-6xl flex-col overflow-hidden rounded-squircle-lg"
-            onClick={(e) => e.stopPropagation()}
+      <DocumentModal
+        open={modalOpen}
+        onClose={closeViewer}
+        ariaLabel={item.name}
+        title={item.name}
+        action={
+          <button
+            type="button"
+            onClick={handleDownload}
+            aria-label={`Download ${item.name}`}
+            className="inline-flex h-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-[var(--btn-primary-bg)] px-4 text-[13.5px] font-semibold text-[var(--btn-primary-ink)] shadow-sm transition-transform hover:scale-[1.02] active:scale-95"
           >
-            {/* Header: one line, icon actions only */}
-            <div className="flex h-14 shrink-0 items-center gap-2.5 border-b border-[var(--border)] px-4">
-              <FormatIcon format={item.format} />
-              <div className="flex min-w-0 items-baseline gap-2">
-                <span className="truncate text-[13px] font-semibold tracking-[-0.01em] text-[var(--text)]">
-                  {item.name}
-                </span>
-              </div>
-
-              <div className="ml-auto flex items-center gap-0.5">
-                {canOpenExternal ? (
-                  <ViewerIconButton label="Open in new tab" onClick={handleOpenExternal}>
-                    <ExternalLink size={15} strokeWidth={1.7} />
-                  </ViewerIconButton>
-                ) : null}
-                {pinButton}
-                <ViewerIconButton label={`Download ${item.name}`} onClick={handleDownload}>
-                  <Download size={15} strokeWidth={1.7} />
-                </ViewerIconButton>
-                <ViewerIconButton label="Close viewer" onClick={closeViewer}>
-                  <X size={16} strokeWidth={1.7} />
-                </ViewerIconButton>
-              </div>
-            </div>
-
-            {/* Toolbar: only the controls this format needs */}
-            {item.format === 'html' || item.format === 'image' ? (
-              <div className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-[var(--border)] px-4">
-                {item.format === 'html' ? (
-                  <div className="flex items-center gap-0.5 rounded-[9px] bg-[color-mix(in_srgb,var(--text)_7%,transparent)] p-0.5">
-                    <ViewerSegment
-                      active={viewMode === 'preview'}
-                      onClick={() => setViewMode('preview')}
-                    >
-                      <Eye size={12} strokeWidth={1.8} />
-                      Preview
-                    </ViewerSegment>
-                    <ViewerSegment active={viewMode === 'code'} onClick={() => setViewMode('code')}>
-                      <Code size={12} strokeWidth={1.8} />
-                      Code
-                    </ViewerSegment>
-                  </div>
+            <Download size={15} strokeWidth={1.85} />
+            <span>Download</span>
+          </button>
+        }
+      >
+        {item.format === 'image' ? (
+              <div className="flex min-h-0 flex-1 items-center justify-center">
+                {effectiveBlobUrl ? (
+                  <img
+                    src={effectiveBlobUrl}
+                    alt={item.name}
+                    className="max-h-full max-w-full rounded-[22px] object-contain"
+                  />
                 ) : (
-                  <span className="text-[11px] font-medium uppercase tracking-[0.08em] text-[var(--text-muted)]">
-                    Image
+                  <span className="text-[13px] text-white/70">
+                    {loadingBlob ? 'Loading image...' : 'Image preview unavailable.'}
                   </span>
                 )}
+              </div>
+            ) : (
+            <div className="hark-card flex min-h-0 flex-1 flex-col overflow-hidden rounded-[24px] bg-[var(--surface-solid)]">
 
-                {item.format === 'html' && viewMode === 'preview' ? (
+            {/* Toolbar only for interactive HTML micro-apps */}
+            {item.format === 'html' ? (
+              <div className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-[var(--border)] px-4">
+                <div className="flex items-center gap-0.5 rounded-[9px] bg-[color-mix(in_srgb,var(--text)_7%,transparent)] p-0.5">
+                  <ViewerSegment
+                    active={viewMode === 'preview'}
+                    onClick={() => setViewMode('preview')}
+                  >
+                    <Eye size={12} strokeWidth={1.8} />
+                    Preview
+                  </ViewerSegment>
+                  <ViewerSegment active={viewMode === 'code'} onClick={() => setViewMode('code')}>
+                    <Code size={12} strokeWidth={1.8} />
+                    Code
+                  </ViewerSegment>
+                </div>
+
+                {viewMode === 'preview' ? (
                   <div className="flex items-center gap-0.5 rounded-[9px] bg-[color-mix(in_srgb,var(--text)_7%,transparent)] p-0.5">
                     <ViewerSegment
                       active={viewportWidth === '375px'}
@@ -783,24 +848,6 @@ export function ArtifactCard({ item, compact = false }: { item: DeliverableItem;
                       Full
                     </ViewerSegment>
                   </div>
-                ) : item.format === 'image' ? (
-                  <div className="flex items-center gap-1">
-                    <ViewerIconButton
-                      label="Zoom out"
-                      onClick={() => setZoom((z) => Math.max(50, z - 25))}
-                    >
-                      <ZoomOut size={14} strokeWidth={1.7} />
-                    </ViewerIconButton>
-                    <span className="min-w-[2.5rem] text-center font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
-                      {zoom}%
-                    </span>
-                    <ViewerIconButton
-                      label="Zoom in"
-                      onClick={() => setZoom((z) => Math.min(250, z + 25))}
-                    >
-                      <ZoomIn size={14} strokeWidth={1.7} />
-                    </ViewerIconButton>
-                  </div>
                 ) : null}
               </div>
             ) : null}
@@ -823,25 +870,10 @@ export function ArtifactCard({ item, compact = false }: { item: DeliverableItem;
                     {documentText || 'No HTML content available.'}
                   </pre>
                 )
-              ) : item.format === 'image' ? (
-                <div className="scroll-soft flex h-full items-center justify-center overflow-auto bg-[color-mix(in_srgb,var(--text)_5%,transparent)] p-4">
-                  {blobUrl ? (
-                    <img
-                      src={blobUrl}
-                      alt={item.name}
-                      style={{ width: `${zoom}%`, maxWidth: 'none' }}
-                      className="h-auto object-contain transition-all duration-150"
-                    />
-                  ) : (
-                    <span className="text-[13px] text-[var(--text-muted)]">
-                      {loadingBlob ? 'Loading image...' : 'Image preview unavailable.'}
-                    </span>
-                  )}
-                </div>
               ) : item.format === 'pdf' ? (
-                blobUrl ? (
+                effectiveBlobUrl ? (
                   <iframe
-                    src={blobUrl}
+                    src={`${effectiveBlobUrl}#toolbar=0&navpanes=0`}
                     title={item.name}
                     className="h-full w-full border-0 bg-[var(--surface-solid)]"
                   />
@@ -939,10 +971,9 @@ export function ArtifactCard({ item, compact = false }: { item: DeliverableItem;
                 </div>
               )}
             </div>
-          </div>
-        </div>
-        , document.body)
-        : null}
+            </div>
+            )}
+      </DocumentModal>
     </>
   );
 }

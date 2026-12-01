@@ -6,19 +6,17 @@ import {
   Check,
   Clock,
   Copy,
-  Download,
-  FileCode2,
-  FileSpreadsheet,
-  FileText,
-  Image as ImageIcon,
-  Paperclip,
 } from 'lucide-react';
-import { api } from '@/lib/api';
 import type { Artifact, RunAttachmentItem, StreamMessage } from '@/types';
 import { Bubble, BubbleContent } from '@/components/ui/c-message-3-utils/bubble';
 import { MarkdownContent } from './MarkdownContent';
 import { ThinkingCapsule } from './ThinkingCapsule';
-import { ArtifactCard, buildDeliverables } from './ArtifactCard';
+import {
+  ArtifactCard,
+  buildDeliverables,
+  detectDeliverableFormat,
+  type DeliverableItem,
+} from './ArtifactCard';
 import { LiveBrowserCard, buildBrowserPreviews } from './LiveBrowserCard';
 import { runArtifactsKey, useRunArtifacts, useRunSteps } from '@/queries/runs';
 
@@ -49,20 +47,6 @@ const enterSpring = {
 const ATTACHED_BLOCK_MARKER = '[Attached Files in /workspace]';
 const DEFAULT_ATTACHMENT_PROMPT = 'Please inspect the attached file(s) and help me with them.';
 
-interface UserAttachmentView {
-  name: string;
-  sizeBytes: number;
-  contentType: string;
-  artifactId: string | null;
-}
-
-function formatAttachmentBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
 function parseUserMessageContent(rawContent: string): {
   cleanText: string;
   parsedAttachments: RunAttachmentItem[];
@@ -89,23 +73,6 @@ function parseUserMessageContent(rawContent: string): {
     }
   }
   return { cleanText, parsedAttachments };
-}
-
-function AttachmentFormatIcon({ name, contentType }: { name: string; contentType: string }) {
-  const ext = name.includes('.') ? (name.split('.').pop()?.toLowerCase() ?? '') : '';
-  if (contentType.startsWith('image/') || ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg'].includes(ext)) {
-    return <ImageIcon size={13} strokeWidth={1.65} className="shrink-0 text-[var(--text-muted)]" />;
-  }
-  if (['xlsx', 'xlsm', 'csv', 'tsv'].includes(ext)) {
-    return <FileSpreadsheet size={13} strokeWidth={1.65} className="shrink-0 text-[var(--text-muted)]" />;
-  }
-  if (['html', 'htm', 'json', 'yaml', 'yml', 'py', 'ts', 'tsx', 'js', 'sh', 'sql'].includes(ext)) {
-    return <FileCode2 size={13} strokeWidth={1.65} className="shrink-0 text-[var(--text-muted)]" />;
-  }
-  if (['pdf', 'docx', 'pptx', 'md', 'txt'].includes(ext)) {
-    return <FileText size={13} strokeWidth={1.65} className="shrink-0 text-[var(--text-muted)]" />;
-  }
-  return <Paperclip size={13} strokeWidth={1.65} className="shrink-0 text-[var(--text-muted)]" />;
 }
 
 /** Inline 4-point Vigil spark SVG mark (zero emoji, crisp at 14px). */
@@ -203,7 +170,7 @@ export const MessageItem = memo(function MessageItem({
     [mine, message.content],
   );
 
-  const userAttachments: UserAttachmentView[] = useMemo(() => {
+  const userAttachments: DeliverableItem[] = useMemo(() => {
     if (!mine) return [];
     const artifactAttachments: Artifact[] = (runArtifactsQuery.data ?? []).filter(
       (a) => a.kind === 'attachment',
@@ -220,13 +187,22 @@ export const MessageItem = memo(function MessageItem({
         : parsedAttachments;
 
     if (sourceList.length > 0) {
-      return sourceList.map((item) => {
-        const linked = artifactByName.get(item.name);
+      return sourceList.map((item, idx) => {
+        const wsBase = item.workspace_path?.split('/').pop() ?? item.name;
+        const linked = artifactByName.get(item.name) ?? artifactByName.get(wsBase);
         return {
-          name: item.name,
-          sizeBytes: item.size_bytes || linked?.size_bytes || 0,
-          contentType: item.content_type || 'application/octet-stream',
+          id: linked?.id ?? `user-att-${message.id}-${idx}-${item.name}`,
           artifactId: linked?.id ?? null,
+          name: item.name,
+          path: linked?.path ?? item.workspace_path ?? item.name,
+          sizeBytes: item.size_bytes || linked?.size_bytes || 0,
+          sha256: item.sha256 ?? null,
+          preview: linked?.preview ?? item.preview ?? null,
+          format: detectDeliverableFormat(
+            item.name,
+            item.content_type?.startsWith('image/') ? 'image' : undefined,
+          ),
+          localUrl: item.local_preview_url ?? null,
         };
       });
     }
@@ -234,30 +210,17 @@ export const MessageItem = memo(function MessageItem({
     return artifactAttachments.map((art) => {
       const base = art.path.split('/').pop() ?? art.path;
       return {
-        name: base,
-        sizeBytes: art.size_bytes,
-        contentType: 'application/octet-stream',
+        id: art.id,
         artifactId: art.id,
+        name: base,
+        path: art.path,
+        sizeBytes: art.size_bytes,
+        sha256: null,
+        preview: art.preview,
+        format: detectDeliverableFormat(base),
       };
     });
-  }, [mine, message.attachments, parsedAttachments, runArtifactsQuery.data]);
-
-  const handleDownloadAttachment = async (att: UserAttachmentView) => {
-    if (!att.artifactId) return;
-    try {
-      const blob = await api.downloadArtifactBlob(att.artifactId);
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = att.name;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      setTimeout(() => URL.revokeObjectURL(url), 1500);
-    } catch {
-      // ignore download error
-    }
-  };
+  }, [mine, message.id, message.attachments, parsedAttachments, runArtifactsQuery.data]);
 
   const hasSemanticSteps = mappedSteps.some(
     (step) => step.event_type !== 'run_completed' && step.event_type !== 'run_failed',
@@ -295,37 +258,10 @@ export const MessageItem = memo(function MessageItem({
         <div className="flex w-full min-w-0 justify-end">
           <div className="group flex min-w-0 max-w-[88%] flex-col items-end gap-1.5 sm:max-w-[76%]">
             {userAttachments.length > 0 ? (
-              <div className="flex flex-wrap justify-end gap-1.5">
-                {userAttachments.map((att) => {
-                  const sizeLabel = formatAttachmentBytes(att.sizeBytes);
-                  return (
-                    <div
-                      key={`${att.name}-${att.sizeBytes}`}
-                      className="inline-flex items-center gap-2 rounded-[12px] border border-[var(--border)] bg-[var(--card)] px-3 py-1.5 text-[12px] text-[var(--text)] shadow-2xs"
-                    >
-                      <AttachmentFormatIcon name={att.name} contentType={att.contentType} />
-                      <span className="max-w-[200px] truncate font-mono font-medium">
-                        {att.name}
-                      </span>
-                      {sizeLabel ? (
-                        <span className="font-mono text-[10.5px] text-[var(--text-muted)]">
-                          {sizeLabel}
-                        </span>
-                      ) : null}
-                      {att.artifactId ? (
-                        <button
-                          type="button"
-                          onClick={() => void handleDownloadAttachment(att)}
-                          aria-label={`Download ${att.name}`}
-                          title={`Download ${att.name}`}
-                          className="ml-0.5 inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--panel-inset)] hover:text-[var(--text)]"
-                        >
-                          <Download size={11} strokeWidth={1.75} />
-                        </button>
-                      ) : null}
-                    </div>
-                  );
-                })}
+              <div className="flex flex-wrap justify-end gap-2">
+                {userAttachments.map((att) => (
+                  <ArtifactCard key={att.id} item={att} variant="attachment" />
+                ))}
               </div>
             ) : null}
 

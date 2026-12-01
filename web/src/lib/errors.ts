@@ -53,10 +53,68 @@ export function failureClassOf(error: unknown): FailureClass {
   return 'rejected';
 }
 
+/** Translate raw HTTP/provider error messages into concise, user-safe explanations. */
+export function friendlyErrorMessage(
+  raw: string,
+  opts?: { code?: string; statusCode?: number },
+): string {
+  const trimmed = raw.trim();
+  const code = opts?.code ?? '';
+  const status = opts?.statusCode;
+
+  if (
+    code === 'LLM_PAYMENT_REQUIRED' ||
+    status === 402 ||
+    /\b402\b|payment required/i.test(trimmed)
+  ) {
+    return 'Model provider billing or credit limit reached (HTTP 402). Check your provider plan or API credits.';
+  }
+  if (
+    code === 'LLM_AUTH_ERROR' ||
+    status === 401 ||
+    status === 403 ||
+    /\b401\b.*unauthorized|\b403\b.*forbidden|rejected credentials/i.test(trimmed)
+  ) {
+    return 'Model provider rejected your API credentials. Verify the configured LLM API key.';
+  }
+  if (
+    code === 'LLM_RATE_LIMITED' ||
+    status === 429 ||
+    /\b429\b|too many requests|rate limit/i.test(trimmed)
+  ) {
+    return 'Model provider rate limit reached (HTTP 429). Wait a moment and retry.';
+  }
+  if (
+    code === 'LLM_MODEL_NOT_FOUND' ||
+    status === 404 ||
+    /not found at .* \(HTTP 404\)/i.test(trimmed)
+  ) {
+    return 'Configured model or provider endpoint was not found (HTTP 404). Check your model settings.';
+  }
+  if (code === 'LLM_TIMEOUT' || /timed out|timeout/i.test(trimmed)) {
+    return 'The model provider timed out while responding. Please try again.';
+  }
+  if (
+    code === 'LLM_UPSTREAM_UNAVAILABLE' ||
+    (status !== undefined && status >= 500) ||
+    /\b50[0234]\b|temporarily unavailable/i.test(trimmed)
+  ) {
+    return 'The model provider is temporarily unavailable. Please try again in a moment.';
+  }
+  if (code === 'LLM_NETWORK_ERROR' || /could not reach model provider/i.test(trimmed)) {
+    return 'Could not reach the model provider. Check your network or provider base URL.';
+  }
+  // Strip raw httpx URL boilerplate if any other HTTP client error leaks through.
+  const withoutUrl = trimmed.replace(/\s*for url\s+'[^']+'[\s\S]*/i, '').trim();
+  return withoutUrl || 'Something went wrong.';
+}
+
 /** Copy safe to render. Never leaks a stack trace or a raw backend payload. */
 export function userMessageOf(error: unknown): string {
   if (error instanceof NetworkError) return "Vigil couldn't be reached. Check the connection.";
-  if (error instanceof ApiError) return error.message;
-  if (error instanceof Error) return error.message;
+  if (error instanceof ApiError) {
+    return friendlyErrorMessage(error.message, { statusCode: error.status, code: error.code });
+  }
+  if (error instanceof Error) return friendlyErrorMessage(error.message);
   return 'Something went wrong.';
 }

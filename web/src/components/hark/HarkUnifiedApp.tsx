@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
-import { ArrowDown, FolderKanban, Undo2, X } from 'lucide-react';
+import { AlertCircle, ArrowDown, FolderKanban, X } from 'lucide-react';
 
 import { HarkTopChrome, type HarkNavTab } from './HarkTopChrome';
 import { DesktopHomeView } from './DesktopHomeView';
 import { HarkLeftRail } from './HarkLeftRail';
 import { HarkSearchModal } from './HarkSearchModal';
 import { HarkProactivityPill } from './HarkProactivityPill';
-import { ProjectsWorkspaceView } from './ProjectsWorkspaceView';
+import { TasksWorkspaceView } from './TasksWorkspaceView';
 
 import { MessageStream } from '@/components/chat/MessageStream';
 import { InputPill } from '@/components/chat/InputPill';
+import { SubagentTray } from '@/components/chat/SubagentTray';
 import { ThinkingCapsule } from '@/components/chat/ThinkingCapsule';
 import { LiveBrowserCard, buildBrowserPreviews } from '@/components/chat/LiveBrowserCard';
 import { useCards } from '@/queries/cards';
@@ -324,20 +325,17 @@ export function HarkUnifiedApp() {
         onHomeClick={cycleRail}
         onBrandClick={() => setActiveTab('home')}
         onSearchClick={() => setSearchOpen(true)}
-        onProfileClick={() => navigate('/agent/settings/memory')}
+        onProfileClick={() => navigate('/agent/settings')}
         leftRailMode={leftRailMode}
         showRailToggle={activeTab === 'chat'}
       />
 
-      {railOpen ? (
-        <div
-          aria-hidden="true"
-          onClick={() => setLeftRailMode('collapsed')}
-          className="fixed inset-0 z-20 bg-black/45 backdrop-blur-[2px] md:hidden"
-        />
+      {/* Panels rail is a desktop-only feature; never shown on mobile chat */}
+      {activeTab === 'chat' ? (
+        <div className="hidden md:block">
+          <HarkLeftRail mode={leftRailMode} />
+        </div>
       ) : null}
-
-      {activeTab === 'chat' ? <HarkLeftRail mode={leftRailMode} /> : null}
 
       <div
         aria-hidden="true"
@@ -364,6 +362,7 @@ export function HarkUnifiedApp() {
               setActiveTab('chat');
               setSeed('Create a new dashboard panel');
             }}
+            onOpenTasks={() => setActiveTab('tasks')}
           />
         ) : activeTab === 'chat' ? (
           <div className={railOpen ? 'md:pl-[324px] md:pr-6' : ''}>
@@ -401,19 +400,11 @@ export function HarkUnifiedApp() {
             </div>
           </div>
         ) : (
-          <ProjectsWorkspaceView
-            activeProjectId={activeProjectId}
-            onActiveProjectChange={setActiveProjectId}
-            messages={messages}
-            streamedText={chat.streamedText}
-            streaming={chat.streaming}
-            trailing={streamingTrailing}
-            onPromptSelect={(prompt) => setSeed(prompt)}
-          />
+          <TasksWorkspaceView />
         )}
       </main>
 
-      {activeTab !== 'home' && showJump ? (
+      {activeTab === 'chat' && showJump ? (
         <button
           type="button"
           onClick={jumpToBottom}
@@ -426,30 +417,42 @@ export function HarkUnifiedApp() {
         </button>
       ) : null}
 
-      {activeTab !== 'home' ? (
+      {activeTab === 'chat' ? (
         <div
           className={`pointer-events-none fixed bottom-4 z-40 flex flex-col items-center px-4 sm:bottom-6 ${
             railOpen ? 'left-0 right-0 md:left-[324px] md:right-6' : 'inset-x-0'
           }`}
         >
           {chat.error ? (
-            <div className="pointer-events-auto mb-2 flex w-full max-w-[740px] items-center justify-between rounded-full border border-[var(--tag-urgent-border)] bg-[var(--tag-urgent-bg)] px-4 py-2 text-[12px] text-[var(--signal-vermilion)] backdrop-blur-md">
-              <span>{chat.error}</span>
-              <button
-                type="button"
-                onClick={() => chat.retry()}
-                className="ml-2 font-medium underline underline-offset-2"
-              >
-                Retry
-              </button>
+            <div
+              role="alert"
+              className="pointer-events-auto mb-2 flex w-full max-w-[740px] items-start justify-between gap-3 rounded-[18px] border border-[var(--tag-urgent-border)] bg-[var(--tag-urgent-bg)] px-4 py-2.5 text-[12.5px] leading-snug text-[var(--signal-vermilion)] backdrop-blur-md"
+            >
+              <div className="flex min-w-0 items-start gap-2">
+                <AlertCircle size={15} strokeWidth={1.75} className="mt-0.5 shrink-0" />
+                <span className="[overflow-wrap:anywhere]">{chat.error}</span>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => chat.retry()}
+                  className="font-semibold underline underline-offset-2 hover:opacity-80"
+                >
+                  Retry
+                </button>
+                <button
+                  type="button"
+                  aria-label="Dismiss error"
+                  onClick={() => chat.clearError()}
+                  className="flex h-5 w-5 items-center justify-center rounded-full hover:bg-black/10"
+                >
+                  <X size={13} strokeWidth={1.8} />
+                </button>
+              </div>
             </div>
           ) : null}
 
-          <div
-            className={`pointer-events-auto w-full ${
-              activeTab === 'projects' ? 'max-w-[740px]' : 'max-w-[740px]'
-            }`}
-          >
+          <div className="pointer-events-auto w-full max-w-[740px]">
             {activeTab === 'chat' && activeProject ? (
               <div className="mb-2 flex items-center justify-center">
                 <div className="inline-flex items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--panel-bg)] px-3 py-1 text-[11.5px] text-[var(--text)] shadow-[var(--shadow)] backdrop-blur-md">
@@ -469,21 +472,9 @@ export function HarkUnifiedApp() {
               </div>
             ) : null}
 
+            {activeTab === 'chat' ? <SubagentTray sessionId={activeSessionId} /> : null}
+
             <div className="flex items-center gap-2.5">
-              {activeTab === 'projects' ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveProjectId(null);
-                    setActiveTab('chat');
-                  }}
-                  aria-label="Return to primary stream"
-                  title="Return to primary stream"
-                  className="chrome-pill flex h-[52px] w-[52px] shrink-0 items-center justify-center rounded-full text-[var(--text)] transition-transform hover:scale-105 active:scale-95"
-                >
-                  <Undo2 size={17} strokeWidth={1.75} />
-                </button>
-              ) : null}
               <InputPill
                 onSend={handleSend}
                 onStop={() => chat.stop()}

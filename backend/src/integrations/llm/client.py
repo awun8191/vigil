@@ -4,9 +4,11 @@ from __future__ import annotations
 import base64
 import json
 from typing import Any, AsyncIterator
+from urllib.parse import urlsplit
 import httpx
 
 from src.config.settings import Settings
+from src.integrations.llm.providers import ResolvedLLMTarget
 from src.integrations.repositories import (
     LLMClientProtocol,
     LLMResponseDTO,
@@ -15,12 +17,183 @@ from src.integrations.repositories import (
 )
 
 
+class LLMProviderError(RuntimeError):
+    """Structured upstream LLM error with retryability and machine-readable code."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+        retryable: bool = False,
+        code: str = "LLM_PROVIDER_ERROR",
+    ) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.retryable = retryable
+        self.code = code
+
+
+def _provider_host(base_url: str) -> str:
+    return urlsplit(base_url).netloc or base_url
+
+
+def _extract_error_detail(res: httpx.Response) -> str | None:
+    """Pull a concise provider error message from JSON or text bodies without leaking huge payloads."""
+    try:
+        raw = res.text.strip()
+    except Exception:
+        return None
+    if not raw:
+        return None
+    try:
+        parsed = json.loads(raw)
+        if isinstance(parsed, dict):
+            err = parsed.get("error")
+            if isinstance(err, dict) and isinstance(err.get("message"), str):
+                return err["message"].strip()[:240]
+            if isinstance(err, str) and err.strip():
+                return err.strip()[:240]
+            for key in ("message", "detail"):
+                val = parsed.get(key)
+                if isinstance(val, str) and val.strip():
+                    return val.strip()[:240]
+    except Exception:
+        pass
+    return raw.splitlines()[0].strip()[:240]
+
+
+def _translate_http_status_error(res: httpx.Response, base_url: str) -> LLMProviderError:
+    """Map an upstream LLM HTTP error into a clear, retry-aware LLMProviderError."""
+    status = res.status_code
+    host = _provider_host(base_url)
+    detail = _extract_error_detail(res)
+    suffix = f" ({detail})" if detail else ""
+
+    if status == 402:
+        return LLMProviderError(
+            f"Model provider billing or credit limit reached (HTTP 402) for {host}.{suffix}",
+            status_code=status,
+            retryable=False,
+            code="LLM_PAYMENT_REQUIRED",
+        )
+    if status in (401, 403):
+        return LLMProviderError(
+            f"Model provider rejected credentials (HTTP {status}) for {host}.{suffix}",
+            status_code=status,
+            retryable=False,
+            code="LLM_AUTH_ERROR",
+        )
+    if status == 404:
+        return LLMProviderError(
+            f"Configured model or endpoint was not found at {host} (HTTP 404).{suffix}",
+            status_code=status,
+            retryable=False,
+            code="LLM_MODEL_NOT_FOUND",
+        )
+    if status in (400, 422):
+        return LLMProviderError(
+            f"Model provider rejected the request (HTTP {status}).{suffix}",
+            status_code=status,
+            retryable=False,
+            code="LLM_BAD_REQUEST",
+        )
+    if status == 429:
+        return LLMProviderError(
+            f"Model provider rate limit exceeded (HTTP 429) for {host}. Please retry shortly.",
+            status_code=status,
+            retryable=True,
+            code="LLM_RATE_LIMITED",
+        )
+    if status >= 500:
+        return LLMProviderError(
+            f"Model provider {host} is temporarily unavailable (HTTP {status}).",
+            status_code=status,
+            retryable=True,
+            code="LLM_UPSTREAM_UNAVAILABLE",
+        )
+    return LLMProviderError(
+        f"Model provider {host} returned HTTP {status}.{suffix}",
+        status_code=status,
+        retryable=False,
+        code="LLM_PROVIDER_ERROR",
+    )
+
+
+def _translate_request_error(exc: httpx.RequestError, base_url: str) -> LLMProviderError:
+    """Map transport/timeout failures into retryable LLMProviderError instances."""
+    host = _provider_host(base_url)
+    if isinstance(exc, httpx.TimeoutException):
+        return LLMProviderError(
+            f"Model provider {host} timed out while responding.",
+            retryable=True,
+            code="LLM_TIMEOUT",
+        )
+    return LLMProviderError(
+        f"Could not reach model provider {host}: {exc}",
+        retryable=True,
+        code="LLM_NETWORK_ERROR",
+    )
+
+
 class LLMClient:
     """Client for tiered LLM APIs implementing LLMClientProtocol."""
 
-    def __init__(self, settings: Settings, client: httpx.AsyncClient | None = None) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        client: httpx.AsyncClient | None = None,
+        *,
+        reasoning_override: ResolvedLLMTarget | None = None,
+    ) -> None:
         self.settings = settings
         self._client = client
+        self._reasoning_override = reasoning_override
+
+    def with_reasoning_override(self, target: ResolvedLLMTarget) -> LLMClient:
+        """Return a scoped client using ``target`` for reasoning calls without mutating shared state."""
+        return LLMClient(
+            settings=self.settings,
+            client=self._client,
+            reasoning_override=target,
+        )
+
+    def _resolve_tier_target(self, tier: str) -> tuple[str, str, str, str, str]:
+        """Return ``(api_key, base_url, model, effort, provider)`` for ``tier``."""
+        if tier == "fast":
+            return (
+                self.settings.FAST_LLM_API_KEY,
+                self.settings.FAST_LLM_BASE_URL.rstrip("/"),
+                self.settings.FAST_LLM_MODEL,
+                self.settings.FAST_LLM_EFFORT.strip(),
+                "fast",
+            )
+        if self._reasoning_override is not None:
+            return (
+                self._reasoning_override.api_key,
+                self._reasoning_override.base_url.rstrip("/"),
+                self._reasoning_override.model,
+                self._reasoning_override.effort.strip(),
+                self._reasoning_override.provider,
+            )
+        return (
+            self.settings.REASONING_LLM_API_KEY,
+            self.settings.REASONING_LLM_BASE_URL.rstrip("/"),
+            self.settings.REASONING_LLM_MODEL,
+            self.settings.REASONING_LLM_EFFORT.strip(),
+            "default",
+        )
+
+    @staticmethod
+    def _build_headers(api_key: str, base_url: str) -> dict[str, str]:
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            "User-Agent": "vigil-agent/1.0",
+        }
+        if "openrouter.ai" in base_url.lower():
+            headers["X-Title"] = "Vigil"
+        return headers
 
     def _apply_model_params(
         self,
@@ -28,6 +201,9 @@ class LLMClient:
         model: str,
         tier: str,
         max_tokens: int | None,
+        *,
+        configured_effort: str = "",
+        provider: str = "default",
     ) -> None:
         """Apply model-specific token floor and reasoning_effort overrides."""
         if max_tokens:
@@ -36,13 +212,9 @@ class LLMClient:
             effective_max_tokens = max(max_tokens, 1024) if "muse-spark" in model else max_tokens
             payload["max_tokens"] = effective_max_tokens
 
-        configured_effort = (
-            self.settings.FAST_LLM_EFFORT
-            if tier == "fast"
-            else self.settings.REASONING_LLM_EFFORT
-        ).strip()
-        if configured_effort:
-            payload["reasoning_effort"] = configured_effort
+        effort = configured_effort.strip()
+        if effort:
+            payload["reasoning_effort"] = effort
         elif "muse-spark" in model.lower():
             # muse-spark defaults to heavy silent thinking (5-20s+ with no streamed tokens).
             # Default to low/minimal so responses and tool calls start streaming within ~1-3s.
@@ -59,14 +231,9 @@ class LLMClient:
         """Execute non-streaming completion."""
         # The fallback is for a missing key and for the test suite. A developer
         # who sets a real key in a development .env must reach the provider.
-        api_key = self.settings.FAST_LLM_API_KEY if tier == "fast" else self.settings.REASONING_LLM_API_KEY
+        api_key, base_url, model, effort, provider = self._resolve_tier_target(tier)
         if not api_key or self.settings.APP_ENV == "test":
             return self._fallback_complete(messages, tools, tier)
-
-        base_url = (
-            self.settings.FAST_LLM_BASE_URL if tier == "fast" else self.settings.REASONING_LLM_BASE_URL
-        ).rstrip("/")
-        model = self.settings.FAST_LLM_MODEL if tier == "fast" else self.settings.REASONING_LLM_MODEL
 
         payload: dict[str, Any] = {
             "model": model,
@@ -75,21 +242,27 @@ class LLMClient:
         }
         if tools:
             payload["tools"] = tools
-        self._apply_model_params(payload, model, tier, max_tokens)
+        self._apply_model_params(
+            payload,
+            model,
+            tier,
+            max_tokens,
+            configured_effort=effort,
+            provider=provider,
+        )
 
         client = self._client or httpx.AsyncClient(timeout=60.0)
         should_close = self._client is None
         try:
             res = await client.post(
                 f"{base_url}/chat/completions",
-                headers={
-                    "Authorization": f"Bearer {api_key}",
-                    "Content-Type": "application/json",
-                    "User-Agent": "vigil-agent/1.0",
-                },
+                headers=self._build_headers(api_key, base_url),
                 json=payload,
             )
-            res.raise_for_status()
+            try:
+                res.raise_for_status()
+            except httpx.HTTPStatusError as exc:
+                raise _translate_http_status_error(exc.response, base_url) from exc
             data = res.json()
             choice = data["choices"][0]["message"]
             tool_calls = []
@@ -120,6 +293,8 @@ class LLMClient:
                 completion_tokens=usage.get("completion_tokens", 0),
                 model=data.get("model", model),
             )
+        except httpx.RequestError as exc:
+            raise _translate_request_error(exc, base_url) from exc
         finally:
             if should_close:
                 await client.aclose()
@@ -139,7 +314,7 @@ class LLMClient:
         are emitted once, complete, on the final chunk. Usage rides the last
         chunk when the provider sends ``stream_options.include_usage``.
         """
-        api_key = self.settings.FAST_LLM_API_KEY if tier == "fast" else self.settings.REASONING_LLM_API_KEY
+        api_key, base_url, model, effort, provider = self._resolve_tier_target(tier)
         if not api_key or self.settings.APP_ENV == "test":
             resp = self._fallback_complete(messages, tools, tier)
             text = resp.content or ""
@@ -147,11 +322,6 @@ class LLMClient:
                 yield LLMStreamChunkDTO(delta_content=f"{word} ", tool_call_chunks=None, done=False, finish_reason=None, usage=None)
             yield LLMStreamChunkDTO(delta_content="", tool_call_chunks=None, done=True, finish_reason="stop", usage=None)
             return
-
-        base_url = (
-            self.settings.FAST_LLM_BASE_URL if tier == "fast" else self.settings.REASONING_LLM_BASE_URL
-        ).rstrip("/")
-        model = self.settings.FAST_LLM_MODEL if tier == "fast" else self.settings.REASONING_LLM_MODEL
 
         payload: dict[str, Any] = {
             "model": model,
@@ -162,7 +332,14 @@ class LLMClient:
         }
         if tools:
             payload["tools"] = tools
-        self._apply_model_params(payload, model, tier, max_tokens)
+        self._apply_model_params(
+            payload,
+            model,
+            tier,
+            max_tokens,
+            configured_effort=effort,
+            provider=provider,
+        )
 
         client = self._client or httpx.AsyncClient(timeout=120.0)
         own_client = self._client is None
@@ -173,14 +350,14 @@ class LLMClient:
             async with client.stream(
                 "POST",
                 f"{base_url}/chat/completions",
-                headers={
-                    "Authorization": f"Bearer {api_key}",
-                    "Content-Type": "application/json",
-                    "User-Agent": "vigil-agent/1.0",
-                },
+                headers=self._build_headers(api_key, base_url),
                 json=payload,
             ) as res:
-                res.raise_for_status()
+                try:
+                    res.raise_for_status()
+                except httpx.HTTPStatusError as exc:
+                    await res.aread()
+                    raise _translate_http_status_error(exc.response, base_url) from exc
                 async for line in res.aiter_lines():
                     if not line.startswith("data:"):
                         continue
@@ -243,6 +420,8 @@ class LLMClient:
                 tool_call_chunks=None,
                 usage=usage,
             )
+        except httpx.RequestError as exc:
+            raise _translate_request_error(exc, base_url) from exc
         finally:
             if own_client:
                 await client.aclose()
@@ -268,22 +447,34 @@ class LLMClient:
         Raises:
             RuntimeError: The vision tier has no key, or the provider call fails.
         """
-        api_key = (
-            self.settings.VISION_LLM_API_KEY
-            or self.settings.FAST_LLM_API_KEY
-            or self.settings.REASONING_LLM_API_KEY
-        )
+        if self.settings.VISION_LLM_API_KEY:
+            api_key = self.settings.VISION_LLM_API_KEY
+            base_url = (
+                self.settings.VISION_LLM_BASE_URL or self.settings.FAST_LLM_BASE_URL
+            ).rstrip("/")
+            model = self.settings.VISION_LLM_MODEL or self.settings.FAST_LLM_MODEL
+        elif self.settings.FAST_LLM_API_KEY:
+            api_key = self.settings.FAST_LLM_API_KEY
+            base_url = (
+                self.settings.VISION_LLM_BASE_URL or self.settings.FAST_LLM_BASE_URL
+            ).rstrip("/")
+            model = self.settings.VISION_LLM_MODEL or self.settings.FAST_LLM_MODEL
+        elif self._reasoning_override is not None and self._reasoning_override.api_key:
+            api_key = self._reasoning_override.api_key
+            base_url = self._reasoning_override.base_url.rstrip("/")
+            model = self.settings.VISION_LLM_MODEL or self._reasoning_override.model
+        else:
+            api_key = self.settings.REASONING_LLM_API_KEY
+            base_url = (
+                self.settings.VISION_LLM_BASE_URL or self.settings.FAST_LLM_BASE_URL
+            ).rstrip("/")
+            model = self.settings.VISION_LLM_MODEL or self.settings.FAST_LLM_MODEL
         if not api_key or self.settings.APP_ENV == "test":
             raise RuntimeError(
-                "the vision model is not configured; set VISION_LLM_API_KEY "
-                "or FAST_LLM_API_KEY to view images"
+                "the vision model is not configured; set VISION_LLM_API_KEY, "
+                "FAST_LLM_API_KEY, or a provider API key to view images"
             )
 
-        base_url = (
-            self.settings.VISION_LLM_BASE_URL
-            or self.settings.FAST_LLM_BASE_URL
-        ).rstrip("/")
-        model = self.settings.VISION_LLM_MODEL or self.settings.FAST_LLM_MODEL
         prompt = question or (
             "Describe this image in detail. Cover the visible content, any text, "
             "the layout, and anything a user would need to act on it."
@@ -311,18 +502,33 @@ class LLMClient:
         try:
             res = await client.post(
                 f"{base_url}/chat/completions",
-                headers={
-                    "Authorization": f"Bearer {api_key}",
-                    "Content-Type": "application/json",
-                    "User-Agent": "vigil-agent/1.0",
-                },
+                headers=self._build_headers(api_key, base_url),
                 json=payload,
             )
-            res.raise_for_status()
+            try:
+                res.raise_for_status()
+            except httpx.HTTPStatusError as exc:
+                translated = _translate_http_status_error(exc.response, base_url)
+                raise LLMProviderError(
+                    f"the vision request failed: {translated}",
+                    status_code=translated.status_code,
+                    retryable=translated.retryable,
+                    code=translated.code,
+                ) from exc
             choice = res.json()["choices"][0]["message"]
             content = choice.get("content")
             return content if isinstance(content, str) else ""
-        except (httpx.HTTPError, KeyError, IndexError, ValueError) as exc:
+        except LLMProviderError:
+            raise
+        except httpx.RequestError as exc:
+            translated = _translate_request_error(exc, base_url)
+            raise LLMProviderError(
+                f"the vision request failed: {translated}",
+                status_code=translated.status_code,
+                retryable=translated.retryable,
+                code=translated.code,
+            ) from exc
+        except (KeyError, IndexError, ValueError) as exc:
             raise RuntimeError(f"the vision request failed: {exc}") from exc
         finally:
             if should_close:

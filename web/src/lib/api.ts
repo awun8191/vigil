@@ -27,13 +27,18 @@ import type {
   RunCancelResponse,
   RunCreateRequest,
   RunMessageResponse,
+  RunSteerRequest,
+  RunSteerResponse,
   RunStep,
   RunUploadResponse,
+  SubagentRun,
   AgentConfigResponse,
   SkillInstallRequest,
   SkillResponse,
   SyncTrigger,
   SystemLimits,
+  QueueStats,
+  JobItem,
   UserSettings,
   UserSettingsUpdateRequest,
   VaultSecretDTO,
@@ -43,6 +48,10 @@ import type {
   PersonalizationUpdateRequest,
   MemoryChunkListResponse,
   MemorySearchResponse,
+  TaskCreateRequest,
+  TaskItem,
+  TaskUpdateRequest,
+  TodayResponse,
   Widget,
 } from '@/types';
 
@@ -380,6 +389,38 @@ const liveApi: VigilApi = {
     });
   },
 
+  steerRun(runId, body: RunSteerRequest, scope: string) {
+    return request<RunSteerResponse>(`/runs/${runId}/steer`, {
+      method: 'POST',
+      body,
+      scope,
+    });
+  },
+
+  listSessionSubagents(sessionId: string) {
+    return request<SubagentRun[]>(buildUrl('/runs/subagents', { session_id: sessionId }));
+  },
+
+  viewSubagentRun(runId: string) {
+    return request<SubagentRun>(`/runs/subagents/${runId}/view`, {
+      method: 'POST',
+    });
+  },
+
+  openSubagentStream(sessionId: string, { handlers }) {
+    if (!bearerToken) {
+      handlers.onStateChange?.('closed');
+      return () => undefined;
+    }
+    return createEventStream({
+      url: buildUrl('/runs/subagents/events', { session_id: sessionId }),
+      token: bearerToken,
+      onEvent: handlers.onEvent,
+      onUnauthorized: notifyAuthFailure,
+      ...(handlers.onStateChange ? { onStateChange: handlers.onStateChange } : {}),
+    });
+  },
+
   openRunStream(runId, { sinceStep, handlers }) {
     if (!bearerToken) {
       handlers.onStateChange?.('closed');
@@ -459,8 +500,29 @@ const liveApi: VigilApi = {
     });
   },
 
+  getModelCatalog(opts) {
+    return request<import('@/types').ModelCatalogResponse>('/settings/models', {
+      query: opts?.refresh ? { refresh: true } : undefined,
+    });
+  },
+
   getLimits() {
     return request<SystemLimits>('/settings/limits');
+  },
+
+  getQueueStats() {
+    return request<QueueStats>('/jobs');
+  },
+
+  listJobs(params) {
+    return request<JobItem[]>('/jobs/items', { query: params });
+  },
+
+  cancelJob(jobId, scope) {
+    return request<JobItem>(`/jobs/${jobId}/cancel`, {
+      method: 'POST',
+      scope,
+    });
   },
 
   listConnectors() {
@@ -697,6 +759,49 @@ const liveApi: VigilApi = {
   deleteProject(projectId: string, scope: string) {
     return request<void>(`/projects/${projectId}`, {
       method: 'DELETE',
+      scope,
+    });
+  },
+
+  listTasks(params) {
+    return request<TaskItem[]>('/tasks', {
+      query: {
+        assignee: params?.assignee,
+        status: params?.status,
+      },
+    });
+  },
+
+  getToday() {
+    return request<TodayResponse>('/tasks/today');
+  },
+
+  createTask(body: TaskCreateRequest, scope: string) {
+    return request<TaskItem>('/tasks', {
+      method: 'POST',
+      body,
+      scope,
+    });
+  },
+
+  updateTask(taskId: string, body: TaskUpdateRequest, scope: string) {
+    return request<TaskItem>(`/tasks/${taskId}`, {
+      method: 'PATCH',
+      body,
+      scope,
+    });
+  },
+
+  deleteTask(taskId: string, scope: string) {
+    return request<void>(`/tasks/${taskId}`, {
+      method: 'DELETE',
+      scope,
+    });
+  },
+
+  runTaskNow(taskId: string, scope: string) {
+    return request<TaskItem>(`/tasks/${taskId}/run-now`, {
+      method: 'POST',
       scope,
     });
   },

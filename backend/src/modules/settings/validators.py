@@ -12,9 +12,16 @@ import httpx
 from pydantic import BaseModel, Field
 
 from src.config.settings import Settings
+from src.integrations.llm.providers import VAULT_KEY_TO_PROVIDER
 from src.modules.settings.vault import normalize_key_name, normalize_secret_value
 
 GROQ_API_KEY = "GROQ_API_KEY"
+META_API_KEY = "META_API_KEY"
+XIAOMI_API_KEY = "XIAOMI_API_KEY"
+GEMINI_API_KEY = "GEMINI_API_KEY"
+GOOGLE_API_KEY = "GOOGLE_API_KEY"
+OPENROUTER_API_KEY = "OPENROUTER_API_KEY"
+OPENCODE_API_KEY = "OPENCODE_API_KEY"
 
 
 class ValidateSecretRequest(BaseModel):
@@ -52,7 +59,26 @@ async def validate_api_key(
     normalized_value = normalize_secret_value(key_name, value)
 
     if key_name.upper() == GROQ_API_KEY:
-        return await _validate_groq(key_name, normalized_value, settings)
+        return await _validate_bearer_endpoint(
+            key_name=key_name,
+            value=normalized_value,
+            provider_slug="groq",
+            provider_label="Groq",
+            url=f"{settings.GROQ_BASE_URL.rstrip('/')}/models",
+        )
+
+    provider_spec = VAULT_KEY_TO_PROVIDER.get(key_name.upper())
+    if provider_spec is not None:
+        if provider_spec.slug == "google":
+            return await _validate_google_key(key_name=key_name, value=normalized_value)
+        check_path = "/auth/key" if provider_spec.slug == "openrouter" else "/models"
+        return await _validate_bearer_endpoint(
+            key_name=key_name,
+            value=normalized_value,
+            provider_slug=provider_spec.slug,
+            provider_label=provider_spec.display_name,
+            url=f"{provider_spec.default_base_url.rstrip('/')}{check_path}",
+        )
 
     return VaultValidationResponse(
         key_name=key_name,
@@ -62,22 +88,24 @@ async def validate_api_key(
     )
 
 
-async def _validate_groq(
+async def _validate_bearer_endpoint(
+    *,
     key_name: str,
     value: str,
-    settings: Settings,
+    provider_slug: str,
+    provider_label: str,
+    url: str,
 ) -> VaultValidationResponse:
-    """Check a Groq key against the OpenAI-compatible models endpoint."""
+    """Check one Bearer API key against a provider HTTP validation endpoint."""
     if not value:
         return VaultValidationResponse(
             key_name=key_name,
-            provider="groq",
+            provider=provider_slug,
             valid=False,
-            message="The Groq key is empty.",
+            message=f"The {provider_label} key is empty.",
         )
 
-    url = f"{settings.GROQ_BASE_URL.rstrip('/')}/models"
-    headers = {"Authorization": f"Bearer {value}"}
+    headers = {"Authorization": f"Bearer {value}", "User-Agent": "vigil-agent/1.0"}
 
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
@@ -85,39 +113,99 @@ async def _validate_groq(
     except httpx.HTTPError as exc:
         return VaultValidationResponse(
             key_name=key_name,
-            provider="groq",
+            provider=provider_slug,
             valid=False,
-            message=f"Could not reach Groq: {exc}",
+            message=f"Could not reach {provider_label}: {exc}",
         )
 
     if response.status_code == 200:
         return VaultValidationResponse(
             key_name=key_name,
-            provider="groq",
+            provider=provider_slug,
             valid=True,
             status_code=200,
-            message="Groq accepted the key.",
+            message=f"{provider_label} accepted the key.",
         )
 
     if response.status_code in (401, 403):
         return VaultValidationResponse(
             key_name=key_name,
-            provider="groq",
+            provider=provider_slug,
             valid=False,
             status_code=response.status_code,
             message=(
-                "Groq rejected the key "
-                f"(HTTP {response.status_code}). Check that it is a Groq API key."
+                f"{provider_label} rejected the key "
+                f"(HTTP {response.status_code}). Check that it is a {provider_label} API key."
             ),
         )
 
     detail = _short_detail(response)
     return VaultValidationResponse(
         key_name=key_name,
-        provider="groq",
+        provider=provider_slug,
         valid=False,
         status_code=response.status_code,
-        message=f"Groq returned HTTP {response.status_code}.{detail}",
+        message=f"{provider_label} returned HTTP {response.status_code}.{detail}",
+    )
+
+
+async def _validate_google_key(
+    *,
+    key_name: str,
+    value: str,
+) -> VaultValidationResponse:
+    """Validate a Google Gemini key via OpenAI-compat /models with /v1beta/models fallback."""
+    if not value:
+        return VaultValidationResponse(
+            key_name=key_name,
+            provider="google",
+            valid=False,
+            message="The Google Gemini key is empty.",
+        )
+
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            res = await client.get(
+                "https://generativelanguage.googleapis.com/v1beta/openai/models",
+                headers={"Authorization": f"Bearer {value}", "User-Agent": "vigil-agent/1.0"},
+            )
+            if res.status_code == 404:
+                res = await client.get(
+                    "https://generativelanguage.googleapis.com/v1beta/models",
+                    headers={"x-goog-api-key": value, "User-Agent": "vigil-agent/1.0"},
+                )
+    except httpx.HTTPError as exc:
+        return VaultValidationResponse(
+            key_name=key_name,
+            provider="google",
+            valid=False,
+            message=f"Could not reach Google Gemini: {exc}",
+        )
+
+    if res.status_code == 200:
+        return VaultValidationResponse(
+            key_name=key_name,
+            provider="google",
+            valid=True,
+            status_code=200,
+            message="Google Gemini accepted the key.",
+        )
+    if res.status_code in (400, 401, 403):
+        detail = _short_detail(res)
+        return VaultValidationResponse(
+            key_name=key_name,
+            provider="google",
+            valid=False,
+            status_code=res.status_code,
+            message=f"Google Gemini rejected the key (HTTP {res.status_code}).{detail}",
+        )
+    detail = _short_detail(res)
+    return VaultValidationResponse(
+        key_name=key_name,
+        provider="google",
+        valid=False,
+        status_code=res.status_code,
+        message=f"Google Gemini returned HTTP {res.status_code}.{detail}",
     )
 
 

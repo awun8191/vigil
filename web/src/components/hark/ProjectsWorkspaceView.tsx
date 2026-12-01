@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Plus, Trash2, X } from 'lucide-react';
+import { ChevronDown, FolderKanban, Plus, Trash2, X } from 'lucide-react';
+import { DocumentModal } from '@/components/ui/DocumentModal';
 import {
   useCreateProject,
   useDeleteProject,
@@ -37,6 +38,7 @@ export function ProjectsWorkspaceView({
     () => activeProjectId ?? null,
   );
   const [creatingProject, setCreatingProject] = useState(false);
+  const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const [editingMeta, setEditingMeta] = useState(false);
   const [newProjectName, setNewProjectName] = useState('');
   const [newProjectDescription, setNewProjectDescription] = useState('');
@@ -80,72 +82,246 @@ export function ProjectsWorkspaceView({
     onActiveProjectChange(projectId);
   };
 
-  return (
-    <div className="mx-auto grid w-full max-w-[1380px] gap-6 px-4 pb-36 pt-24 sm:px-6 sm:pt-28 lg:grid-cols-[260px_minmax(0,1fr)_340px] lg:items-start">
-      {/* Left Rail: WORKSPACES */}
-      <aside aria-label="Workspaces" className="hark-card flex flex-col justify-between rounded-[26px] p-4 lg:min-h-[min(640px,calc(100dvh-11rem))]">
-        <div>
-          <div className="flex items-center justify-between px-1.5 pb-3">
-            <span className="text-[11px] font-semibold uppercase tracking-[0.09em] text-[var(--text-muted)]">
-              Workspaces
-            </span>
+  const workspaceListBody = (
+    <div className="flex flex-1 flex-col justify-between">
+      <div>
+        <div className="flex items-center justify-between px-1.5 pb-3">
+          <span className="text-[11px] font-semibold uppercase tracking-[0.09em] text-[var(--text-muted)]">
+            Workspaces
+          </span>
+          <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--text)]" />
+        </div>
+
+        {projectsQuery.isLoading ? (
+          <div className="space-y-2">
+            {[0, 1, 2].map((idx) => (
+              <div
+                key={idx}
+                className="h-11 animate-pulse rounded-[14px] bg-[var(--panel-inset-strong)] motion-reduce:animate-none"
+              />
+            ))}
+          </div>
+        ) : projects.length === 0 ? (
+          <p className="rounded-[14px] bg-[var(--panel-inset-strong)] px-3.5 py-3 text-[12.5px] leading-relaxed text-[var(--text-muted)]">
+            No workspaces yet. Create one to isolate files and instructions.
+          </p>
+        ) : (
+          <ul className="space-y-2">
+            {projects.map((project) => {
+              const isSelected = project.id === effectiveProject?.id && !creatingProject;
+              const isActiveScope = project.id === activeProjectId;
+              return (
+                <li key={project.id}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleSelectWorkspace(project.id);
+                      setMobileSheetOpen(false);
+                    }}
+                    className={`flex h-11 w-full items-center justify-between gap-2 rounded-[14px] px-3.5 text-left text-[13px] font-medium transition-all ${
+                      isSelected
+                        ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-ink)] shadow-sm'
+                        : 'bg-[var(--panel-inset-strong)] text-[var(--text)] hover:bg-[var(--card-hover)]'
+                    }`}
+                  >
+                    <span className="truncate">{project.name}</span>
+                    {(isSelected || isActiveScope) ? (
+                      <span
+                        aria-hidden="true"
+                        className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                          isSelected ? 'bg-current' : 'bg-[var(--text-muted)]'
+                        }`}
+                      />
+                    ) : null}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+
+      <button
+        type="button"
+        onClick={() => {
+          setCreatingProject((prev) => !prev);
+          setMobileSheetOpen(false);
+        }}
+        className="mt-4 flex h-11 w-full items-center justify-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface-solid)] px-4 text-[13px] font-medium text-[var(--text)] transition-transform hover:scale-[1.01] active:scale-[0.99]"
+      >
+        <Plus size={14} strokeWidth={1.75} />
+        New workspace
+      </button>
+    </div>
+  );
+
+  const contextCards = effectiveProject ? (
+    <>
+      <div className="hark-card rounded-[26px] p-5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-semibold uppercase tracking-[0.09em] text-[var(--text-muted)]">
+            Standing Instructions
+          </span>
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setEditingMeta((v) => !v)}
+              className="text-[11.5px] font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text)]"
+            >
+              {editingMeta ? 'Cancel' : 'Edit'}
+            </button>
             <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--text)]" />
           </div>
+        </div>
 
-          {projectsQuery.isLoading ? (
-            <div className="space-y-2">
-              {[0, 1, 2].map((idx) => (
-                <div
-                  key={idx}
-                  className="h-11 animate-pulse rounded-[14px] bg-[var(--panel-inset-strong)] motion-reduce:animate-none"
-                />
-              ))}
+        {editingMeta ? (
+          <div className="mt-3 space-y-2.5">
+            <input
+              type="text"
+              value={editDescription}
+              onChange={(e) => setEditDescription(e.target.value)}
+              placeholder="Short description"
+              className="w-full rounded-[12px] border border-[var(--border)] bg-[var(--panel-inset-strong)] px-3 py-2 text-[12.5px] text-[var(--text)] focus:border-[var(--border-strong)] focus:outline-none"
+            />
+            <textarea
+              value={editInstructions}
+              onChange={(e) => setEditInstructions(e.target.value)}
+              placeholder="Standing project instructions..."
+              rows={4}
+              className="w-full rounded-[12px] border border-[var(--border)] bg-[var(--panel-inset-strong)] px-3 py-2 text-[12.5px] leading-relaxed text-[var(--text)] focus:border-[var(--border-strong)] focus:outline-none"
+            />
+            <div className="flex items-center justify-between pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  deleteProjectMutation.mutate(
+                    {
+                      projectId: effectiveProject.id,
+                      scope: `projects:delete:${effectiveProject.id}`,
+                    },
+                    {
+                      onSuccess: () => {
+                        if (activeProjectId === effectiveProject.id) {
+                          onActiveProjectChange(null);
+                        }
+                        setSelectedProjectId(null);
+                      },
+                    },
+                  );
+                }}
+                className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11.5px] font-medium text-[var(--signal-vermilion)] hover:bg-[var(--tag-urgent-bg)]"
+              >
+                <Trash2 size={12} />
+                Delete
+              </button>
+              <button
+                type="button"
+                disabled={updateProjectMutation.isPending}
+                onClick={() =>
+                  updateProjectMutation.mutate(
+                    {
+                      projectId: effectiveProject.id,
+                      body: {
+                        description: editDescription.trim() || null,
+                        instructions: editInstructions.trim() || null,
+                      },
+                      scope: `projects:update:${effectiveProject.id}:${Date.now()}`,
+                    },
+                    {
+                      onSuccess: () => setEditingMeta(false),
+                    },
+                  )
+                }
+                className="h-8 rounded-full bg-[var(--btn-primary-bg)] px-3.5 text-[12px] font-semibold text-[var(--btn-primary-ink)] disabled:opacity-50"
+              >
+                {updateProjectMutation.isPending ? 'Saving...' : 'Save'}
+              </button>
             </div>
-          ) : projects.length === 0 ? (
-            <p className="rounded-[14px] bg-[var(--panel-inset-strong)] px-3.5 py-3 text-[12.5px] leading-relaxed text-[var(--text-muted)]">
-              No workspaces yet. Create one to isolate files and instructions.
-            </p>
+          </div>
+        ) : (
+          <p className="mt-3 whitespace-pre-wrap text-[13px] leading-relaxed text-[var(--text-secondary)]">
+            {projectDetailQuery.data?.instructions ||
+              effectiveProject.instructions ||
+              effectiveProject.description ||
+              'No standing instructions set for this workspace.'}
+          </p>
+        )}
+      </div>
+
+      <div className="hark-card rounded-[26px] p-5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-semibold uppercase tracking-[0.09em] text-[var(--text-muted)]">
+            /WORKSPACE
+          </span>
+          <div>
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              hidden
+              onChange={(e) => {
+                const selected = Array.from(e.target.files ?? []);
+                if (selected.length > 0) {
+                  uploadProjectFilesMutation.mutate({
+                    projectId: effectiveProject.id,
+                    files: selected,
+                  });
+                }
+                e.target.value = '';
+              }}
+            />
+            <button
+              type="button"
+              disabled={uploadProjectFilesMutation.isPending}
+              onClick={() => fileInputRef.current?.click()}
+              className="text-[12px] font-medium text-[var(--text)] transition-opacity hover:opacity-70 disabled:opacity-50"
+            >
+              {uploadProjectFilesMutation.isPending ? 'Uploading...' : '+ Upload'}
+            </button>
+          </div>
+        </div>
+
+        <div className="mt-3.5">
+          {projectDetailQuery.isLoading ? (
+            <div className="rounded-[14px] bg-[var(--panel-inset-strong)] px-3.5 py-3 text-[12.5px] text-[var(--text-muted)]">
+              Scanning workspace...
+            </div>
+          ) : (projectDetailQuery.data?.files ?? []).length === 0 ? (
+            <div className="rounded-[14px] bg-[var(--panel-inset-strong)] px-3.5 py-3 text-[12.5px] text-[var(--text-muted)]">
+              No files in /workspace yet.
+            </div>
           ) : (
             <ul className="space-y-2">
-              {projects.map((project) => {
-                const isSelected = project.id === effectiveProject?.id && !creatingProject;
-                const isActiveScope = project.id === activeProjectId;
-                return (
-                  <li key={project.id}>
-                    <button
-                      type="button"
-                      onClick={() => handleSelectWorkspace(project.id)}
-                      className={`flex h-11 w-full items-center justify-between gap-2 rounded-[14px] px-3.5 text-left text-[13px] font-medium transition-all ${
-                        isSelected
-                          ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-ink)] shadow-sm'
-                          : 'bg-[var(--panel-inset-strong)] text-[var(--text)] hover:bg-[var(--card-hover)]'
-                      }`}
-                    >
-                      <span className="truncate">{project.name}</span>
-                      {(isSelected || isActiveScope) ? (
-                        <span
-                          aria-hidden="true"
-                          className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                            isSelected ? 'bg-current' : 'bg-[var(--text-muted)]'
-                          }`}
-                        />
-                      ) : null}
-                    </button>
-                  </li>
-                );
-              })}
+              {(projectDetailQuery.data?.files ?? []).map((file) => (
+                <li
+                  key={file.path}
+                  className="flex items-center justify-between gap-2.5 rounded-[14px] bg-[var(--panel-inset-strong)] px-3.5 py-2.5 text-[12.5px]"
+                >
+                  <span className="truncate font-medium text-[var(--text)]" title={file.path}>
+                    {file.path}
+                  </span>
+                  <span
+                    aria-hidden="true"
+                    className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--text)]"
+                    title={`${file.size_bytes} B`}
+                  />
+                </li>
+              ))}
             </ul>
           )}
         </div>
+      </div>
+    </>
+  ) : null;
 
-        <button
-          type="button"
-          onClick={() => setCreatingProject((prev) => !prev)}
-          className="mt-4 flex h-11 w-full items-center justify-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface-solid)] px-4 text-[13px] font-medium text-[var(--text)] transition-transform hover:scale-[1.01] active:scale-[0.99]"
-        >
-          <Plus size={14} strokeWidth={1.75} />
-          New workspace
-        </button>
+  return (
+    <div className="mx-auto grid w-full max-w-[1380px] gap-6 px-4 pb-36 pt-20 sm:px-6 sm:pt-28 lg:grid-cols-[260px_minmax(0,1fr)_340px] lg:items-start">
+      {/* Left Rail: WORKSPACES (desktop rail; mobile uses top workspace sheet) */}
+      <aside
+        aria-label="Workspaces"
+        className="hark-card hidden flex-col justify-between rounded-[26px] p-4 lg:flex lg:min-h-[min(640px,calc(100dvh-11rem))]"
+      >
+        {workspaceListBody}
       </aside>
 
       {/* Center Zone: Scoped Project Stream */}
@@ -233,8 +409,23 @@ export function ProjectsWorkspaceView({
           </form>
         ) : (
           <div className="mx-auto max-w-[740px] space-y-5">
+            {/* Mobile workspace switcher pill opening drawer */}
+            <div className="flex items-center justify-center gap-2 lg:hidden">
+              <button
+                type="button"
+                onClick={() => setMobileSheetOpen(true)}
+                className="chrome-pill inline-flex h-9 items-center gap-2 rounded-full px-4 text-[13px] font-medium text-[var(--text)] active:scale-95"
+              >
+                <FolderKanban size={14} strokeWidth={1.7} className="text-[var(--text-muted)]" />
+                <span className="max-w-[180px] truncate">
+                  {effectiveProject ? effectiveProject.name : 'Workspaces'}
+                </span>
+                <ChevronDown size={14} strokeWidth={1.75} className="text-[var(--text-muted)]" />
+              </button>
+            </div>
+
             {effectiveProject ? (
-              <div className="flex justify-center">
+              <div className="hidden justify-center lg:flex">
                 <button
                   type="button"
                   onClick={() =>
@@ -296,167 +487,24 @@ export function ProjectsWorkspaceView({
         )}
       </section>
 
-      {/* Right Rail: Workspace Context Inspector */}
-      <aside aria-label="Workspace context inspector" className="space-y-4">
-        {effectiveProject ? (
-          <>
-            <div className="hark-card rounded-[26px] p-5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-semibold uppercase tracking-[0.09em] text-[var(--text-muted)]">
-                  Standing Instructions
-                </span>
-                <div className="flex items-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setEditingMeta((v) => !v)}
-                    className="text-[11.5px] font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text)]"
-                  >
-                    {editingMeta ? 'Cancel' : 'Edit'}
-                  </button>
-                  <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--text)]" />
-                </div>
-              </div>
-
-              {editingMeta ? (
-                <div className="mt-3 space-y-2.5">
-                  <input
-                    type="text"
-                    value={editDescription}
-                    onChange={(e) => setEditDescription(e.target.value)}
-                    placeholder="Short description"
-                    className="w-full rounded-[12px] border border-[var(--border)] bg-[var(--panel-inset-strong)] px-3 py-2 text-[12.5px] text-[var(--text)] focus:border-[var(--border-strong)] focus:outline-none"
-                  />
-                  <textarea
-                    value={editInstructions}
-                    onChange={(e) => setEditInstructions(e.target.value)}
-                    placeholder="Standing project instructions..."
-                    rows={4}
-                    className="w-full rounded-[12px] border border-[var(--border)] bg-[var(--panel-inset-strong)] px-3 py-2 text-[12.5px] leading-relaxed text-[var(--text)] focus:border-[var(--border-strong)] focus:outline-none"
-                  />
-                  <div className="flex items-center justify-between pt-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        deleteProjectMutation.mutate(
-                          {
-                            projectId: effectiveProject.id,
-                            scope: `projects:delete:${effectiveProject.id}`,
-                          },
-                          {
-                            onSuccess: () => {
-                              if (activeProjectId === effectiveProject.id) {
-                                onActiveProjectChange(null);
-                              }
-                              setSelectedProjectId(null);
-                            },
-                          },
-                        );
-                      }}
-                      className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11.5px] font-medium text-[var(--signal-vermilion)] hover:bg-[var(--tag-urgent-bg)]"
-                    >
-                      <Trash2 size={12} />
-                      Delete
-                    </button>
-                    <button
-                      type="button"
-                      disabled={updateProjectMutation.isPending}
-                      onClick={() =>
-                        updateProjectMutation.mutate(
-                          {
-                            projectId: effectiveProject.id,
-                            body: {
-                              description: editDescription.trim() || null,
-                              instructions: editInstructions.trim() || null,
-                            },
-                            scope: `projects:update:${effectiveProject.id}:${Date.now()}`,
-                          },
-                          {
-                            onSuccess: () => setEditingMeta(false),
-                          },
-                        )
-                      }
-                      className="h-8 rounded-full bg-[var(--btn-primary-bg)] px-3.5 text-[12px] font-semibold text-[var(--btn-primary-ink)] disabled:opacity-50"
-                    >
-                      {updateProjectMutation.isPending ? 'Saving...' : 'Save'}
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <p className="mt-3 whitespace-pre-wrap text-[13px] leading-relaxed text-[var(--text-secondary)]">
-                  {projectDetailQuery.data?.instructions ||
-                    effectiveProject.instructions ||
-                    effectiveProject.description ||
-                    'No standing instructions set for this workspace.'}
-                </p>
-              )}
-            </div>
-
-            <div className="hark-card rounded-[26px] p-5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-semibold uppercase tracking-[0.09em] text-[var(--text-muted)]">
-                  /WORKSPACE
-                </span>
-                <div>
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    multiple
-                    hidden
-                    onChange={(e) => {
-                      const selected = Array.from(e.target.files ?? []);
-                      if (selected.length > 0) {
-                        uploadProjectFilesMutation.mutate({
-                          projectId: effectiveProject.id,
-                          files: selected,
-                        });
-                      }
-                      e.target.value = '';
-                    }}
-                  />
-                  <button
-                    type="button"
-                    disabled={uploadProjectFilesMutation.isPending}
-                    onClick={() => fileInputRef.current?.click()}
-                    className="text-[12px] font-medium text-[var(--text)] transition-opacity hover:opacity-70 disabled:opacity-50"
-                  >
-                    {uploadProjectFilesMutation.isPending ? 'Uploading...' : '+ Upload'}
-                  </button>
-                </div>
-              </div>
-
-              <div className="mt-3.5">
-                {projectDetailQuery.isLoading ? (
-                  <div className="rounded-[14px] bg-[var(--panel-inset-strong)] px-3.5 py-3 text-[12.5px] text-[var(--text-muted)]">
-                    Scanning workspace...
-                  </div>
-                ) : (projectDetailQuery.data?.files ?? []).length === 0 ? (
-                  <div className="rounded-[14px] bg-[var(--panel-inset-strong)] px-3.5 py-3 text-[12.5px] text-[var(--text-muted)]">
-                    No files in /workspace yet.
-                  </div>
-                ) : (
-                  <ul className="space-y-2">
-                    {(projectDetailQuery.data?.files ?? []).map((file) => (
-                      <li
-                        key={file.path}
-                        className="flex items-center justify-between gap-2.5 rounded-[14px] bg-[var(--panel-inset-strong)] px-3.5 py-2.5 text-[12.5px]"
-                      >
-                        <span className="truncate font-medium text-[var(--text)]" title={file.path}>
-                          {file.path}
-                        </span>
-                        <span
-                          aria-hidden="true"
-                          className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--text)]"
-                          title={`${file.size_bytes} B`}
-                        />
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            </div>
-          </>
-        ) : null}
+      {/* Right Rail: Workspace Context Inspector (desktop rail; mobile uses workspace sheet) */}
+      <aside aria-label="Workspace context inspector" className="hidden space-y-4 lg:block">
+        {contextCards}
       </aside>
+
+      {/* Workspaces & Context Sheet via shared DocumentModal */}
+      <DocumentModal
+        open={mobileSheetOpen}
+        onClose={() => setMobileSheetOpen(false)}
+        ariaLabel="Workspaces and context"
+        title="Workspaces"
+        maxWidthClass="max-w-lg"
+      >
+        <div className="scroll-soft flex-1 space-y-4 overflow-y-auto pb-4">
+          <div className="hark-card rounded-[26px] p-4">{workspaceListBody}</div>
+          {contextCards}
+        </div>
+      </DocumentModal>
     </div>
   );
 }

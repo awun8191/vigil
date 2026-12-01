@@ -1,10 +1,12 @@
-import { Plus } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Plus } from 'lucide-react';
+import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { HarkProactivityPill } from './HarkProactivityPill';
 import WidgetsRail from '@/components/home/WidgetsRail';
 import { useCards } from '@/queries/cards';
 import { useContextUsage } from '@/queries/runs';
-import { useLimits, useMCPServers, useMemoryChunks, useUserSettings } from '@/queries/settings';
+import { useLimits, useMCPServers, useMemoryChunks, useModelCatalog, useUserSettings } from '@/queries/settings';
+import { useToday } from '@/queries/tasks';
 import { useSession } from '@/store/useSession';
 import { compareCards, timeOfDayGreeting } from '@/lib/format';
 import type { Card } from '@/types';
@@ -15,18 +17,75 @@ function formatTokenCount(tokens: number | null | undefined): string {
   return tokens.toLocaleString();
 }
 
+function formatTtlCompact(seconds: number): string {
+  if (seconds >= 3600 && seconds % 3600 === 0) return `${seconds / 3600}h`;
+  if (seconds >= 60) return `${Math.round(seconds / 60)}m`;
+  return `${seconds}s`;
+}
+
+function ConfigRow({
+  label,
+  value,
+  dotColor,
+  onClick,
+}: {
+  label: string;
+  value: string;
+  dotColor?: string;
+  onClick?: () => void;
+}) {
+  const rightContent = (
+    <span className="flex min-w-0 items-center gap-2 text-[var(--text)]">
+      {dotColor ? (
+        <span
+          aria-hidden="true"
+          className="h-1.5 w-1.5 shrink-0 rounded-full"
+          style={{ background: dotColor }}
+        />
+      ) : null}
+      <span className="truncate tabular">{value}</span>
+      {onClick ? <ChevronRight size={13} className="shrink-0 text-[var(--text-muted)]" /> : null}
+    </span>
+  );
+
+  if (onClick) {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        className="-mx-2 flex w-[calc(100%+1rem)] items-center justify-between gap-3 rounded-[12px] px-2 py-2.5 text-left transition-colors hover:bg-[var(--panel-inset)]"
+      >
+        <span className="text-[var(--text-muted)]">{label}</span>
+        {rightContent}
+      </button>
+    );
+  }
+
+  return (
+    <div className="flex items-center justify-between gap-3 py-2.5">
+      <span className="text-[var(--text-muted)]">{label}</span>
+      {rightContent}
+    </div>
+  );
+}
+
 interface Props {
   onCard: (card: Card) => void;
   onCardVerb: (card: Card) => void;
   onCreatePanel: () => void;
+  onOpenTasks?: () => void;
 }
 
-export function DesktopHomeView({ onCard, onCardVerb, onCreatePanel }: Props) {
+export function DesktopHomeView({ onCard, onCardVerb, onCreatePanel, onOpenTasks }: Props) {
   const navigate = useNavigate();
+  const [mobileView, setMobileView] = useState<'panels' | 'usage'>('panels');
+  const [menuOpen, setMenuOpen] = useState(false);
   const device = useSession((state) => state.device);
   const cardsQuery = useCards();
+  const todayQuery = useToday();
   const limitsQuery = useLimits();
   const settingsQuery = useUserSettings();
+  const modelCatalogQuery = useModelCatalog();
   const mcpQuery = useMCPServers();
   const memoryChunksQuery = useMemoryChunks(1, 0);
   const contextQuery = useContextUsage();
@@ -37,13 +96,23 @@ export function DesktopHomeView({ onCard, onCardVerb, onCreatePanel }: Props) {
 
   const limits = limitsQuery.data;
   const userSettings = settingsQuery.data;
+  const modelCatalog = modelCatalogQuery.data;
+  const activeProvSpec = modelCatalog?.providers.find((p) => p.slug === modelCatalog.active_provider);
+  const activeModelDot =
+    activeProvSpec && (activeProvSpec.has_key || activeProvSpec.supports_public_access)
+      ? 'var(--signal-emerald)'
+      : activeProvSpec
+        ? 'var(--signal-amber)'
+        : undefined;
   const connectedMcpCount = (mcpQuery.data ?? []).filter((s) => s.enabled).length;
   const indexedChunks = memoryChunksQuery.data?.total;
 
   const monthlyCap = userSettings?.spending_cap_usd_monthly ?? 15;
   const dailyCap = limits?.max_cost_usd_per_run ?? 0.5;
-  const maxSteps = limits?.max_steps_per_run ?? 25;
-  const timeoutSec = limits?.run_timeout_seconds ?? 300;
+  const maxSteps = userSettings?.main_agent_max_iterations ?? limits?.max_steps_per_run ?? 40;
+  const subMaxSteps = userSettings?.subagent_max_iterations ?? 15;
+  const bgTtlSec = userSettings?.background_task_ttl_seconds ?? 1800;
+  const subTtlSec = userSettings?.subagent_ttl_seconds ?? 900;
   const dockerMem = limits?.docker_memory_limit ?? '512m';
 
   const rawDisplayName = (device?.user_display_name ?? '').trim();
@@ -107,18 +176,64 @@ export function DesktopHomeView({ onCard, onCardVerb, onCreatePanel }: Props) {
         ) : null}
       </div>
 
+      {/* Mobile-only view switcher: one section at a time instead of a long scroll */}
+      <div className="relative mb-4 lg:hidden">
+        <button
+          type="button"
+          aria-haspopup="listbox"
+          aria-expanded={menuOpen}
+          onClick={() => setMenuOpen((open) => !open)}
+          className="chrome-pill inline-flex h-10 items-center gap-2 rounded-full px-4 text-[14px] font-semibold text-[var(--text)]"
+        >
+          {mobileView === 'panels' ? 'Panels' : 'Usage & Runtime'}
+          <ChevronDown
+            size={15}
+            strokeWidth={1.75}
+            className={`transition-transform ${menuOpen ? 'rotate-180' : ''}`}
+          />
+        </button>
+        {menuOpen ? (
+          <ul
+            role="listbox"
+            aria-label="Home view"
+            className="hark-card absolute left-0 top-full z-30 mt-2 w-56 overflow-hidden rounded-[18px] bg-[var(--surface-solid)] p-1.5"
+          >
+            {(
+              [
+                ['panels', 'Panels'],
+                ['usage', 'Usage & Runtime'],
+              ] as const
+            ).map(([id, label]) => (
+              <li key={id} role="option" aria-selected={mobileView === id}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileView(id);
+                    setMenuOpen(false);
+                  }}
+                  className="flex h-10 w-full items-center justify-between rounded-[12px] px-3 text-[13.5px] font-medium text-[var(--text)] hover:bg-[var(--panel-inset-strong)]"
+                >
+                  {label}
+                  {mobileView === id ? <Check size={14} /> : null}
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+      </div>
+
       {/* Option B Asymmetric 2-Column Grid: Panels + Memory (Left) | Usage + Active Configs (Right) */}
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1.28fr)_minmax(0,0.92fr)] lg:items-start">
         {/* Left Column: Panels & Memory */}
-        <section className="space-y-4">
+        <section className={`space-y-4 lg:block ${mobileView === 'panels' ? '' : 'hidden'}`}>
           <div className="flex items-center justify-between px-1">
-            <span className="text-[11.5px] font-medium uppercase tracking-[0.08em] text-[var(--text-muted)]">
+            <span className="hidden text-[11.5px] font-medium uppercase tracking-[0.08em] text-[var(--text-muted)] lg:inline">
               Panels
             </span>
             <button
               type="button"
               onClick={onCreatePanel}
-              className="chrome-pill inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[12px] font-medium text-[var(--text)] transition-transform hover:scale-[1.02] active:scale-95"
+              className="chrome-pill hidden h-8 items-center gap-1.5 rounded-full px-3 text-[12px] font-medium text-[var(--text)] transition-transform hover:scale-[1.02] active:scale-95 lg:inline-flex"
             >
               <Plus size={13} strokeWidth={1.75} />
               <span>Create a new panel</span>
@@ -126,6 +241,70 @@ export function DesktopHomeView({ onCard, onCardVerb, onCreatePanel }: Props) {
           </div>
 
           <WidgetsRail />
+
+          {/* Honest Today Panel (PULSE/today.ts contract) */}
+          <div className="hark-card rounded-[26px] p-5 sm:p-6">
+            <div className="flex items-baseline justify-between gap-2">
+              <h2 className="text-[16px] font-semibold tracking-[-0.015em] text-[var(--text)]">
+                Today
+              </h2>
+              {onOpenTasks ? (
+                <button
+                  type="button"
+                  onClick={onOpenTasks}
+                  className="text-[12.5px] font-medium text-[var(--text)] transition-opacity hover:opacity-70"
+                >
+                  Open Tasks
+                </button>
+              ) : null}
+            </div>
+
+            <div className="mt-4 grid gap-2.5 sm:grid-cols-3">
+              <div className="rounded-[16px] bg-[var(--panel-inset-strong)] px-4 py-3.5">
+                <span className="text-[11.5px] font-medium text-[var(--text-muted)]">
+                  For You
+                </span>
+                <div className="mt-2.5 text-[24px] font-semibold leading-none tracking-[-0.02em] tabular text-[var(--text)]">
+                  {todayQuery.data ? todayQuery.data.for_you.items.length : '—'}
+                </div>
+                <span className="mt-1.5 block text-[11.5px] text-[var(--text-muted)]">
+                  {todayQuery.data?.for_you.meta?.calendar_status === 'ok'
+                    ? 'Calendar connected'
+                    : 'Calendar unconfigured'}
+                </span>
+              </div>
+              <div className="rounded-[16px] bg-[var(--panel-inset-strong)] px-4 py-3.5">
+                <span className="text-[11.5px] font-medium text-[var(--text-muted)]">
+                  For Vigil
+                </span>
+                <div className="mt-2.5 text-[24px] font-semibold leading-none tracking-[-0.02em] tabular text-[var(--text)]">
+                  {todayQuery.data ? todayQuery.data.for_vigil.items.length : '—'}
+                </div>
+                <span className="mt-1.5 block text-[11.5px] text-[var(--text-muted)]">
+                  Scheduled jobs
+                </span>
+              </div>
+              <div className="rounded-[16px] bg-[var(--panel-inset-strong)] px-4 py-3.5">
+                <span className="text-[11.5px] font-medium text-[var(--text-muted)]">
+                  Blockers
+                </span>
+                <div
+                  className={`mt-2.5 text-[24px] font-semibold leading-none tracking-[-0.02em] tabular ${
+                    (todayQuery.data?.blockers.items.length ?? 0) > 0
+                      ? 'text-[var(--signal-vermilion)]'
+                      : 'text-[var(--text)]'
+                  }`}
+                >
+                  {todayQuery.data ? todayQuery.data.blockers.items.length : '—'}
+                </div>
+                <span className="mt-1.5 block text-[11.5px] text-[var(--text-muted)]">
+                  {(todayQuery.data?.blockers.items.length ?? 0) > 0
+                    ? 'Needs attention'
+                    : 'All clear'}
+                </span>
+              </div>
+            </div>
+          </div>
 
           {/* Memory & Compaction: 26px outer shell, 16px inner subcards, typographic */}
           <div className="hark-card rounded-[26px] p-5 sm:p-6">
@@ -190,9 +369,9 @@ export function DesktopHomeView({ onCard, onCardVerb, onCreatePanel }: Props) {
         </section>
 
         {/* Right Column: Usage & Active Configs */}
-        <section className="space-y-4">
+        <section className={`space-y-4 lg:block ${mobileView === 'usage' ? '' : 'hidden'}`}>
           <div className="flex items-center justify-between px-1">
-            <span className="text-[11.5px] font-medium uppercase tracking-[0.08em] text-[var(--text-muted)]">
+            <span className="text-[11.5px] font-medium uppercase tracking-[0.08em] text-[var(--text-muted)] max-lg:invisible">
               Usage &amp; Runtime
             </span>
             <button
@@ -248,7 +427,7 @@ export function DesktopHomeView({ onCard, onCardVerb, onCreatePanel }: Props) {
                   Run Limits
                 </span>
                 <div className="mt-1.5 text-[14px] font-semibold tabular text-[var(--text)]">
-                  {maxSteps} steps · {timeoutSec}s
+                  Main {maxSteps} · Sub {subMaxSteps}
                 </div>
               </div>
             </div>
@@ -347,7 +526,7 @@ export function DesktopHomeView({ onCard, onCardVerb, onCreatePanel }: Props) {
             </div>
           </div>
 
-          {/* Active Configs: the canonical key-value list */}
+          {/* Active Configs: unified, navigable runtime configuration summary */}
           <div className="hark-card rounded-[26px] p-5 sm:p-6">
             <div className="flex items-baseline justify-between">
               <h2 className="text-[16px] font-semibold tracking-[-0.015em] text-[var(--text)]">
@@ -355,38 +534,63 @@ export function DesktopHomeView({ onCard, onCardVerb, onCreatePanel }: Props) {
               </h2>
               <button
                 type="button"
-                onClick={() => navigate('/agent/settings/skills')}
+                onClick={() => navigate('/agent/settings/usage')}
                 className="text-[12px] font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text)]"
               >
-                Runtime
+                Configure
               </button>
             </div>
 
             <div className="mt-3 divide-y divide-[var(--border)] text-[13px] font-medium">
-              <div className="flex items-center justify-between gap-3 py-3">
-                <span className="text-[var(--text-muted)]">Reasoning Model</span>
-                <span className="truncate text-[var(--text)]">
-                  {userSettings?.preferred_model_tier || 'balanced'}
-                </span>
-              </div>
-              <div className="flex items-center justify-between gap-3 py-3">
-                <span className="text-[var(--text-muted)]">Embedding Model</span>
-                <span className="truncate text-[var(--text)]">bge-small-en-v1.5</span>
-              </div>
-              <div className="flex items-center justify-between gap-3 py-3">
-                <span className="text-[var(--text-muted)]">Sandbox Memory</span>
-                <span className="truncate text-[var(--text)]">{dockerMem}</span>
-              </div>
-              <div className="flex items-center justify-between gap-3 py-3">
-                <span className="text-[var(--text-muted)]">Browser Driver</span>
-                <span className="truncate text-[var(--text)]">
-                  {userSettings?.default_browser_driver || 'auto'}
-                </span>
-              </div>
-              <div className="flex items-center justify-between gap-3 pt-3">
-                <span className="text-[var(--text-muted)]">MCP Connectors</span>
-                <span className="text-[var(--text)]">{connectedMcpCount} connected</span>
-              </div>
+              <ConfigRow
+                label="Reasoning Model"
+                value={
+                  modelCatalog?.active_model_id ||
+                  userSettings?.preferred_model_id ||
+                  ctx?.model ||
+                  userSettings?.preferred_model_tier ||
+                  'balanced'
+                }
+                dotColor={activeModelDot}
+                onClick={() => navigate('/agent/settings/usage')}
+              />
+              <ConfigRow
+                label="Loop Limits"
+                value={`${maxSteps} main · ${subMaxSteps} sub`}
+                onClick={() => navigate('/agent/settings/agents')}
+              />
+              <ConfigRow
+                label="Task TTLs"
+                value={`${formatTtlCompact(bgTtlSec)} bg · ${formatTtlCompact(subTtlSec)} sub`}
+                onClick={() => navigate('/agent/settings/agents')}
+              />
+              <ConfigRow
+                label="Sandbox Memory"
+                value={dockerMem}
+                onClick={() => navigate('/agent/settings/security')}
+              />
+              <ConfigRow
+                label="Sandbox Internet"
+                value={userSettings?.sandbox_internet_enabled ? 'Enabled' : 'Isolated'}
+                dotColor={
+                  userSettings?.sandbox_internet_enabled
+                    ? 'var(--signal-emerald)'
+                    : 'var(--text-muted)'
+                }
+                onClick={() => navigate('/agent/settings/security')}
+              />
+              <ConfigRow
+                label="Browser Driver"
+                value={userSettings?.default_browser_driver || 'auto'}
+                onClick={() => navigate('/agent/settings/connectors')}
+              />
+              <ConfigRow
+                label="MCP Connectors"
+                value={`${connectedMcpCount} connected`}
+                dotColor={connectedMcpCount > 0 ? 'var(--signal-emerald)' : undefined}
+                onClick={() => navigate('/agent/settings/connectors')}
+              />
+              <ConfigRow label="Embedding Model" value="bge-small-en-v1.5" />
             </div>
           </div>
         </section>

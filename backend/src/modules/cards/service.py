@@ -1,7 +1,7 @@
 """Cards service implementing action card feed management and thread deduplication."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import ClassVar
 from uuid import UUID, uuid4
 
@@ -71,6 +71,7 @@ class CardsService:
             created_at=model.created_at,
             updated_at=model.updated_at,
             proactivity_tag=model.proactivity_tag,
+            dedupe_key=model.dedupe_key,
             verb=model.verb,
         )
 
@@ -128,6 +129,7 @@ class CardsService:
                 type=data.type,
                 urgency=data.urgency,
                 proactivity_tag=data.proactivity_tag,
+                dedupe_key=data.dedupe_key,
                 verb=data.verb,
                 title=data.title,
                 summary=data.summary,
@@ -172,6 +174,7 @@ class CardsService:
             created_at=now,
             updated_at=now,
             proactivity_tag=data.proactivity_tag,
+            dedupe_key=data.dedupe_key,
             verb=data.verb,
         )
         self._cards[card_id] = card
@@ -224,6 +227,7 @@ class CardsService:
             created_at=existing.created_at,
             updated_at=now,
             proactivity_tag=data.proactivity_tag if data.proactivity_tag is not None else existing.proactivity_tag,
+            dedupe_key=existing.dedupe_key,
             verb=data.verb if data.verb is not None else existing.verb,
         )
         self._cards[card_id] = updated
@@ -297,6 +301,43 @@ class CardsService:
                 if updated:
                     return updated
         return await self.create_card(data)
+
+    async def has_recent_dedupe_key(
+        self,
+        user_id: UUID,
+        dedupe_key: str,
+        *,
+        window_hours: int = 72,
+        now: datetime | None = None,
+    ) -> bool:
+        """Return True when a card with ``dedupe_key`` was created within ``window_hours``."""
+        current = now if now is not None else datetime.now(timezone.utc)
+        if current.tzinfo is None:
+            current = current.replace(tzinfo=timezone.utc)
+        cutoff = current - timedelta(hours=window_hours)
+        if self._is_db_session_active():
+            assert self.session is not None
+            row_id = (
+                await self.session.execute(
+                    select(CardModel.id)
+                    .where(
+                        CardModel.user_id == user_id,
+                        CardModel.dedupe_key == dedupe_key,
+                        CardModel.created_at >= cutoff,
+                    )
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            return row_id is not None
+
+        for card in self._cards.values():
+            if (
+                card.user_id == user_id
+                and card.dedupe_key == dedupe_key
+                and card.created_at >= cutoff
+            ):
+                return True
+        return False
 
     async def dismiss_card(self, card_id: UUID) -> CardDTO:
         """Shortcut to set card status to 'dismissed'."""

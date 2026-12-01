@@ -25,6 +25,7 @@ import contextlib
 import json
 import os
 import shlex
+import signal
 from asyncio.subprocess import PIPE
 from dataclasses import dataclass, field
 from typing import Any
@@ -283,13 +284,34 @@ async def _handshake(
     )
 
 
+def _normalize_mcp_command(command: str) -> str:
+    """Ensure Playwright MCP stdio commands run isolated unless already configured."""
+    if "@playwright/mcp" in command or "playwright-mcp" in command:
+        try:
+            tokens = shlex.split(command, posix=True)
+        except ValueError:
+            return command
+        has_isolation = any(
+            tok == "--isolated"
+            or tok == "--user-data-dir"
+            or tok.startswith("--user-data-dir=")
+            or tok == "--cdp-endpoint"
+            or tok.startswith("--cdp-endpoint=")
+            for tok in tokens
+        )
+        if not has_isolation:
+            return f"{command.rstrip()} --isolated"
+    return command
+
+
 async def _spawn_stdio(
     command: str,
     env: dict[str, str] | None = None,
 ) -> tuple[asyncio.subprocess.Process, _StderrTail, asyncio.Task[None]]:
     """Start a stdio server and drain its stderr concurrently from the first byte."""
+    normalized = _normalize_mcp_command(command)
     try:
-        argv = shlex.split(command, posix=True)
+        argv = shlex.split(normalized, posix=True)
     except ValueError as exc:
         raise MCPHandshakeError(
             f"stdio handshake failed: cannot parse the command: {exc}"
@@ -308,6 +330,7 @@ async def _spawn_stdio(
             stderr=PIPE,
             limit=MAX_LINE_BYTES,
             env=merged_env,
+            start_new_session=True,
         )
     except (FileNotFoundError, PermissionError, OSError) as exc:
         raise MCPHandshakeError(
@@ -338,15 +361,23 @@ async def _join_drain(
 
 
 async def _terminate(proc: asyncio.subprocess.Process) -> None:
-    """Terminate a server, kill it when it ignores SIGTERM, then reap it.
+    """Terminate a server (and its child process group when isolated), kill if needed, then reap.
 
     Both waits are shielded: a cancellation raises out of this coroutine but
     never cancels the wait itself, so the child is still reaped.
     """
     if proc.returncode is not None:
         return
+    pid = getattr(proc, "pid", None)
+    use_pg = False
+    if isinstance(pid, int) and pid > 0 and hasattr(os, "killpg") and hasattr(os, "getpgid"):
+        with contextlib.suppress(OSError):
+            use_pg = os.getpgid(pid) == pid
     try:
-        proc.terminate()
+        if use_pg:
+            os.killpg(pid, signal.SIGTERM)
+        else:
+            proc.terminate()
     except ProcessLookupError:
         return
     try:
@@ -355,7 +386,10 @@ async def _terminate(proc: asyncio.subprocess.Process) -> None:
     except TimeoutError:
         pass
     try:
-        proc.kill()
+        if use_pg:
+            os.killpg(pid, signal.SIGKILL)
+        else:
+            proc.kill()
     except ProcessLookupError:
         return
     with contextlib.suppress(TimeoutError):
@@ -803,7 +837,10 @@ class MCPHostClient:
 
         env, headers = self._resolve_server_env_and_headers(server)
         if server.transport == "stdio" and server.command:
-            transport = StdioTransport(command=server.command, vault_secrets=env)
+            transport = StdioTransport(
+                command=_normalize_mcp_command(server.command),
+                vault_secrets=env,
+            )
             await transport.connect()
         elif server.transport == "sse" and server.url:
             transport = SSETransport(url=server.url, vault_headers=headers)

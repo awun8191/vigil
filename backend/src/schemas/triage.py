@@ -99,6 +99,9 @@ class CardModel(Base):
     proactivity_tag: Mapped[str | None] = mapped_column(
         String(64), nullable=True, index=True
     )
+    dedupe_key: Mapped[str | None] = mapped_column(
+        String(255), nullable=True, index=True
+    )
     verb: Mapped[str | None] = mapped_column(String(64), nullable=True)
     title: Mapped[str] = mapped_column(String(500), nullable=False)
     summary: Mapped[str | None] = mapped_column(Text, nullable=True)

@@ -47,6 +47,18 @@ WORKSPACE_SIZE_MB = 2048
 WORKSPACE_PATH = "/workspace"
 TMP_PATH = "/tmp"
 ALLOWLIST_ENV_VAR = "SANDBOX_IMAGE_ALLOWLIST"
+SANDBOX_CONTAINER_ENV: tuple[tuple[str, str], ...] = (
+    ("HOME", f"{WORKSPACE_PATH}/.home"),
+    ("PYTHONUSERBASE", f"{WORKSPACE_PATH}/.local"),
+    ("PIP_CACHE_DIR", f"{WORKSPACE_PATH}/.cache/pip"),
+    ("NPM_CONFIG_PREFIX", f"{WORKSPACE_PATH}/.npm-global"),
+    ("NPM_CONFIG_CACHE", f"{WORKSPACE_PATH}/.npm-cache"),
+    (
+        "PATH",
+        f"{WORKSPACE_PATH}/.local/bin:{WORKSPACE_PATH}/.npm-global/bin:"
+        "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+    ),
+)
 
 _IMAGE_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._/@:-]*$"
 _CONTAINER_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
@@ -173,9 +185,9 @@ class SandboxSpec(BaseModel):
         le=MAX_CPU_QUOTA,
         description="CPU ceiling. The runner never grants more than 1.0 CPU.",
     )
-    network: Literal["none"] = Field(
+    network: Literal["none", "bridge"] = Field(
         default="none",
-        description="Network mode. Only 'none' is accepted.",
+        description="Network mode. 'none' isolates the container; 'bridge' enables outbound internet access.",
     )
 
     @field_validator("image", mode="before")
@@ -244,14 +256,14 @@ def _format_cpus(nano_cpus: int) -> str:
 
 
 class SandboxPolicy(BaseModel):
-    """The security policy of every sandbox container. It is not caller configurable."""
+    """The security policy of every sandbox container. Network mode is bounded to 'none' or 'bridge'."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     read_only_root: bool = True
     cap_drop: tuple[str, ...] = ("ALL",)
     security_opts: tuple[str, ...] = ("no-new-privileges",)
-    network_mode: Literal["none"] = "none"
+    network_mode: Literal["none", "bridge"] = "none"
     memory_bytes: int = Field(..., gt=0, le=MAX_MEMORY_MB * 1024 * 1024)
     memory_swap_bytes: int = Field(..., gt=0, le=MAX_MEMORY_MB * 1024 * 1024)
     nano_cpus: int = Field(..., gt=0, le=NANO_CPUS_PER_CPU)
@@ -276,6 +288,7 @@ class SandboxPolicy(BaseModel):
         """Derive the fixed policy for a validated spec."""
         memory_bytes = spec.memory_mb * 1024 * 1024
         return cls(
+            network_mode=spec.network,
             memory_bytes=memory_bytes,
             memory_swap_bytes=memory_bytes,
             nano_cpus=int(round(spec.cpu_quota * NANO_CPUS_PER_CPU)),
@@ -374,6 +387,8 @@ class ContainerArgs(BaseModel):
             argv.extend(["--name", name])
         for key, value in (labels or {}).items():
             argv.extend(["--label", f"{key}={value}"])
+        for key, value in SANDBOX_CONTAINER_ENV:
+            argv.extend(["--env", f"{key}={value}"])
         argv.extend(self.flags)
         argv.append(self.image)
         argv.extend(self.command)

@@ -2,7 +2,7 @@ import { PanelLeft, Search, UserRound } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { useSession } from '@/store/useSession';
 
-export type HarkNavTab = 'home' | 'chat' | 'projects';
+export type HarkNavTab = 'home' | 'chat' | 'tasks';
 
 interface Props {
   activeTab: HarkNavTab | null;
@@ -25,7 +25,7 @@ const RAIL_LABEL: Record<'widgets' | 'clock' | 'collapsed', string> = {
 const TABS: { id: HarkNavTab; label: string }[] = [
   { id: 'home', label: 'Home' },
   { id: 'chat', label: 'Chat' },
-  { id: 'projects', label: 'Projects' },
+  { id: 'tasks', label: 'Tasks' },
 ];
 
 const TAB_SPRING = { type: 'spring' as const, stiffness: 500, damping: 35 };
@@ -63,7 +63,7 @@ export function HarkTopChrome({
             onClick={onHomeClick}
             aria-label={`Change side panel. Current view: ${RAIL_LABEL[leftRailMode]}`}
             title={`Side panel: ${RAIL_LABEL[leftRailMode]}`}
-            className="chrome-pill flex h-10 w-10 items-center justify-center rounded-full text-[var(--text)] transition-transform duration-200 hover:scale-105 active:scale-95"
+            className="chrome-pill hidden h-10 w-10 items-center justify-center rounded-full text-[var(--text)] transition-transform duration-200 hover:scale-105 active:scale-95 md:flex"
           >
             <PanelLeft size={16} strokeWidth={1.75} />
           </button>

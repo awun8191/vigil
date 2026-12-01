@@ -712,6 +712,7 @@ async def test_settings_browser_driver_preferences_and_vault_filtering(
             json={
                 "default_browser_driver": "cdp",
                 "disabled_browser_drivers": ["firecrawl", "mcp"],
+                "sandbox_internet_enabled": True,
             },
             headers=headers,
         )
@@ -719,20 +720,193 @@ async def test_settings_browser_driver_preferences_and_vault_filtering(
         body = patch_res.json()
         assert body["default_browser_driver"] == "cdp"
         assert body["disabled_browser_drivers"] == ["firecrawl", "mcp"]
+        assert body["sandbox_internet_enabled"] is True
 
         get_res = await client.get("/api/v1/settings", headers=headers)
         assert get_res.status_code == 200
         assert get_res.json()["default_browser_driver"] == "cdp"
         assert get_res.json()["disabled_browser_drivers"] == ["firecrawl", "mcp"]
+        assert get_res.json()["sandbox_internet_enabled"] is True
 
-        # Vault listing must hide internal browser preference keys
+        # Vault listing must hide internal browser and sandbox preference keys
         vault_res = await client.get("/api/v1/settings/vault", headers=headers)
         assert vault_res.status_code == 200
         vault_keys = {item["key_name"] for item in vault_res.json()}
         assert "BROWSER_DRIVER" not in vault_keys
         assert "DISABLED_BROWSER_DRIVERS" not in vault_keys
+        assert "SANDBOX_INTERNET_ENABLED" not in vault_keys
 
     # Verify KeyVaultService persisted them so worker ToolContext receives them
     assert store[(str(DEFAULT_USER_ID), "BROWSER_DRIVER")] == "cdp"
     assert store[(str(DEFAULT_USER_ID), "DISABLED_BROWSER_DRIVERS")] == "firecrawl,mcp"
+    assert store[(str(DEFAULT_USER_ID), "SANDBOX_INTERNET_ENABLED")] == "true"
+
+
+@pytest.mark.asyncio
+async def test_sandbox_executor_applies_internet_network_mode(tmp_path: Path) -> None:
+    """RunToolExecutor uses network='bridge' when enabled and 'none' when isolated."""
+    from src.integrations.repositories import SandboxContainerDTO
+    from src.integrations.sandbox.contract import SandboxSpec
+
+    captured_specs: list[SandboxSpec] = []
+
+    class _RecordingSandbox:
+        def validate_spec(self, payload: dict[str, object]) -> SandboxSpec:
+            return SandboxSpec.from_payload(payload, allowed_images=["vigil-sandbox:latest"])
+
+        async def create(self, spec: SandboxSpec, run_id: str) -> SandboxContainerDTO:
+            captured_specs.append(spec)
+            return SandboxContainerDTO(
+                container_id=f"cid-{len(captured_specs)}",
+                workspace_path="/workspace",
+                created_at=0.0,
+            )
+
+    settings = Settings(
+        data_dir=str(tmp_path / "data"),
+        WORKSPACE_BASE_PATH=str(tmp_path / "ws"),
+        SANDBOX_IMAGE="vigil-sandbox:latest",
+    )
+    offline_exec = RunToolExecutor(
+        session=None,
+        settings=settings,
+        run_id=uuid4(),
+        sandbox=_RecordingSandbox(),
+        mcp_host=SimpleNamespace(),
+        secrets={},
+    )
+    online_exec = RunToolExecutor(
+        session=None,
+        settings=settings,
+        run_id=uuid4(),
+        sandbox=_RecordingSandbox(),
+        mcp_host=SimpleNamespace(),
+        secrets={"SANDBOX_INTERNET_ENABLED": "true"},
+    )
+
+    await offline_exec.start()
+    await online_exec.start()
+
+    assert [spec.network for spec in captured_specs] == ["none", "bridge"]
+
+
+@pytest.mark.asyncio
+async def test_playwright_mcp_isolation_pooling_and_workspace_file_url(tmp_path: Path) -> None:
+    """Playwright MCP enforces --isolated, pools MCPHostClient per run, and maps file:///workspace."""
+    from src.integrations.mcp.mcp import _normalize_mcp_command
+    from src.modules.runs.tools import ToolContext
+    from src.modules.runs.tools.browser import (
+        FALLBACK_PNG_BYTES,
+        BrowserNavigateArgs,
+        _MCP_HOSTS,
+        _PREVIEW_SERVERS,
+        _SESSIONS,
+        _decode_screenshot,
+        _normalize_url,
+        _prepare_navigation_url,
+        _resolve_workspace_file_url,
+        browser_navigate,
+        close_browser_session,
+    )
+
+    assert "--isolated" in (MCP_PRESETS["playwright"].command_template or "")
+    assert _normalize_mcp_command("npx -y @playwright/mcp@latest --headless") == (
+        "npx -y @playwright/mcp@latest --headless --isolated"
+    )
+    assert (
+        _normalize_mcp_command("npx -y @playwright/mcp@latest --headless --isolated")
+        == "npx -y @playwright/mcp@latest --headless --isolated"
+    )
+
+    ws_dir = tmp_path / "ws"
+    ws_dir.mkdir()
+    pdf_path = ws_dir / "report.pdf"
+    pdf_path.write_bytes(b"%PDF-1.4")
+    delivery_dir = tmp_path / "delivery"
+    delivery_dir.mkdir()
+
+    ctx = ToolContext(
+        runner=SimpleNamespace(),
+        container_id="cid-1",
+        delivery_dir=delivery_dir,
+        workspace_dir=ws_dir,
+    )
+    resolved_uri = _resolve_workspace_file_url(
+        _normalize_url("file:///workspace/report.pdf"), ctx
+    )
+    assert resolved_uri == pdf_path.resolve().as_uri()
+    # Path escape stays unresolved rather than escaping workspace_dir
+    escaped = _resolve_workspace_file_url(
+        _normalize_url("file:///workspace/../etc/passwd"), ctx
+    )
+    assert "/etc/passwd" in escaped and str(ws_dir) not in escaped
+
+    # Loopback preview URL maps file:///workspace/... to http://127.0.0.1:<port>/...
+    preview_url = await _prepare_navigation_url(
+        _normalize_url("file:///workspace/report.pdf"), ctx
+    )
+    assert preview_url.startswith("http://127.0.0.1:")
+    assert preview_url.endswith("/report.pdf")
+    async with httpx.AsyncClient() as http_client:
+        fetched = await http_client.get(preview_url)
+        assert fetched.status_code == 200
+        assert fetched.content == b"%PDF-1.4"
+
+    # MCP image payload extraction decodes inline PNG dicts
+    b64_png = base64.b64encode(FALLBACK_PNG_BYTES).decode("ascii")
+    mcp_shot_text = (
+        "### Result\n- [Screenshot](shot.png)\n"
+        f"{{'type': 'image', 'data': '{b64_png}', 'mimeType': 'image/png'}}"
+    )
+    assert _decode_screenshot(mcp_shot_text) == FALLBACK_PNG_BYTES
+
+    script = tmp_path / "stateful_mcp.py"
+    script.write_text(STATEFUL_MCP_SERVER, encoding="utf-8")
+    service = ConnectorsService(session=None, settings=Settings(APP_ENV="test"))
+    await service.register_mcp_server(
+        name="playwright",
+        transport="stdio",
+        command=f"{sys.executable} {script}",
+    )
+
+    mcp_ctx = ToolContext(
+        runner=SimpleNamespace(),
+        container_id="cid-2",
+        delivery_dir=delivery_dir,
+        workspace_dir=ws_dir,
+        secrets={"BROWSER_DRIVER": "mcp"},
+    )
+    try:
+        nav_res = await browser_navigate(
+            BrowserNavigateArgs(
+                url="https://vigil.test",
+                driver="mcp",
+                capture_screenshot=False,
+            ),
+            mcp_ctx,
+        )
+        assert nav_res.ok is True
+        first_host = _MCP_HOSTS.get(str(delivery_dir))
+        assert first_host is not None
+        first_transport = first_host._transports.get((str(delivery_dir), "playwright"))
+        assert first_transport is not None
+
+        nav_res_2 = await browser_navigate(
+            BrowserNavigateArgs(
+                url="https://vigil.test/page-2",
+                driver="mcp",
+                capture_screenshot=False,
+            ),
+            mcp_ctx,
+        )
+        assert nav_res_2.ok is True
+        assert _MCP_HOSTS.get(str(delivery_dir)) is first_host
+        assert (
+            first_host._transports.get((str(delivery_dir), "playwright")) is first_transport
+        )
+    finally:
+        await close_browser_session(delivery_dir)
+        assert str(delivery_dir) not in _MCP_HOSTS
+        assert str(delivery_dir) not in _PREVIEW_SERVERS
+        assert str(delivery_dir) not in _SESSIONS
 

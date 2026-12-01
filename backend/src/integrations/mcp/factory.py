@@ -113,6 +113,7 @@ class StdioTransport:
                 stderr=PIPE,
                 limit=MAX_LINE_BYTES,
                 env=merged_env,
+                start_new_session=True,
             )
         except (FileNotFoundError, PermissionError, OSError) as exc:
             raise MCPHandshakeError(
@@ -533,7 +534,7 @@ MCP_PRESETS: dict[str, MCPPreset] = {
         name="Playwright Browser CUA",
         description="Full interactive Chromium browser automation and DOM/vision control via Playwright MCP.",
         transport="stdio",
-        command_template="npx -y @playwright/mcp@latest --headless",
+        command_template="npx -y @playwright/mcp@latest --headless --isolated",
         required_vault_keys=(),
         env_mappings={},
     ),

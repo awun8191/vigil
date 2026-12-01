@@ -98,6 +98,12 @@ class Settings(BaseSettings):
     REASONING_LLM_API_KEY: str = ""
     REASONING_LLM_MODEL: str = "muse-spark-1.3-contributor"
     REASONING_LLM_EFFORT: str = ""
+    META_API_KEY: str = ""
+    XIAOMI_API_KEY: str = ""
+    GEMINI_API_KEY: str = ""
+    GOOGLE_API_KEY: str = ""
+    OPENROUTER_API_KEY: str = ""
+    OPENCODE_API_KEY: str = ""
     CONTEXT_TOKEN_LIMIT: int = 64_000
     COMPACTION_INTERACTION_BARRIER: int = Field(default=8, ge=5, le=20)
     COMPACTION_OVERFLOW_INTERACTIONS: int = Field(default=4, ge=1, le=20)
@@ -168,6 +174,7 @@ class Settings(BaseSettings):
     DOCKER_HOST: str = "unix:///var/run/docker.sock"
     SANDBOX_IMAGE: str = "vigil-sandbox:latest"
     WORKSPACE_BASE_PATH: str = "/var/vigil/workspaces"
+    SANDBOX_INTERNET_ENABLED: bool = False
 
     # --- Hermes-Style Personalization & Curated Memory Store ---
     VIGIL_HOME: str = "~/.vigil"
@@ -183,6 +190,13 @@ class Settings(BaseSettings):
     # A child run nests at most this deep. A run at this depth cannot spawn
     # a child. The value is a setting so a test can lower it.
     MAX_RUN_DEPTH: int = 2
+    MAIN_AGENT_MAX_ITERATIONS: int = Field(default=40, ge=1, le=200)
+    SUBAGENT_MAX_ITERATIONS: int = Field(default=15, ge=1, le=100)
+    MAIN_AGENT_REASONING_EFFORT: Literal["low", "medium", "high"] = "medium"
+    SUBAGENT_REASONING_EFFORT: Literal["low", "medium", "high"] = "medium"
+    BACKGROUND_TASK_TTL_SECONDS: int = Field(default=1800, ge=30, le=86400)
+    SUBAGENT_TTL_SECONDS: int = Field(default=900, ge=30, le=86400)
+    WORKER_CONCURRENCY: int = Field(default=4, ge=1, le=16)
     # Key in ``agent_configs.limits`` that holds the budget in micro-USD.
     RUN_BUDGET_LIMIT_KEY: str = "max_cost_micros"
     # --- Logging Configuration ---

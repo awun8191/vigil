@@ -1,5 +1,6 @@
 """Runs router factory providing agent execution harness endpoints and SSE streams."""
 import hashlib
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import UUID
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, UploadFile, status
@@ -31,14 +32,19 @@ from src.modules.runs.data import (
     RunCreateRequest,
     RunMessageResponse,
     RunResponse,
+    RunSteerRequest,
+    RunSteerResponse,
     RunStepResponse,
     RunUploadResponse,
+    SubagentDocumentRef,
+    SubagentRunResponse,
 )
 from src.modules.runs.service import RunsService
 from src.modules.runs.stream import (
     SSE_HEADERS,
     parse_last_event_id,
     stream_run_events,
+    stream_session_subagent_events,
 )
 
 
@@ -98,6 +104,95 @@ def build_runs_router(settings: Settings) -> APIRouter:
         if run is None:
             raise NotFoundError(f"Chat session {session_id} has no runs")
         return RunResponse.model_validate(run)
+
+    @router.get(
+        "/subagents",
+        response_model=list[SubagentRunResponse],
+        status_code=status.HTTP_200_OK,
+        summary="List Durable Subagent Runs for a Chat Session",
+    )
+    async def list_session_subagents(
+        session_id: UUID = Query(...),
+        status_filter: str | None = Query(default=None, alias="status"),
+        since_hours: int | None = Query(default=None, ge=1, le=720),
+        limit: int = Query(default=25, ge=1, le=100),
+        service: RunsService = Depends(get_runs_service),
+        chat: ChatService = Depends(get_chat_service),
+        user: UserDTO = Depends(get_current_user),
+        _device: DeviceDTO = Depends(get_current_device),
+    ) -> list[SubagentRunResponse]:
+        thread = await chat.get_session(session_id)
+        if thread is None or thread.user_id != user.id:
+            raise NotFoundError(f"Chat session {session_id} not found")
+        since = (
+            datetime.now(timezone.utc) - timedelta(hours=since_hours)
+            if since_hours is not None
+            else None
+        )
+        rows = await service.list_session_subagent_records(
+            session_id,
+            status=status_filter,
+            since=since,
+            limit=limit,
+        )
+        out: list[SubagentRunResponse] = []
+        for row in rows:
+            resp = SubagentRunResponse.model_validate(row)
+            docs = await service.get_subagent_documents(row.run_id)
+            resp.documents = [SubagentDocumentRef.model_validate(d) for d in docs]
+            out.append(resp)
+        return out
+
+    @router.get(
+        "/subagents/events",
+        summary="Stream Subagent Lifecycle Events via SSE",
+    )
+    async def stream_subagent_events(
+        session_id: UUID = Query(...),
+        last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
+        service: RunsService = Depends(get_runs_service),
+        chat: ChatService = Depends(get_chat_service),
+        user: UserDTO = Depends(get_current_user),
+        _device: DeviceDTO = Depends(get_current_device),
+    ) -> StreamingResponse:
+        thread = await chat.get_session(session_id)
+        if thread is None or thread.user_id != user.id:
+            raise NotFoundError(f"Chat session {session_id} not found")
+        return StreamingResponse(
+            stream_session_subagent_events(
+                service, session_id, last_event_id=last_event_id
+            ),
+            media_type="text/event-stream",
+            headers=SSE_HEADERS,
+        )
+
+    @router.post(
+        "/subagents/{run_id}/view",
+        response_model=SubagentRunResponse,
+        status_code=status.HTTP_200_OK,
+        summary="View Subagent Output and Queue Provenance Summary",
+    )
+    async def view_subagent_run(
+        run_id: UUID,
+        service: RunsService = Depends(get_runs_service),
+        chat: ChatService = Depends(get_chat_service),
+        user: UserDTO = Depends(get_current_user),
+        _device: DeviceDTO = Depends(get_current_device),
+    ) -> SubagentRunResponse:
+        existing = await service.journal.get_subagent_run(run_id)
+        if existing is None:
+            raise NotFoundError(f"Subagent run {run_id} not found")
+        if existing.session_id is not None:
+            thread = await chat.get_session(existing.session_id)
+            if thread is None or thread.user_id != user.id:
+                raise NotFoundError(f"Subagent run {run_id} not found")
+        elif existing.user_id is not None and existing.user_id != user.id:
+            raise NotFoundError(f"Subagent run {run_id} not found")
+        updated = await service.view_subagent_run(run_id)
+        resp = SubagentRunResponse.model_validate(updated)
+        docs = await service.get_subagent_documents(run_id)
+        resp.documents = [SubagentDocumentRef.model_validate(d) for d in docs]
+        return resp
 
     @router.get(
         "/context",
@@ -265,6 +360,23 @@ def build_runs_router(settings: Settings) -> APIRouter:
         return RunResponse.model_validate(run)
 
     @router.get(
+        "/{run_id}/children",
+        response_model=list[RunResponse],
+        status_code=status.HTTP_200_OK,
+        summary="List Subagent Child Runs",
+    )
+    async def list_child_runs(
+        run_id: UUID,
+        service: RunsService = Depends(get_runs_service),
+        _device: DeviceDTO = Depends(get_current_device),
+    ) -> list[RunResponse]:
+        run = await service.get_run_by_id(run_id)
+        if not run:
+            raise NotFoundError(f"Run {run_id} not found")
+        children = await service.list_child_runs(run_id)
+        return [RunResponse.model_validate(child) for child in children]
+
+    @router.get(
         "/{run_id}/steps",
         response_model=list[RunStepResponse],
         status_code=status.HTTP_200_OK,
@@ -322,6 +434,34 @@ def build_runs_router(settings: Settings) -> APIRouter:
             stream_run_events(service, run_id, cursor),
             media_type="text/event-stream",
             headers=SSE_HEADERS,
+        )
+
+    @router.post(
+        "/{run_id}/steer",
+        response_model=RunSteerResponse,
+        status_code=status.HTTP_200_OK,
+        summary="Steer Active Run",
+    )
+    async def steer_run(
+        run_id: UUID,
+        body: RunSteerRequest,
+        service: RunsService = Depends(get_runs_service),
+        device: DeviceDTO = Depends(get_current_device),
+    ) -> RunSteerResponse:
+        event = await service.steer_run(
+            run_id,
+            body.instruction,
+            priority=body.priority,
+            source="user",
+            user_id=getattr(device, "user_id", None),
+        )
+        return RunSteerResponse(
+            id=event.id,
+            run_id=event.run_id,
+            source=event.source,  # type: ignore[arg-type]
+            priority=event.priority,  # type: ignore[arg-type]
+            instruction=event.instruction,
+            created_at=event.created_at,
         )
 
     @router.post(

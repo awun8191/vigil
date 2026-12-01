@@ -1,24 +1,39 @@
 """Task tool: ``manage_tasks``.
 
-The tool is a pure function. The caller passes the current task list and the tool returns
-the new list. The tool stores nothing between calls.
+Persists ``For You`` (user) and ``For Vigil`` (autonomous scheduled) tasks via
+:class:`TasksService` when a user/session context is active, and supports the
+stateless in-memory list mode when called with an explicit ``tasks`` payload
+without a user context.
 """
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Literal
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from src.config.exceptions import AppException
+from src.config.settings import get_settings
 from src.modules.runs.tools import Tool, ToolContext, ToolResult
+from src.modules.tasks.repository import TaskCreateDTO, TaskDTO, TaskUpdateDTO
+from src.modules.tasks.service import TasksService
 
-TaskStatus = Literal["pending", "in_progress", "completed"]
+TaskStatus = Literal[
+    "pending",
+    "in_progress",
+    "awaiting_approval",
+    "completed",
+    "paused",
+    "failed",
+]
 
-#: The maximum number of tasks in one list.
+#: The maximum number of tasks in one stateless list.
 MAX_TASKS = 50
 
 
 class TaskItem(BaseModel):
-    """One task in the list."""
+    """One task in the stateless list mode."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -39,12 +54,12 @@ class ManageTasksArgs(BaseModel):
     tasks: list[TaskItem] = Field(
         default_factory=list,
         max_length=MAX_TASKS,
-        description="The current task list. The tool does not read a stored list.",
+        description="Optional stateless task list (legacy mode when no persistent user context exists).",
     )
     task_id: str | None = Field(
         default=None,
         max_length=64,
-        description="Target task for update and delete.",
+        description="Target task UUID (or stateless id) for update and delete.",
     )
     title: str | None = Field(
         default=None,
@@ -53,7 +68,43 @@ class ManageTasksArgs(BaseModel):
     )
     status: TaskStatus | None = Field(
         default=None,
-        description="New state for update.",
+        description="New state for create/update.",
+    )
+    assignee: Literal["user", "vigil"] = Field(
+        default="user",
+        description="Owner of the task: 'user' (For You) or 'vigil' (For Vigil autonomous task).",
+    )
+    notes: str | None = Field(
+        default=None,
+        max_length=10000,
+        description="Optional markdown notes or context.",
+    )
+    due_at: datetime | None = Field(
+        default=None,
+        description="Optional ISO-8601 deadline for For You tasks.",
+    )
+    scheduled_at: datetime | None = Field(
+        default=None,
+        description="Optional ISO-8601 next run timestamp for For Vigil tasks.",
+    )
+    recurrence_rule: str | None = Field(
+        default=None,
+        max_length=128,
+        description="Optional 5-field cron expression (e.g. '0 8 * * 1-5') or @daily/@hourly.",
+    )
+    instruction: str | None = Field(
+        default=None,
+        max_length=12000,
+        description="Exact execution prompt for For Vigil tasks.",
+    )
+    done_criteria: str | None = Field(
+        default=None,
+        max_length=2000,
+        description="Verifiable completion criteria checked before marking completed.",
+    )
+    approval_policy: Literal["require_approval", "pre_approved", "none"] = Field(
+        default="require_approval",
+        description="Approval policy for For Vigil tasks.",
     )
 
     @model_validator(mode="after")
@@ -63,13 +114,23 @@ class ManageTasksArgs(BaseModel):
             raise ValueError("create needs title")
         if self.operation in ("update", "delete") and not self.task_id:
             raise ValueError(f"{self.operation} needs task_id")
-        if self.operation == "update" and self.title is None and self.status is None:
-            raise ValueError("update needs title or status")
+        if (
+            self.operation == "update"
+            and self.title is None
+            and self.status is None
+            and self.notes is None
+            and self.due_at is None
+            and self.scheduled_at is None
+            and self.recurrence_rule is None
+            and self.instruction is None
+            and self.done_criteria is None
+        ):
+            raise ValueError("update needs at least one field to modify")
         return self
 
 
 def _next_id(tasks: list[TaskItem]) -> str:
-    """Return an unused task identifier."""
+    """Return an unused stateless task identifier."""
     used = {task.id for task in tasks}
     index = len(tasks) + 1
     while f"task-{index}" in used:
@@ -78,12 +139,100 @@ def _next_id(tasks: list[TaskItem]) -> str:
 
 
 def _as_content(tasks: list[TaskItem]) -> dict[str, object]:
-    """Return the task list as tool content."""
+    """Return the stateless task list as tool content."""
     return {"tasks": [task.model_dump() for task in tasks], "count": len(tasks)}
 
 
+def _dto_to_dict(task: TaskDTO) -> dict[str, object]:
+    return {
+        "id": str(task.id),
+        "assignee": task.assignee,
+        "title": task.title,
+        "notes": task.notes,
+        "status": task.status,
+        "due_at": task.due_at.isoformat() if task.due_at else None,
+        "scheduled_at": task.scheduled_at.isoformat() if task.scheduled_at else None,
+        "next_run_at": task.next_run_at.isoformat() if task.next_run_at else None,
+        "recurrence_rule": task.recurrence_rule,
+        "instruction": task.instruction,
+        "done_criteria": task.done_criteria,
+        "approval_policy": task.approval_policy,
+    }
+
+
+async def _run_persistent(args: ManageTasksArgs, context: ToolContext) -> ToolResult:
+    assert context.user_id is not None
+    service = TasksService(session=context.session, settings=get_settings())
+    try:
+        if args.operation == "list":
+            assignee_filter = (
+                args.assignee if "assignee" in args.model_fields_set else None
+            )
+            rows = await service.list_tasks(context.user_id, assignee=assignee_filter)
+            serialized = [_dto_to_dict(row) for row in rows]
+            return ToolResult.success({"tasks": serialized, "count": len(serialized)})
+
+        if args.operation == "create":
+            instruction = args.instruction
+            if args.assignee == "vigil" and not (instruction and instruction.strip()):
+                instruction = args.title
+            created = await service.create_task(
+                TaskCreateDTO(
+                    user_id=context.user_id,
+                    assignee=args.assignee,
+                    title=args.title or "",
+                    notes=args.notes,
+                    status=args.status or "pending",
+                    due_at=args.due_at,
+                    scheduled_at=args.scheduled_at,
+                    recurrence_rule=args.recurrence_rule,
+                    instruction=instruction,
+                    done_criteria=args.done_criteria,
+                    approval_policy=args.approval_policy,
+                )
+            )
+            return ToolResult.success({"task": _dto_to_dict(created)})
+
+        try:
+            task_uuid = UUID(str(args.task_id))
+        except ValueError:
+            return ToolResult.failure(f"invalid task_id UUID: {args.task_id!r}")
+
+        if args.operation == "delete":
+            deleted = await service.delete_task(task_uuid, context.user_id)
+            if not deleted:
+                return ToolResult.failure(f"task not found: {args.task_id!r}")
+            return ToolResult.success({"deleted": True, "task_id": str(task_uuid)})
+
+        updated = await service.update_task(
+            task_uuid,
+            context.user_id,
+            TaskUpdateDTO(
+                title=args.title,
+                notes=args.notes,
+                status=args.status,
+                due_at=args.due_at,
+                scheduled_at=args.scheduled_at,
+                recurrence_rule=args.recurrence_rule,
+                instruction=args.instruction,
+                done_criteria=args.done_criteria,
+                approval_policy=args.approval_policy
+                if "approval_policy" in args.model_fields_set
+                else None,
+            ),
+        )
+        if updated is None:
+            return ToolResult.failure(f"task not found: {args.task_id!r}")
+        return ToolResult.success({"task": _dto_to_dict(updated)})
+    except AppException as exc:
+        return ToolResult.failure(str(exc))
+
+
 async def manage_tasks(args: ManageTasksArgs, context: ToolContext) -> ToolResult:
-    """Apply one operation to the supplied task list."""
+    """Apply one operation to persistent Postgres tasks or a supplied stateless list."""
+    if context.user_id is not None and not args.tasks:
+        return await _run_persistent(args, context)
+
     tasks = list(args.tasks)
 
     if args.operation == "list":
@@ -95,7 +244,13 @@ async def manage_tasks(args: ManageTasksArgs, context: ToolContext) -> ToolResul
             return ToolResult.failure(f"task id already exists: {identifier!r}")
         if len(tasks) >= MAX_TASKS:
             return ToolResult.failure(f"the task list is full: {MAX_TASKS} tasks")
-        tasks.append(TaskItem(id=identifier, title=args.title or "", status=args.status or "pending"))
+        tasks.append(
+            TaskItem(
+                id=identifier,
+                title=args.title or "",
+                status=args.status or "pending",
+            )
+        )
         return ToolResult.success(_as_content(tasks))
 
     index = next((i for i, task in enumerate(tasks) if task.id == args.task_id), None)
@@ -120,8 +275,8 @@ TASK_TOOLS: tuple[Tool, ...] = (
     Tool.define(
         name="manage_tasks",
         description=(
-            "List, create, update or delete tasks. The caller passes the current list "
-            "and the tool returns the new list."
+            "List, create, update or delete persistent For You (user) and For Vigil "
+            "(scheduled/recurring autonomous) tasks in PostgreSQL."
         ),
         level="local",
         args_model=ManageTasksArgs,

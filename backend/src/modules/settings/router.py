@@ -11,6 +11,7 @@ from src.dependencies import (
 from src.modules.auth.repository import UserDTO
 from src.modules.settings.data import (
     AuditLogResponse,
+    ModelCatalogResponse,
     SystemLimitsResponse,
     UserSettingsResponse,
     UserSettingsUpdateRequest,
@@ -97,6 +98,25 @@ def build_settings_router(settings: Settings) -> APIRouter:
         return [AuditLogResponse.model_validate(e) for e in entries]
 
     @router.get(
+        "/models",
+        response_model=ModelCatalogResponse,
+        status_code=status.HTTP_200_OK,
+        summary="List Supported LLM Providers and Models",
+    )
+    async def list_model_catalog(
+        refresh: bool = Query(
+            default=False,
+            description="When true, query live provider /models endpoints and merge discovered models.",
+        ),
+        service: SettingsRepository = Depends(get_settings_service),
+        vault: KeyVaultService = Depends(get_key_vault_service),
+        user: UserDTO = Depends(get_current_user),
+    ) -> ModelCatalogResponse:
+        return await service.get_model_catalog(  # type: ignore[attr-defined]
+            user.id, vault=vault, refresh=refresh
+        )
+
+    @router.get(
         "/vault",
         response_model=list[VaultSecretDTO],
         status_code=status.HTTP_200_OK,
@@ -110,7 +130,18 @@ def build_settings_router(settings: Settings) -> APIRouter:
         return [
             s
             for s in secrets
-            if s.key_name not in ("BROWSER_DRIVER", "DISABLED_BROWSER_DRIVERS")
+            if s.key_name
+            not in (
+                "BROWSER_DRIVER",
+                "DISABLED_BROWSER_DRIVERS",
+                "SANDBOX_INTERNET_ENABLED",
+                "MAIN_AGENT_MAX_ITERATIONS",
+                "SUBAGENT_MAX_ITERATIONS",
+                "BACKGROUND_TASK_TTL_SECONDS",
+                "SUBAGENT_TTL_SECONDS",
+                "PREFERRED_MODEL_PROVIDER",
+                "PREFERRED_MODEL_ID",
+            )
         ]
 
     @router.post(
@@ -127,6 +158,38 @@ def build_settings_router(settings: Settings) -> APIRouter:
             await vault.set_secret(user.id, payload.key, payload.value)
         except ValueError as exc:
             raise ValidationError(str(exc)) from exc
+
+        from sqlalchemy import select
+        from src.integrations.llm.providers import (
+            VAULT_KEY_TO_PROVIDER,
+            clear_live_model_cache,
+            sync_user_configured_provider,
+        )
+        from src.schemas.vault import VaultSecretModel
+
+        spec = VAULT_KEY_TO_PROVIDER.get(payload.key.strip().upper())
+        if spec is not None:
+            clear_live_model_cache(spec.slug)
+        if spec is not None and vault.session is not None:
+            try:
+                secret_row = (
+                    await vault.session.execute(
+                        select(VaultSecretModel).where(
+                            VaultSecretModel.user_id == user.id,
+                            VaultSecretModel.key_name == payload.key.strip().upper(),
+                        )
+                    )
+                ).scalar_one_or_none()
+                await sync_user_configured_provider(
+                    vault.session,
+                    user.id,
+                    spec.slug,
+                    vault_secret_id=secret_row.id if secret_row is not None else None,
+                    enabled=True,
+                )
+                await vault.session.commit()
+            except Exception:  # noqa: BLE001
+                pass
         return {"ok": True, "key": payload.key}
 
     @router.post(

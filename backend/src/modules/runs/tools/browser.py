@@ -24,15 +24,18 @@ import base64
 import contextlib
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+import functools
 import hashlib
+import http.server
 import json
 import logging
 from pathlib import Path
 import re
 import shutil
 import tempfile
+import threading
 from typing import Any, Literal
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -51,6 +54,12 @@ FALLBACK_PNG_BYTES = bytes.fromhex(
 #: Live browser sessions are reused across the tool calls of one run.
 #: Keyed by the run delivery directory (unique per run).
 _SESSIONS: dict[str, Any] = {}
+
+#: Persistent MCPHostClient instances pooled per run delivery directory for driver='mcp'.
+_MCP_HOSTS: dict[str, Any] = {}
+
+#: Ephemeral loopback HTTP preview servers mapping local /workspace files per run.
+_PREVIEW_SERVERS: dict[str, http.server.ThreadingHTTPServer] = {}
 
 #: Session lifetime caps. The chat can show the window after the run ends,
 #: and the cap bounds Firecrawl browser-minute billing.
@@ -423,15 +432,109 @@ _EXTRACT_DOM_JS = """
 
 
 def _normalize_url(url: str) -> str:
-    """Return an absolute http(s) or data URL."""
+    """Return an absolute http(s), file, or data URL."""
     clean = url.strip()
     if not (
         clean.startswith("http://")
         or clean.startswith("https://")
         or clean.startswith("data:")
+        or clean.startswith("file://")
     ):
         clean = f"https://{clean}"
     return clean
+
+
+def _resolve_workspace_file_url(url_clean: str, context: ToolContext) -> str:
+    """Map container-style ``file:///workspace/...`` URLs to the host workspace path when present."""
+    if not url_clean.startswith("file://") or context.workspace_dir is None:
+        return url_clean
+    raw_path = urlparse(url_clean).path
+    if raw_path == "/workspace" or raw_path.startswith("/workspace/"):
+        rel = raw_path[len("/workspace") :].lstrip("/")
+        root = Path(context.workspace_dir).resolve()
+        candidate = (root / rel).resolve() if rel else root
+        if candidate == root or root in candidate.parents:
+            return candidate.as_uri()
+    return url_clean
+
+
+class _QuietPreviewHandler(http.server.SimpleHTTPRequestHandler):
+    """Serve staged workspace preview files silently over loopback HTTP."""
+
+    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+        return
+
+
+def _get_or_start_preview_server(
+    delivery_dir: Path,
+    preview_root: Path,
+) -> int:
+    """Start (or reuse) a loopback HTTP server rooted at ``preview_root`` for one run."""
+    key = str(delivery_dir)
+    existing = _PREVIEW_SERVERS.get(key)
+    if existing is not None:
+        return int(existing.server_address[1])
+    handler = functools.partial(_QuietPreviewHandler, directory=str(preview_root))
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    server.daemon_threads = True
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    _PREVIEW_SERVERS[key] = server
+    return int(server.server_address[1])
+
+
+async def _prepare_navigation_url(url_clean: str, context: ToolContext) -> str:
+    """Convert ``file:///workspace/...`` URLs to a safe loopback HTTP URL with live sandbox bytes.
+
+    Playwright MCP blocks the ``file:`` protocol by default, and files created inside the
+    Docker container live in container ``/workspace`` before run completion sync. Reading the
+    target file through ``read_workspace_bytes`` into ``delivery_dir/_preview`` and serving
+    that single directory on ``127.0.0.1`` keeps host files isolated while letting any local
+    browser driver open generated HTML/PDF/image previews directly.
+    """
+    if not url_clean.startswith("file://"):
+        return url_clean
+
+    raw_path = urlparse(url_clean).path
+    ws_rel: str | None = None
+    if raw_path == "/workspace" or raw_path.startswith("/workspace/"):
+        ws_rel = raw_path[len("/workspace") :].lstrip("/")
+    elif context.workspace_dir is not None:
+        ws_root = Path(context.workspace_dir).resolve()
+        candidate = Path(raw_path).resolve()
+        if candidate == ws_root or ws_root in candidate.parents:
+            ws_rel = candidate.relative_to(ws_root).as_posix()
+
+    if ws_rel is None or not ws_rel or ".." in Path(ws_rel).parts:
+        return _resolve_workspace_file_url(url_clean, context)
+
+    from src.modules.runs.tools.files import (
+        _resolve_host_workspace_file,
+        read_workspace_bytes,
+    )
+
+    try:
+        if callable(getattr(context.runner, "read_file", None)):
+            data: bytes | str = await read_workspace_bytes(f"/workspace/{ws_rel}", context)
+        else:
+            host_file = _resolve_host_workspace_file(f"/workspace/{ws_rel}", context.workspace_dir)
+            if host_file is None:
+                return _resolve_workspace_file_url(url_clean, context)
+            data = host_file.read_bytes()
+    except Exception:  # noqa: BLE001
+        return _resolve_workspace_file_url(url_clean, context)
+
+    preview_root = (Path(context.delivery_dir) / "_preview").resolve()
+    target = (preview_root / ws_rel).resolve()
+    if preview_root not in target.parents:
+        return _resolve_workspace_file_url(url_clean, context)
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    raw_bytes = data if isinstance(data, (bytes, bytearray)) else str(data).encode("utf-8")
+    target.write_bytes(bytes(raw_bytes))
+    port = _get_or_start_preview_server(Path(context.delivery_dir), preview_root)
+    encoded_rel = "/".join(quote(part) for part in Path(ws_rel).parts)
+    return f"http://127.0.0.1:{port}/{encoded_rel}"
 
 
 def _resolve_selector(selector: str | None) -> str | None:
@@ -538,9 +641,24 @@ async def close_browser_session(
     """Close the live session of one run and forget it.
 
     Cleans up Firecrawl cloud sessions, local Chromium CDP subprocesses,
-    or MCP browser session handles.
+    and pooled MCP browser host transports.
     """
-    session = _SESSIONS.pop(str(delivery_dir), None)
+    key = str(delivery_dir)
+    preview_srv = _PREVIEW_SERVERS.pop(key, None)
+    if preview_srv is not None:
+        with contextlib.suppress(Exception):
+            preview_srv.shutdown()
+        with contextlib.suppress(Exception):
+            preview_srv.server_close()
+
+    mcp_host = _MCP_HOSTS.pop(key, None)
+    if mcp_host is not None:
+        with contextlib.suppress(Exception):
+            await mcp_host.close_session(key)
+        with contextlib.suppress(Exception):
+            await mcp_host.close_all()
+
+    session = _SESSIONS.pop(key, None)
     if session is None:
         return
     if isinstance(session, LocalCDPSession):
@@ -555,10 +673,23 @@ async def close_browser_session(
 
 
 def _decode_screenshot(value: Any) -> bytes | None:
-    """Decode a base64 PNG payload and reject anything that is not a PNG."""
+    """Decode a base64 PNG payload (or MCP image block) and reject anything not PNG."""
     if not isinstance(value, str) or not value:
         return None
     raw = value.split(",", 1)[-1] if value.startswith("data:") else value
+    match = re.search(
+        r"""['"]data['"]\s*:\s*['"]([A-Za-z0-9+/=\s]{16,})['"]""",
+        value,
+    )
+    if match:
+        raw = re.sub(r"\s+", "", match.group(1))
+    else:
+        data_uri_match = re.search(
+            r"data:image/[a-zA-Z0-9+.-]+;base64,([A-Za-z0-9+/=\s]{16,})",
+            value,
+        )
+        if data_uri_match:
+            raw = re.sub(r"\s+", "", data_uri_match.group(1))
     try:
         data = base64.b64decode(raw)
     except Exception:  # noqa: BLE001 - a malformed payload is a missing screenshot
@@ -1113,11 +1244,17 @@ async def _call_mcp_browser(
     arguments: dict[str, Any],
     context: ToolContext,
 ) -> tuple[str, bool]:
-    """Call an MCP browser tool through MCPHostClient with persistent session pooling."""
+    """Call an MCP browser tool through a run-pooled MCPHostClient session."""
     from src.integrations.mcp.mcp import MCPHostClient
 
-    host = MCPHostClient(get_settings(), persistent=True)
-    host.start_session(str(context.delivery_dir), vault_secrets=dict(context.secrets))
+    session_key = str(context.delivery_dir)
+    host = _MCP_HOSTS.get(session_key)
+    if host is None:
+        host = MCPHostClient(get_settings(), persistent=True)
+        host.start_session(session_key, vault_secrets=dict(context.secrets))
+        _MCP_HOSTS[session_key] = host
+    elif context.secrets:
+        host.set_vault_secrets(dict(context.secrets))
     res = await host.execute_tool(server_name, tool_name, arguments)
     return str(res.output), bool(res.is_error)
 
@@ -1192,7 +1329,8 @@ def _resolve_driver(
 
 async def browser_navigate(args: BrowserNavigateArgs, context: ToolContext) -> ToolResult:
     """Open a URL in the live browser and capture interactive elements + screenshot."""
-    url_clean = _normalize_url(args.url)
+    display_url = _normalize_url(args.url)
+    url_clean = await _prepare_navigation_url(display_url, context)
     context.delivery_dir.mkdir(parents=True, exist_ok=True)
     driver, api_key, base_url = _resolve_driver(context, args.driver)
     if driver == "disabled":

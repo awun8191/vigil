@@ -15,7 +15,7 @@ from uuid import UUID, uuid4
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.config.exceptions import NotFoundError
+from src.config.exceptions import NotFoundError, ValidationError
 from src.config.logging import get_logger
 from src.config.settings import Settings
 from src.integrations.repositories import LLMClientProtocol, SandboxRunnerProtocol
@@ -44,6 +44,8 @@ from src.modules.runs.repository import (
     RunDTO,
     RunStepCreateDTO,
     RunStepDTO,
+    SteeringEventDTO,
+    SubagentRunDTO,
 )
 from src.modules.runs.state import (
     InMemoryRunJournal,
@@ -53,6 +55,7 @@ from src.modules.runs.state import (
     RunJournal,
     RunStateMachine,
     SqlRunJournal,
+    TERMINAL_RUN_STATUSES,
 )
 
 
@@ -237,6 +240,10 @@ class RunsService:
                 "create_widget",
                 "update_widget",
                 "delete_widget",
+                "spawn_subagent",
+                "monitor_subagents",
+                "background_task",
+                "monitor_background_tasks",
             ):
                 if core_tool in TOOLS and core_tool not in seen:
                     declared.append(core_tool)
@@ -248,30 +255,68 @@ class RunsService:
         return declared
 
     async def _resolve_run_owner_id(self, run: RunDTO) -> UUID | None:
-        """Resolve the owning user_id of a run from its card or chat messages."""
+        """Resolve the owning user_id of a run, walking parent runs if nested."""
         if self.session is None:
             return None
         from sqlalchemy import select
+        from src.schemas.projects import ProjectModel
         from src.schemas.runtime import MessageModel, ThreadModel
         from src.schemas.triage import CardModel
 
-        if run.card_id is not None:
+        current: RunDTO | None = run
+        seen: set[UUID] = set()
+        for _ in range(10):
+            if current is None or current.id in seen:
+                break
+            seen.add(current.id)
+            if current.card_id is not None:
+                owner = (
+                    await self.session.execute(
+                        select(CardModel.user_id).where(CardModel.id == current.card_id)
+                    )
+                ).scalar_one_or_none()
+                if owner is not None:
+                    return owner
+            if current.project_id is not None:
+                owner = (
+                    await self.session.execute(
+                        select(ProjectModel.user_id).where(
+                            ProjectModel.id == current.project_id
+                        )
+                    )
+                ).scalar_one_or_none()
+                if owner is not None:
+                    return owner
             owner = (
                 await self.session.execute(
-                    select(CardModel.user_id).where(CardModel.id == run.card_id)
+                    select(ThreadModel.user_id)
+                    .select_from(ThreadModel)
+                    .join(MessageModel, MessageModel.session_id == ThreadModel.id)
+                    .where(MessageModel.run_id == current.id)
+                    .limit(1)
                 )
             ).scalar_one_or_none()
             if owner is not None:
                 return owner
-        return (
-            await self.session.execute(
-                select(ThreadModel.user_id)
-                .select_from(ThreadModel)
-                .join(MessageModel, MessageModel.session_id == ThreadModel.id)
-                .where(MessageModel.run_id == run.id)
-                .limit(1)
-            )
-        ).scalar_one_or_none()
+            if current.parent_run_id is None:
+                break
+            current = await self.journal.get_run(current.parent_run_id)
+        return None
+
+    async def _resolve_run_session_id(self, run: RunDTO) -> UUID | None:
+        """Walk ancestor runs to discover the associated chat session_id."""
+        current: RunDTO | None = run
+        seen: set[UUID] = set()
+        while current is not None and current.id not in seen:
+            seen.add(current.id)
+            msgs = await self.journal.list_messages(current.id)
+            for msg in msgs:
+                if msg.session_id is not None:
+                    return msg.session_id
+            if current.parent_run_id is None:
+                break
+            current = await self.journal.get_run(current.parent_run_id)
+        return None
 
     async def _load_runtime_mcp_tools(
         self,
@@ -428,6 +473,7 @@ class RunsService:
         tool_schemas: Sequence[dict[str, Any]] | None = None,
         policy: PartitionPolicy | None = None,
         system_prompt_override: str | None = None,
+        model_override: LLMClientProtocol | None = None,
     ) -> RunLoop:
         """Build a loop over the current dependencies.
 
@@ -437,6 +483,7 @@ class RunsService:
             tool_schemas: Optional tool declarations payload.
             policy: Optional partition policy override.
             system_prompt_override: Optional runtime system prompt with live SOUL.md and memory.
+            model_override: Optional per-run scoped LLM client override.
 
         Returns:
             The loop.
@@ -448,7 +495,7 @@ class RunsService:
         token_limit = getattr(self.settings, "CONTEXT_TOKEN_LIMIT", 8_000)
         return RunLoop(
             journal=self.journal,
-            model=self.llm,
+            model=model_override if model_override is not None else self.llm,
             tools=tools,
             policy=resolved_policy,
             compactor=self.compactor,
@@ -499,6 +546,110 @@ class RunsService:
             parent_run_id=parent.id,
             depth=depth,
             status=data.status,
+            project_id=data.project_id,
+        )
+
+    async def _resolve_user_runtime_limits(
+        self, run: RunDTO
+    ) -> tuple[int, int, int]:
+        """Return (main_max_iter, subagent_max_iter, subagent_ttl_seconds) for the run owner."""
+        main_max = int(getattr(self.settings, "MAIN_AGENT_MAX_ITERATIONS", 40) or 40)
+        sub_max = int(getattr(self.settings, "SUBAGENT_MAX_ITERATIONS", 15) or 15)
+        sub_ttl = int(getattr(self.settings, "SUBAGENT_TTL_SECONDS", 900) or 900)
+        if self.session is None:
+            return main_max, sub_max, sub_ttl
+        try:
+            owner_id = await self._resolve_run_owner_id(run)
+            if owner_id is None:
+                return main_max, sub_max, sub_ttl
+            from src.modules.settings.service import SettingsService
+
+            user_settings = await SettingsService(
+                session=self.session, settings=self.settings
+            ).get_user_settings(owner_id)
+            if user_settings is not None:
+                return (
+                    int(getattr(user_settings, "main_agent_max_iterations", main_max)),
+                    int(getattr(user_settings, "subagent_max_iterations", sub_max)),
+                    int(getattr(user_settings, "subagent_ttl_seconds", sub_ttl)),
+                )
+        except Exception:  # noqa: BLE001
+            pass
+        return main_max, sub_max, sub_ttl
+
+    async def _resolve_user_reasoning_efforts(
+        self, run: RunDTO
+    ) -> tuple[str, str]:
+        """Return (main_agent_reasoning_effort, subagent_reasoning_effort) for the run owner."""
+        main_effort = str(getattr(self.settings, "MAIN_AGENT_REASONING_EFFORT", "medium") or "medium").lower()
+        sub_effort = str(getattr(self.settings, "SUBAGENT_REASONING_EFFORT", "medium") or "medium").lower()
+        if self.session is None:
+            return main_effort, sub_effort
+        try:
+            owner_id = await self._resolve_run_owner_id(run)
+            if owner_id is None:
+                return main_effort, sub_effort
+            from src.modules.settings.service import SettingsService
+
+            user_settings = await SettingsService(
+                session=self.session, settings=self.settings
+            ).get_user_settings(owner_id)
+            if user_settings is not None:
+                m = str(getattr(user_settings, "main_agent_reasoning_effort", main_effort) or main_effort).lower()
+                s = str(getattr(user_settings, "subagent_reasoning_effort", sub_effort) or sub_effort).lower()
+                if m in ("low", "medium", "high"):
+                    main_effort = m
+                if s in ("low", "medium", "high"):
+                    sub_effort = s
+        except Exception:  # noqa: BLE001
+            pass
+        return main_effort, sub_effort
+
+    async def _resolve_user_model_target(
+        self,
+        owner_id: UUID | None,
+        *,
+        reasoning_effort: str | None = None,
+    ) -> Any:
+        """Resolve the owner's selected LLM provider, model, and API key target."""
+        from src.integrations.llm.providers import (
+            SUPPORTED_PROVIDERS,
+            resolve_reasoning_target,
+        )
+
+        preferred_provider = ""
+        preferred_model_id = ""
+        vault_secrets: dict[str, str] = {}
+        if owner_id is not None and self.session is not None:
+            try:
+                from src.modules.settings.service import SettingsService
+                from src.modules.settings.vault import KeyVaultService
+
+                user_settings = await SettingsService(
+                    session=self.session, settings=self.settings
+                ).get_user_settings(owner_id)
+                if user_settings is not None:
+                    preferred_provider = (
+                        getattr(user_settings, "preferred_model_provider", "") or ""
+                    )
+                    preferred_model_id = (
+                        getattr(user_settings, "preferred_model_id", "") or ""
+                    )
+                vault = KeyVaultService(session=self.session, settings=self.settings)
+                for spec in SUPPORTED_PROVIDERS:
+                    for key_name in spec.all_key_names:
+                        val = await vault.get_secret(owner_id, key_name)
+                        if isinstance(val, str) and val.strip():
+                            vault_secrets[key_name] = val.strip()
+            except Exception:  # noqa: BLE001
+                pass
+
+        return resolve_reasoning_target(
+            self.settings,
+            preferred_provider=preferred_provider,
+            preferred_model_id=preferred_model_id,
+            reasoning_effort=reasoning_effort,
+            vault_secrets=vault_secrets,
         )
 
     async def create_child_run(
@@ -507,50 +658,488 @@ class RunsService:
         config_id: UUID | None = None,
         card_id: UUID | None = None,
         initial_prompt: str | None = None,
+        *,
+        instructions: str | None = None,
+        role: str = "subagent",
+        ttl_seconds: int | None = None,
+        max_iterations: int | None = None,
+        reasoning_effort: str | None = None,
+        share_project_workspace: bool = False,
     ) -> RunDTO:
         """Create a sub-agent run under an existing parent run.
 
         The child nests one level deeper than the parent, owns a fresh
-        workspace ref that it never shares with the parent, and queues an
-        execute job like a top-level run.
-
-        Args:
-            parent_run_id: Run that spawns the child. It must exist.
-            config_id: Agent config of the child. It defaults to the parent.
-            card_id: Optional card of the child. It defaults to the parent.
-            initial_prompt: Optional opening user message of the child.
-
-        Returns:
-            The queued child run.
-
-        Raises:
-            NotFoundError: The parent run has no row.
-            MaxDepthExceeded: The child would nest past MAX_RUN_DEPTH.
+        workspace ref (unless ``share_project_workspace=True`` with an active
+        project), enforces subagent iteration and TTL limits, and queues an
+        ``execute_run`` job like a top-level run.
         """
+        from src.modules.jobs.repository import apply_job_ttl
+
         parent = await self.journal.get_run(parent_run_id)
         if parent is None:
             raise NotFoundError(f"Parent run {parent_run_id} not found")
+
+        resolved_effort = reasoning_effort.strip().lower() if isinstance(reasoning_effort, str) and reasoning_effort.strip() else None
+        if resolved_effort is None:
+            _, resolved_effort = await self._resolve_user_reasoning_efforts(parent)
+
+        resolved_config_id = config_id or parent.config_id
+        if instructions is not None or max_iterations is not None or resolved_effort is not None:
+            base_cfg = await self.journal.get_config(resolved_config_id)
+            if base_cfg is not None:
+                custom_prompt = base_cfg.system_prompt
+                if instructions and instructions.strip():
+                    custom_prompt = (
+                        f"## Delegated Subagent Role ({role})\n{instructions.strip()}\n\n"
+                        f"{base_cfg.system_prompt}"
+                    )
+                limits = dict(base_cfg.limits or {"max_cost_micros": 0})
+                limits.setdefault("max_cost_micros", 0)
+                if max_iterations is not None:
+                    limits["max_iterations"] = max(1, int(max_iterations))
+                if resolved_effort in ("low", "medium", "high"):
+                    limits["reasoning_effort"] = resolved_effort
+                child_cfg = AgentConfigDTO(
+                    id=uuid4(),
+                    name=f"subagent-{uuid4().hex[:12]}",
+                    system_prompt=custom_prompt,
+                    model=base_cfg.model,
+                    tools=list(base_cfg.tools),
+                    skills=list(base_cfg.skills),
+                    memory_scopes=list(base_cfg.memory_scopes),
+                    approval_policy=dict(base_cfg.approval_policy),
+                    limits=limits,
+                )
+                await self.journal.save_config(child_cfg)
+                resolved_config_id = child_cfg.id
+
+        child_project_id = parent.project_id if share_project_workspace else None
         child = await self.create_run(
             RunCreateDTO(
-                config_id=config_id or parent.config_id,
+                config_id=resolved_config_id,
                 card_id=card_id if card_id is not None else parent.card_id,
                 parent_run_id=parent.id,
+                project_id=child_project_id,
                 status="queued",
             )
         )
+        parent_session_id = await self._resolve_run_session_id(parent)
+        workspace_doc_names: list[str] = []
+        if parent_session_id is not None:
+            try:
+                from src.modules.projects.state import resolve_session_workspace_dir
+
+                ws_dir = resolve_session_workspace_dir(self.settings, parent_session_id)
+                if ws_dir.is_dir():
+                    workspace_doc_names = sorted(
+                        p.relative_to(ws_dir).as_posix()
+                        for p in ws_dir.rglob("*")
+                        if p.is_file()
+                        and not p.is_symlink()
+                        and not any(part.startswith(".") for part in p.relative_to(ws_dir).parts)
+                    )[:20]
+            except Exception:  # noqa: BLE001
+                workspace_doc_names = []
+
         if initial_prompt:
+            prompt_text = initial_prompt
+            if workspace_doc_names:
+                doc_list = ", ".join(f"/workspace/{n}" for n in workspace_doc_names)
+                prompt_text = (
+                    f"{initial_prompt}\n\n"
+                    f"[Workspace documents available to inspect via read_document / read / view_image: {doc_list}. "
+                    f"If you create files/reports, deliver them via generate_document or deliver_file.]"
+                )
             await self.journal.append_message(
                 MessageCreateDTO(
                     run_id=child.id,
                     role="user",
-                    content=initial_prompt,
+                    content=prompt_text,
                 )
             )
+        _, _, default_sub_ttl = await self._resolve_user_runtime_limits(parent)
+        resolved_ttl = ttl_seconds if ttl_seconds is not None else default_sub_ttl
+        stamped_payload, _, _ = apply_job_ttl(
+            {
+                "run_id": str(child.id),
+                "kind": "run",
+                "parent_run_id": str(parent.id),
+                "role": role,
+            },
+            ttl_seconds=resolved_ttl,
+            default_ttl_seconds=default_sub_ttl,
+        )
         await self.journal.enqueue_job(
             job_type="execute_run",
-            payload={"run_id": str(child.id), "kind": "run"},
+            payload=stamped_payload,
         )
+        upsert_sub = getattr(self.journal, "upsert_subagent_run", None)
+        if callable(upsert_sub):
+            parent_session_id = await self._resolve_run_session_id(parent)
+            owner_id = await self._resolve_run_owner_id(parent)
+            await upsert_sub(
+                run_id=child.id,
+                parent_run_id=parent.id,
+                session_id=parent_session_id,
+                user_id=owner_id,
+                role=role,
+                task_prompt=initial_prompt,
+                reasoning_effort=resolved_effort,
+                status="queued",
+            )
         return child
+
+    async def list_child_runs(self, parent_run_id: UUID) -> list[RunDTO]:
+        """Return direct child subagent runs ordered by start time."""
+        children = await self.journal.list_child_runs(parent_run_id)
+        return sorted(children, key=lambda item: item.started_at)
+
+    async def list_accessible_subagents(self, run_id: UUID) -> list[RunDTO]:
+        """Return all subagent runs across the conversation session of ``run_id``."""
+        list_session_fn = getattr(self.journal, "list_session_subagents", None)
+        if callable(list_session_fn):
+            subagents = await list_session_fn(run_id)
+            return sorted(subagents, key=lambda item: (item.started_at, str(item.id)))
+        return await self.list_child_runs(run_id)
+
+    async def list_session_subagent_records(
+        self,
+        session_id: UUID,
+        *,
+        status: str | None = None,
+        since: datetime | None = None,
+        limit: int | None = None,
+    ) -> list[SubagentRunDTO]:
+        """Return durable ``subagent_runs`` provenance rows for a chat session."""
+        list_fn = getattr(self.journal, "list_subagent_runs_for_session", None)
+        if not callable(list_fn):
+            return []
+        try:
+            return await list_fn(
+                session_id,
+                status=status,
+                since=since,
+                limit=limit,
+            )
+        except TypeError:
+            return await list_fn(session_id)
+
+    async def view_subagent_run(self, run_id: UUID) -> SubagentRunDTO:
+        """Mark a subagent run viewed and inject its compressed summary if a main run is active."""
+        mark_fn = getattr(self.journal, "mark_subagent_run_viewed", None)
+        if not callable(mark_fn):
+            raise RuntimeError("Active journal does not support subagent_runs")
+        record = await mark_fn(run_id)
+        if record is None:
+            raise NotFoundError(f"Subagent run {run_id} not found")
+        if (
+            record.injected_at is None
+            and record.status in ("completed", "failed", "cancelled")
+            and record.session_id is not None
+        ):
+            latest_main = await self.journal.get_latest_run_for_session(record.session_id)
+            if (
+                latest_main is not None
+                and latest_main.parent_run_id is None
+                and latest_main.status in ("queued", "running")
+                and record.compressed_summary
+            ):
+                claim_fn = getattr(self.journal, "claim_pending_subagent_injections", None)
+                if callable(claim_fn):
+                    claimed = await claim_fn(record.session_id, run_id=record.run_id)
+                    if claimed and claimed[0].compressed_summary:
+                        await self.steer_run(
+                            latest_main.id,
+                            claimed[0].compressed_summary,
+                            priority="next_step",
+                            source="parent_agent",
+                            user_id=record.user_id,
+                        )
+                        record = claimed[0]
+        return record
+
+    async def get_subagent_documents(self, run_id: UUID) -> list[dict[str, Any]]:
+        """Collect documents generated or referenced by a subagent run."""
+        docs_by_key: dict[str, dict[str, Any]] = {}
+
+        if self.session is not None:
+            try:
+                from src.modules.artifacts.service import ArtifactsService
+
+                artifacts = await ArtifactsService(
+                    session=self.session, settings=self.settings
+                ).list_artifacts_by_run(run_id)
+                for art in artifacts:
+                    path_str = str(art.path)
+                    name = Path(path_str).name or path_str
+                    key = f"art:{art.id}"
+                    docs_by_key[key] = {
+                        "name": name,
+                        "path": path_str,
+                        "artifact_id": str(art.id),
+                        "kind": art.kind,
+                        "relation": "generated",
+                    }
+            except Exception:  # noqa: BLE001
+                pass
+
+        steps = await self.journal.list_steps(run_id)
+        doc_read_tools = {"read", "read_document", "view_image"}
+        doc_write_tools = {"deliver_file", "generate_document"}
+        for step in steps:
+            payload = dict(step.payload or {})
+            if step.event_type == "tool_call":
+                tool_name = str(payload.get("tool_name") or "")
+                args = payload.get("arguments")
+                if not isinstance(args, Mapping):
+                    continue
+                raw_path = args.get("path") or args.get("filename") or args.get("name")
+                if isinstance(raw_path, str) and raw_path.strip():
+                    clean_path = raw_path.strip()
+                    name = Path(clean_path).name or clean_path
+                    if tool_name in doc_write_tools:
+                        key = f"path:{name}"
+                        docs_by_key.setdefault(
+                            key,
+                            {
+                                "name": name,
+                                "path": clean_path,
+                                "artifact_id": None,
+                                "kind": "document",
+                                "relation": "generated",
+                            },
+                        )
+                    elif tool_name in doc_read_tools:
+                        key = f"ref:{clean_path}"
+                        docs_by_key.setdefault(
+                            key,
+                            {
+                                "name": name,
+                                "path": clean_path,
+                                "artifact_id": None,
+                                "kind": "document",
+                                "relation": "referenced",
+                            },
+                        )
+            elif step.event_type == "tool_result":
+                content = payload.get("content")
+                artifact_id = payload.get("artifact_id") or (
+                    content.get("artifact_id") if isinstance(content, Mapping) else None
+                )
+                artifact_ref = payload.get("artifact_ref") or (
+                    content.get("path") if isinstance(content, Mapping) else None
+                )
+                if artifact_id or artifact_ref:
+                    path_str = str(artifact_ref) if artifact_ref else None
+                    name = (
+                        Path(path_str).name
+                        if path_str
+                        else str(
+                            (content.get("name") if isinstance(content, Mapping) else None)
+                            or f"artifact-{str(artifact_id)[:8]}"
+                        )
+                    )
+                    key = f"art:{artifact_id}" if artifact_id else f"path:{name}"
+                    docs_by_key[key] = {
+                        "name": name,
+                        "path": path_str,
+                        "artifact_id": str(artifact_id) if artifact_id else None,
+                        "kind": "document",
+                        "relation": "generated",
+                    }
+
+        return list(docs_by_key.values())
+
+    async def _record_subagent_terminal(self, run_id: UUID) -> SubagentRunDTO | None:
+        """Persist full output + compressed provenance summary and emit parent SSE step."""
+        run = await self.journal.get_run(run_id)
+        if run is None or run.parent_run_id is None:
+            return None
+        upsert_fn = getattr(self.journal, "upsert_subagent_run", None)
+        if not callable(upsert_fn):
+            return None
+
+        messages = await self.journal.list_messages(run.id)
+        steps = await self.journal.list_steps(run.id)
+        jobs = await self.journal.list_jobs(run.id)
+        full_output = next(
+            (m.content for m in reversed(messages) if m.role == "assistant" and m.content),
+            None,
+        )
+        failed_step = next(
+            (s for s in reversed(steps) if s.event_type == "run_failed"),
+            None,
+        )
+        is_cancelled = bool(
+            failed_step is not None and failed_step.payload.get("reason") == "cancelled"
+        )
+        terminal_status = (
+            "cancelled"
+            if is_cancelled
+            else ("failed" if run.status == "failed" else "completed")
+        )
+        error_msg = (
+            str(
+                failed_step.payload.get("message")
+                or failed_step.payload.get("reason")
+                or ""
+            )
+            if failed_step is not None
+            else None
+        )
+        existing = (
+            await self.journal.get_subagent_run(run.id)
+            if hasattr(self.journal, "get_subagent_run")
+            else None
+        )
+        role = existing.role if existing is not None else "subagent"
+        if jobs:
+            role = str(jobs[-1].payload.get("role") or role)
+        effort = existing.reasoning_effort if existing is not None else None
+        if effort is None:
+            cfg = await self.journal.get_config(run.config_id)
+            if cfg is not None and isinstance(cfg.limits, Mapping):
+                raw_eff = cfg.limits.get("reasoning_effort")
+                if isinstance(raw_eff, str) and raw_eff in ("low", "medium", "high"):
+                    effort = raw_eff
+
+        session_id = await self._resolve_run_session_id(run)
+        owner_id = await self._resolve_run_owner_id(run)
+        doc_refs = await self.get_subagent_documents(run.id)
+        doc_labels = [
+            f"{d['name']} ({d['relation']}"
+            + (f", artifact_id={d['artifact_id']}" if d.get("artifact_id") else (f", path={d['path']}" if d.get("path") else ""))
+            + ")"
+            for d in doc_refs
+        ]
+        record = await upsert_fn(
+            run_id=run.id,
+            parent_run_id=run.parent_run_id,
+            session_id=session_id,
+            user_id=owner_id,
+            role=role,
+            reasoning_effort=effort,
+            status=terminal_status,
+            full_output=full_output,
+            error=error_msg or None,
+            step_count=len(steps),
+            token_usage=run.token_usage,
+            cost_micros=run.cost_micros,
+            documents=doc_labels,
+            completed_at=run.ended_at or datetime.now(timezone.utc),
+        )
+
+        # Emit ``subagent.completed`` step onto parent run once for SSE subscribers.
+        parent_run = await self.journal.get_run(run.parent_run_id)
+        if parent_run is not None:
+            parent_steps = await self.journal.list_steps(parent_run.id)
+            already_emitted = any(
+                s.event_type == "subagent.completed"
+                and str(s.payload.get("run_id")) == str(record.run_id)
+                for s in parent_steps
+            )
+            if not already_emitted:
+                next_step = max((s.step_number for s in parent_steps), default=0) + 1
+                await self.journal.append_step(
+                    RunStepCreateDTO(
+                        run_id=parent_run.id,
+                        step_number=next_step,
+                        event_type="subagent.completed",
+                        payload={
+                            "event": "subagent.completed",
+                            "run_id": str(record.run_id),
+                            "parent_run_id": str(record.parent_run_id),
+                            "session_id": str(record.session_id) if record.session_id else None,
+                            "role": record.role,
+                            "reasoning_effort": record.reasoning_effort,
+                            "status": record.status,
+                            "compressed_summary": record.compressed_summary,
+                            "documents": doc_refs,
+                            "error": record.error,
+                            "step_count": record.step_count,
+                            "cost_usd": round(record.cost_micros / 1_000_000, 6),
+                            "completed_at": (
+                                record.completed_at.isoformat()
+                                if record.completed_at
+                                else None
+                            ),
+                        },
+                    )
+                )
+        return record
+
+    async def _inject_pending_subagent_provenance(self, run: RunDTO) -> str | None:
+        """Return compact active subagent status and claim compressed finished summaries once."""
+        if run.parent_run_id is not None:
+            return None
+        session_id = await self._resolve_run_session_id(run)
+        if session_id is None:
+            return None
+        parts: list[str] = []
+        list_records = getattr(self.journal, "list_subagent_runs_for_session", None)
+        if callable(list_records):
+            try:
+                active = await list_records(session_id, status="active", limit=20)
+            except TypeError:
+                all_records = await list_records(session_id)
+                active = [r for r in all_records if r.status in ("queued", "running")][-20:]
+            if active:
+                active_lines = [
+                    f"- role={r.role} | run_id={r.run_id} | status={r.status} | reasoning={r.reasoning_effort or 'default'}"
+                    for r in active
+                ]
+                parts.append(
+                    "## Running Background Subagents\n" + "\n".join(active_lines)
+                )
+
+        claim_fn = getattr(self.journal, "claim_pending_subagent_injections", None)
+        if callable(claim_fn):
+            pending = await claim_fn(session_id)
+            summaries = [
+                row.compressed_summary
+                for row in pending[-10:]
+                if isinstance(row.compressed_summary, str)
+                and row.compressed_summary.strip()
+            ]
+            if summaries:
+                parts.append(
+                    "## Completed Background Subagents (Compressed Provenance)\n"
+                    + "\n\n".join(summaries)
+                )
+        return "\n\n".join(parts) if parts else None
+
+    async def steer_run(
+        self,
+        run_id: UUID,
+        instruction: str,
+        *,
+        priority: str = "next_step",
+        source: str = "user",
+        user_id: UUID | None = None,
+    ) -> SteeringEventDTO:
+        """Queue a barrier-safe mid-run steering directive for an active run."""
+        cleaned = (instruction or "").strip()
+        if not cleaned:
+            raise ValidationError("Steering instruction cannot be empty")
+        if priority not in ("next_step", "urgent"):
+            raise ValidationError(f"Unsupported steering priority: {priority}")
+        if source not in ("user", "parent_agent"):
+            raise ValidationError(f"Unsupported steering source: {source}")
+        run = await self.journal.get_run(run_id)
+        if run is None:
+            raise NotFoundError(f"Run {run_id} not found")
+        if run.status in TERMINAL_RUN_STATUSES:
+            raise ValidationError(f"Cannot steer {run.status} run {run_id}")
+        enqueue_fn = getattr(self.journal, "enqueue_steering_event", None)
+        if not callable(enqueue_fn):
+            raise RuntimeError("Active journal does not support run steering")
+        return await enqueue_fn(
+            run_id=run_id,
+            instruction=cleaned,
+            source=source,  # type: ignore[arg-type]
+            priority=priority,  # type: ignore[arg-type]
+            user_id=user_id,
+        )
 
     async def _isolate_child_workspace(self, parent_id: UUID, child_id: UUID) -> str:
         """Give the child a workspace ref that differs from the parent."""
@@ -1009,15 +1598,71 @@ class RunsService:
         policy = self.resolve_partition_policy(config)
         schemas = self.resolve_tool_schemas(declared)
         system_prompt_override = await self._build_personalized_run_prompt(run, config)
+        main_max, sub_max, _ = await self._resolve_user_runtime_limits(run)
+        is_subagent = run.parent_run_id is not None
+        max_iterations = sub_max if is_subagent else main_max
+        if config is not None and isinstance(config.limits, Mapping):
+            raw_limit = config.limits.get("max_iterations")
+            if isinstance(raw_limit, (int, float)) and not isinstance(raw_limit, bool) and int(raw_limit) > 0:
+                max_iterations = int(raw_limit)
+        owner_id = await self._resolve_run_owner_id(run)
+        main_effort, sub_effort = await self._resolve_user_reasoning_efforts(run)
+        resolved_effort: str = sub_effort if is_subagent else main_effort
+        if is_subagent and config is not None and isinstance(config.limits, Mapping):
+            cfg_effort = config.limits.get("reasoning_effort")
+            if isinstance(cfg_effort, str) and cfg_effort in ("low", "medium", "high"):
+                resolved_effort = cfg_effort
+        run_llm = self.llm
+        with_override = getattr(self.llm, "with_reasoning_override", None)
+        if callable(with_override):
+            target = await self._resolve_user_model_target(
+                owner_id,
+                reasoning_effort=resolved_effort,
+            )
+            if target.model or target.api_key or target.base_url:
+                run_llm = with_override(target)
+                if (
+                    self.tools is not None
+                    and getattr(self.tools, "llm", None) is self.llm
+                ):
+                    try:
+                        self.tools.llm = run_llm  # type: ignore[attr-defined]
+                    except Exception:  # noqa: BLE001
+                        pass
+
+        if is_subagent and run.parent_run_id is not None:
+            upsert_sub = getattr(self.journal, "upsert_subagent_run", None)
+            if callable(upsert_sub):
+                await upsert_sub(
+                    run_id=run.id,
+                    parent_run_id=run.parent_run_id,
+                    status="running",
+                )
+        else:
+            provenance_block = await self._inject_pending_subagent_provenance(run)
+            if provenance_block:
+                base_prompt = (
+                    system_prompt_override
+                    if system_prompt_override is not None
+                    else (config.system_prompt if config is not None else "")
+                )
+                system_prompt_override = (
+                    f"{base_prompt}\n\n{provenance_block}"
+                    if base_prompt
+                    else provenance_block
+                )
+
         loop = self.build_loop(
             observer=observer,
+            max_iterations=max_iterations,
             tool_schemas=schemas,
             policy=policy,
             system_prompt_override=system_prompt_override,
+            model_override=run_llm,
         )
         try:
             result = await loop.run(run_id)
-        except (InvariantViolation, LoopDependencyMissing) as exc:
+        except Exception as exc:
             await self._fail_run(run_id, exc)
             await self._sync_card_status(run.card_id, "failed")
             raise
@@ -1026,8 +1671,14 @@ class RunsService:
         elif result.status == "completed":
             await self._sync_card_status(run.card_id, "done")
             await self.enqueue_index_for_completed_run(result)
+            if is_subagent:
+                await self._record_subagent_terminal(result.id)
+                await self.journal.checkpoint()
         elif result.status == "failed":
             await self._sync_card_status(run.card_id, "failed")
+            if is_subagent:
+                await self._record_subagent_terminal(result.id)
+                await self.journal.checkpoint()
         return result
 
     async def _build_personalized_run_prompt(
@@ -1191,8 +1842,11 @@ class RunsService:
         )
         context_limit = int(getattr(self.settings, "CONTEXT_TOKEN_LIMIT", 64_000))
         compaction_threshold = int(context_limit * 0.7)
+        target = await self._resolve_user_model_target(user_id)
         configured_model = (
-            getattr(self.settings, "REASONING_LLM_MODEL", "") or config.model
+            target.model
+            or getattr(self.settings, "REASONING_LLM_MODEL", "")
+            or config.model
         )
 
         return ContextUsageResponse(
@@ -1313,14 +1967,18 @@ class RunsService:
                 raise
             assert current is not None
             return current
+        existing_steps = await self.journal.list_steps(run_id)
+        next_step = max((s.step_number for s in existing_steps), default=0) + 1
         await self.journal.append_step(
             RunStepCreateDTO(
                 run_id=run_id,
-                step_number=0,
+                step_number=next_step,
                 event_type="run_failed",
                 payload={"reason": "cancelled"},
             )
         )
+        if updated.parent_run_id is not None:
+            await self._record_subagent_terminal(run_id)
         return updated
 
     async def _descendant_ids(self, run_id: UUID) -> list[UUID]:
@@ -1361,18 +2019,30 @@ class RunsService:
         except InvalidRunTransition:
             return
         await self.journal.update_run(run_id, status="failed")
+        existing_steps = await self.journal.list_steps(run_id)
+        next_step = max((s.step_number for s in existing_steps), default=0) + 1
+        payload: dict[str, Any] = {
+            "error": type(error).__name__,
+            "message": str(error),
+            "at": datetime.now(timezone.utc).isoformat(),
+        }
+        for attr in ("code", "status_code", "retryable"):
+            val = getattr(error, attr, None)
+            if val is not None:
+                payload[attr] = val
         await self.journal.append_step(
             RunStepCreateDTO(
                 run_id=run_id,
-                step_number=0,
+                step_number=next_step,
                 event_type="run_failed",
-                payload={
-                    "error": type(error).__name__,
-                    "message": str(error),
-                    "at": datetime.now(timezone.utc).isoformat(),
-                },
+                payload=payload,
             )
         )
+        if run.parent_run_id is not None:
+            try:
+                await self._record_subagent_terminal(run_id)
+            except Exception:  # noqa: BLE001 - preserve original failure path
+                pass
         # The worker rolls back the job's transaction when the handler raises, so
         # a failure record that only flushed would vanish and the run would stay
         # non-terminal forever. Commit it now, and never let a commit error

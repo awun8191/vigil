@@ -8,14 +8,18 @@ import type {
   ContextUsageResponse,
   Run,
   RunStatus,
+  RunSteerRequest,
   RunStep,
   RunStepEvent,
+  SubagentRun,
 } from '@/types';
 
 export const runKey = (runId: string) => ['runs', runId] as const;
 export const runStepsKey = (runId: string) => ['runs', runId, 'steps'] as const;
 export const runArtifactsKey = (runId: string) => ['runs', runId, 'artifacts'] as const;
 export const RUN_CONFIG_KEY = ['runs', 'default-config'] as const;
+export const sessionSubagentsKey = (sessionId?: string | null) =>
+  ['runs', 'subagents', sessionId ?? 'none'] as const;
 export const contextUsageKey = (sessionId?: string | null) =>
   ['runs', 'context', sessionId ?? 'primary'] as const;
 
@@ -36,6 +40,8 @@ const STEP_LABELS: Record<string, string> = {
   tool_call: 'Using a tool',
   tool_result: 'Tool finished',
   approval_required: 'Waiting on you',
+  steering_applied: 'Steered',
+  'subagent.completed': 'Subagent finished',
   run_completed: 'Done',
   run_failed: 'Failed',
 };
@@ -255,6 +261,113 @@ export function useCancelRun() {
     onSettled: (_data, _error, variables) => {
       releaseIdempotencyKey(variables.scope);
       void queryClient.invalidateQueries({ queryKey: runKey(variables.runId) });
+      void queryClient.invalidateQueries({ queryKey: ['runs', 'subagents'] });
+    },
+  });
+}
+
+export function useSessionSubagents(sessionId?: string | null) {
+  const queryClient = useQueryClient();
+
+  const query = useQuery<SubagentRun[]>({
+    queryKey: sessionSubagentsKey(sessionId),
+    queryFn: () => api.listSessionSubagents(sessionId as string),
+    enabled: Boolean(sessionId),
+    staleTime: 10_000,
+  });
+
+  useEffect(() => {
+    if (!sessionId) return undefined;
+    const close = api.openSubagentStream(sessionId, {
+      handlers: {
+        onEvent: (event) => {
+          if (event.type !== 'subagent.updated' && event.type !== 'subagent.completed') {
+            return;
+          }
+          try {
+            const incoming = JSON.parse(event.data) as Partial<SubagentRun> & {
+              run_id?: string;
+            };
+            if (!incoming.run_id) return;
+            queryClient.setQueryData<SubagentRun[]>(sessionSubagentsKey(sessionId), (current) => {
+              const list = current ?? [];
+              const idx = list.findIndex((item) => item.run_id === incoming.run_id);
+              if (idx === -1) {
+                return [
+                  ...list,
+                  {
+                    id: incoming.id ?? incoming.run_id!,
+                    run_id: incoming.run_id!,
+                    parent_run_id: incoming.parent_run_id ?? '',
+                    session_id: incoming.session_id ?? sessionId,
+                    role: incoming.role ?? 'subagent',
+                    task_prompt: incoming.task_prompt ?? null,
+                    reasoning_effort: incoming.reasoning_effort ?? null,
+                    status: incoming.status ?? 'queued',
+                    full_output: null,
+                    compressed_summary: incoming.compressed_summary ?? null,
+                    error: incoming.error ?? null,
+                    step_count: incoming.step_count ?? 0,
+                    token_usage: incoming.token_usage ?? {},
+                    cost_micros: incoming.cost_micros ?? 0,
+                    cost_usd: incoming.cost_usd ?? 0,
+                    documents: incoming.documents ?? [],
+                    viewed_at: incoming.viewed_at ?? null,
+                    injected_at: incoming.injected_at ?? null,
+                    created_at: incoming.created_at ?? new Date().toISOString(),
+                    completed_at: incoming.completed_at ?? null,
+                  },
+                ];
+              }
+              return list.map((item, i) =>
+                i === idx
+                  ? {
+                      ...item,
+                      ...incoming,
+                    }
+                  : item,
+              );
+            });
+          } catch {
+            void queryClient.invalidateQueries({ queryKey: sessionSubagentsKey(sessionId) });
+          }
+        },
+      },
+    });
+    return close;
+  }, [sessionId, queryClient]);
+
+  return query;
+}
+
+export function useViewSubagent(sessionId?: string | null) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (runId: string) => api.viewSubagentRun(runId),
+    onSuccess: (updated) => {
+      queryClient.setQueryData<SubagentRun[]>(sessionSubagentsKey(sessionId), (current) =>
+        current
+          ? current.map((item) => (item.run_id === updated.run_id ? updated : item))
+          : [updated],
+      );
+    },
+  });
+}
+
+export function useSteerRun() {
+  return useMutation({
+    mutationFn: ({
+      runId,
+      body,
+      scope,
+    }: {
+      runId: string;
+      body: RunSteerRequest;
+      scope: string;
+    }) => api.steerRun(runId, body, scope),
+    onSettled: (_data, _error, variables) => {
+      releaseIdempotencyKey(variables.scope);
     },
   });
 }

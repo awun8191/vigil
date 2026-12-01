@@ -17,26 +17,36 @@ from src.schemas import (
     Base,
     CardActionModel,
     CardModel,
+    ConfiguredProviderModel,
     ConnectedAccountModel,
     ConnectorItemModel,
     ConnectorSyncStateModel,
     ConnectorToolModel,
+    ContextDocumentModel,
     DeviceModel,
     IdempotencyRecordModel,
     JobModel,
+    LLMModel,
     MCPServerModel,
     MemoryChunkModel,
     MessageModel,
-    ProjectModel,
-    RunModel,
     ModelPriceModel,
+    ProjectModel,
+    ProviderModel,
+    RunModel,
+    RunSteeringEventModel,
     RunStepModel,
     RunWorkspaceModel,
+    SubagentRunModel,
     SkillModel,
+    SystemHeartbeatModel,
+    TaskModel,
     ThreadModel,
     TriageDecisionModel,
     UserModel,
+    UserSkillModel,
     VaultSecretModel,
+    WidgetModel,
 )
 
 EXPECTED_TABLES = {
@@ -53,28 +63,37 @@ EXPECTED_TABLES = {
     "agent_configs",
     "runs",
     "run_workspaces",
+    "run_steering_events",
     "run_steps",
+    "subagent_runs",
     "model_prices",
     "messages",
     "approvals",
     "artifacts",
     "memory_chunks",
+    "context_documents",
     "jobs",
     "idempotency_records",
     "skills",
+    "user_skills",
     "audit_log",
     "mcp_servers",
     "vault_secrets",
     "projects",
     "widgets",
+    "providers",
+    "configured_providers",
+    "models",
+    "tasks",
+    "system_heartbeats",
 }
 
 
 def test_central_schema_exports_all_tables() -> None:
-    """Verify that exactly 27 tables are registered in the centralized Base metadata."""
+    """Verify that all 36 tables are registered in the centralized Base metadata."""
     registered_tables = set(Base.metadata.tables.keys())
     assert registered_tables == EXPECTED_TABLES
-    assert len(registered_tables) == 27
+    assert len(registered_tables) == 36
 
 
 def test_models_map_to_expected_table_names() -> None:
@@ -98,13 +117,22 @@ def test_models_map_to_expected_table_names() -> None:
         ApprovalModel: "approvals",
         ArtifactModel: "artifacts",
         MemoryChunkModel: "memory_chunks",
+        ContextDocumentModel: "context_documents",
         JobModel: "jobs",
         IdempotencyRecordModel: "idempotency_records",
         AgentConfigModel: "agent_configs",
         SkillModel: "skills",
+        UserSkillModel: "user_skills",
         AuditLogModel: "audit_log",
         MCPServerModel: "mcp_servers",
         VaultSecretModel: "vault_secrets",
+        ProjectModel: "projects",
+        WidgetModel: "widgets",
+        ProviderModel: "providers",
+        ConfiguredProviderModel: "configured_providers",
+        LLMModel: "models",
+        TaskModel: "tasks",
+        SystemHeartbeatModel: "system_heartbeats",
     }
     for model, expected_table in model_table_map.items():
         assert model.__tablename__ == expected_table
@@ -112,7 +140,7 @@ def test_models_map_to_expected_table_names() -> None:
 
 
 def test_primary_keys() -> None:
-    """Verify primary key columns across all 25 models."""
+    """Verify primary key columns across all 34 models."""
     for table_name in EXPECTED_TABLES:
         table = Base.metadata.tables[table_name]
         pk_cols = [c.name for c in table.primary_key.columns]
@@ -122,6 +150,10 @@ def test_primary_keys() -> None:
             assert pk_cols == ["run_id"]
         elif table_name == "idempotency_records":
             assert pk_cols == ["key"]
+        elif table_name == "user_skills":
+            assert pk_cols == ["user_id", "skill_id"]
+        elif table_name == "system_heartbeats":
+            assert pk_cols == ["source"]
         else:
             assert pk_cols == ["id"]
 
@@ -471,3 +503,66 @@ def test_relationships_configuration() -> None:
     account_mapper = sa.inspect(ConnectedAccountModel)
     assert "tools" in account_mapper.relationships
     assert account_mapper.relationships["tools"].mapper.class_ is ConnectorToolModel
+
+
+def test_cloud_erd_v2_additive_schemas() -> None:
+    """Verify Cloud ERD v2 additive tables, constraints, and transition columns."""
+    providers = Base.metadata.tables["providers"]
+    assert providers.c.slug.unique is True
+
+    configured = Base.metadata.tables["configured_providers"]
+    assert any(
+        isinstance(uq, sa.UniqueConstraint)
+        and uq.name == "uq_configured_providers_user_prov_name"
+        for uq in configured.constraints
+    )
+
+    models = Base.metadata.tables["models"]
+    assert any(
+        isinstance(uq, sa.UniqueConstraint) and uq.name == "uq_models_user_provider_tag"
+        for uq in models.constraints
+    )
+    global_idx = next(
+        (idx for idx in models.indexes if idx.name == "uq_models_global_provider_tag"),
+        None,
+    )
+    assert global_idx is not None
+    assert global_idx.unique is True
+    assert str(global_idx.dialect_options["postgresql"]["where"]) == "user_id IS NULL"
+
+    users = Base.metadata.tables["users"]
+    for col in ("display_name", "email", "first_name", "last_name", "selected_model_id", "memory_scopes", "limits"):
+        assert col in users.c
+
+    context_docs = Base.metadata.tables["context_documents"]
+    assert any(
+        isinstance(uq, sa.UniqueConstraint)
+        and uq.name == "uq_context_documents_user_type_name"
+        for uq in context_docs.constraints
+    )
+    assert any(
+        idx.name == "ix_context_documents_user_type_active"
+        for idx in context_docs.indexes
+    )
+
+    skills = Base.metadata.tables["skills"]
+    for col in ("owner_user_id", "scope", "content_md", "is_disableable", "storage_path", "enabled"):
+        assert col in skills.c
+
+    connector_items = Base.metadata.tables["connector_items"]
+    for col in ("item_type", "title", "occurred_at", "metadata", "sender", "subject"):
+        assert col in connector_items.c
+
+    mcp_servers = Base.metadata.tables["mcp_servers"]
+    for col in ("user_id", "tool_loading_mode", "vault_secret_id", "command"):
+        assert col in mcp_servers.c
+    mcp_checks = {
+        c.name: str(c.sqltext)
+        for c in mcp_servers.constraints
+        if isinstance(c, sa.CheckConstraint)
+    }
+    assert "'streamable_http'" in mcp_checks["ck_mcp_servers_transport"]
+
+    runs = Base.metadata.tables["runs"]
+    assert "user_id" in runs.c
+    assert runs.c.user_id.nullable is True

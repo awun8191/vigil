@@ -9,6 +9,8 @@ import type {
   ConnectorAccount,
   HealthStatus,
   SystemLimits,
+  QueueStats,
+  JobItem,
   UserSettings,
   UserSettingsUpdateRequest,
   VaultSecretDTO,
@@ -17,12 +19,16 @@ import type {
   PersonalizationUpdateRequest,
   MemoryChunkListResponse,
   MemorySearchResponse,
+  ModelCatalogResponse,
 } from '@/types';
 
 
 export const HEALTH_KEY = ['health'] as const;
 export const SETTINGS_KEY = ['settings'] as const;
+export const MODELS_KEY = ['settings', 'models'] as const;
 export const LIMITS_KEY = ['settings', 'limits'] as const;
+export const JOBS_STATS_KEY = ['jobs', 'stats'] as const;
+export const JOBS_LIST_KEY = ['jobs', 'items'] as const;
 export const CONNECTORS_KEY = ['connectors'] as const;
 export const MCP_KEY = ['connectors', 'mcp'] as const;
 export const VAULT_KEY = ['settings', 'vault'] as const;
@@ -66,7 +72,16 @@ export function useUpdateSettings() {
     onSettled: (_data, _error, variables) => {
       releaseIdempotencyKey(variables.scope);
       void queryClient.invalidateQueries({ queryKey: SETTINGS_KEY });
+      void queryClient.invalidateQueries({ queryKey: MODELS_KEY });
+      void queryClient.invalidateQueries({ queryKey: ['runs', 'context'] });
     },
+  });
+}
+
+export function useModelCatalog(opts?: { refresh?: boolean }) {
+  return useQuery<ModelCatalogResponse>({
+    queryKey: [...MODELS_KEY, Boolean(opts?.refresh)],
+    queryFn: () => api.getModelCatalog(opts),
   });
 }
 
@@ -74,6 +89,36 @@ export function useLimits() {
   return useQuery<SystemLimits>({
     queryKey: LIMITS_KEY,
     queryFn: () => api.getLimits(),
+  });
+}
+
+export function useQueueStats() {
+  return useQuery<QueueStats>({
+    queryKey: JOBS_STATS_KEY,
+    queryFn: () => api.getQueueStats(),
+    refetchInterval: 5000,
+  });
+}
+
+export function useJobsList(params?: { status?: string; type?: string; limit?: number }) {
+  return useQuery<JobItem[]>({
+    queryKey: [...JOBS_LIST_KEY, params ?? {}],
+    queryFn: () => api.listJobs(params),
+    refetchInterval: 5000,
+  });
+}
+
+export function useCancelJob() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ jobId, scope }: { jobId: string; scope: string }) =>
+      api.cancelJob(jobId, scope),
+    onSettled: (_data, _error, variables) => {
+      releaseIdempotencyKey(variables.scope);
+      void queryClient.invalidateQueries({ queryKey: JOBS_STATS_KEY });
+      void queryClient.invalidateQueries({ queryKey: JOBS_LIST_KEY });
+    },
   });
 }
 
@@ -243,6 +288,7 @@ export function useSetVaultSecret() {
 
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: VAULT_KEY });
+      void queryClient.invalidateQueries({ queryKey: MODELS_KEY });
     },
 
     onSettled: (_data, _error, variables) => {
@@ -296,6 +342,7 @@ export function useDeleteVaultSecret() {
     onSettled: (_data, _error, variables) => {
       releaseIdempotencyKey(variables.scope);
       void queryClient.invalidateQueries({ queryKey: VAULT_KEY });
+      void queryClient.invalidateQueries({ queryKey: MODELS_KEY });
     },
   });
 }

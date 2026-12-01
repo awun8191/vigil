@@ -22,7 +22,11 @@ from src.schemas.base import Base
 
 
 class JobModel(Base):
-    """Postgres-backed atomic background job record for worker claiming and retries."""
+    """Postgres-backed atomic background job record for worker claiming and retries.
+
+    Note: Triggers and job scheduling remain in PostgreSQL for now; move
+    background scheduling to an external trigger before official cloud deployment.
+    """
 
     __tablename__ = "jobs"
 

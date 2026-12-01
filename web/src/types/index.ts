@@ -114,6 +114,8 @@ export interface RunAttachmentItem {
   size_bytes: number;
   sha256?: string | null;
   preview?: string | null;
+  /** Client-only blob URL retained for instant preview/viewing right after send. */
+  local_preview_url?: string | null;
 }
 
 export interface RunUploadResponse {
@@ -231,6 +233,55 @@ export interface RunCancelResponse {
   cancelled_at: string;
 }
 
+export type SteeringPriority = 'next_step' | 'urgent';
+
+export interface RunSteerRequest {
+  instruction: string;
+  priority?: SteeringPriority;
+}
+
+export interface RunSteerResponse {
+  id: string;
+  run_id: string;
+  source: 'user' | 'parent_agent';
+  priority: SteeringPriority;
+  instruction: string;
+  created_at: string;
+}
+
+export type SubagentRunStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+
+export interface SubagentDocumentRef {
+  name: string;
+  path?: string | null;
+  artifact_id?: string | null;
+  kind?: string | null;
+  relation: 'generated' | 'referenced';
+}
+
+export interface SubagentRun {
+  id: string;
+  run_id: string;
+  parent_run_id: string;
+  session_id: string | null;
+  role: string;
+  task_prompt: string | null;
+  reasoning_effort: ReasoningEffortChoice | null;
+  status: SubagentRunStatus;
+  full_output: string | null;
+  compressed_summary: string | null;
+  error: string | null;
+  step_count: number;
+  token_usage: Record<string, number>;
+  cost_micros: number;
+  cost_usd: number;
+  documents?: SubagentDocumentRef[];
+  viewed_at: string | null;
+  injected_at: string | null;
+  created_at: string;
+  completed_at: string | null;
+}
+
 export interface ContextUsageResponse {
   session_id: string;
   model: string;
@@ -255,6 +306,8 @@ export type RunStepType =
   | 'tool_result'
   | 'message_delta'
   | 'approval_required'
+  | 'steering_applied'
+  | 'subagent.completed'
   | 'run_completed'
   | 'run_failed'
   | 'compaction';
@@ -305,6 +358,8 @@ export interface PairingResponse {
 
 export type BrowserDriverChoice = 'auto' | 'cdp' | 'firecrawl' | 'mcp' | 'disabled';
 
+export type ReasoningEffortChoice = 'low' | 'medium' | 'high';
+
 export interface UserSettings {
   user_id: string;
   spending_cap_usd_monthly: number;
@@ -313,6 +368,49 @@ export interface UserSettings {
   preferred_model_tier: string;
   default_browser_driver?: BrowserDriverChoice;
   disabled_browser_drivers?: string[];
+  sandbox_internet_enabled?: boolean;
+  main_agent_max_iterations?: number;
+  subagent_max_iterations?: number;
+  background_task_ttl_seconds?: number;
+  subagent_ttl_seconds?: number;
+  main_agent_reasoning_effort?: ReasoningEffortChoice;
+  subagent_reasoning_effort?: ReasoningEffortChoice;
+  preferred_model_provider?: string;
+  preferred_model_id?: string;
+}
+
+export interface CatalogModelItem {
+  id: string;
+  display_name: string;
+  tier: string;
+  vision: boolean;
+  free: boolean;
+  context_window: number | null;
+  prompt_micros_per_mtok: number | null;
+  completion_micros_per_mtok: number | null;
+  notes: string;
+  source: string;
+}
+
+export interface ProviderCatalogItem {
+  slug: string;
+  display_name: string;
+  default_base_url: string;
+  vault_key: string;
+  key_aliases: string[];
+  hint: string;
+  supports_public_access: boolean;
+  has_key: boolean;
+  key_source: string;
+  default_model_id: string;
+  models: CatalogModelItem[];
+}
+
+export interface ModelCatalogResponse {
+  active_provider: string;
+  active_model_id: string;
+  providers: ProviderCatalogItem[];
+  seeded_from_db: boolean;
 }
 
 export interface ConnectorAccount {
@@ -336,6 +434,33 @@ export interface SystemLimits {
   max_cost_usd_per_run: number;
   run_timeout_seconds: number;
   docker_memory_limit: string;
+}
+
+export interface QueueStats {
+  pending: number;
+  locked: number;
+  completed: number;
+  failed: number;
+  total: number;
+}
+
+export interface JobItem {
+  id: string;
+  type: string;
+  payload: Record<string, unknown>;
+  run_at: string;
+  attempts: number;
+  max_attempts: number;
+  status: 'pending' | 'locked' | 'completed' | 'failed';
+  locked_by: string | null;
+  locked_at: string | null;
+  last_error: string | null;
+  created_at: string;
+  updated_at: string;
+  priority: number;
+  heartbeat_at: string | null;
+  ttl_seconds: number | null;
+  expires_at: string | null;
 }
 
 export type Theme = 'light' | 'dark';
@@ -416,6 +541,15 @@ export interface UserSettingsUpdateRequest {
   preferred_model_tier?: string;
   default_browser_driver?: BrowserDriverChoice;
   disabled_browser_drivers?: string[];
+  sandbox_internet_enabled?: boolean;
+  main_agent_max_iterations?: number;
+  subagent_max_iterations?: number;
+  background_task_ttl_seconds?: number;
+  subagent_ttl_seconds?: number;
+  main_agent_reasoning_effort?: ReasoningEffortChoice;
+  subagent_reasoning_effort?: ReasoningEffortChoice;
+  preferred_model_provider?: string;
+  preferred_model_id?: string;
 }
 
 export interface AuditLogEntry {
@@ -575,4 +709,80 @@ export interface ApiErrorEnvelope {
   message: string;
   request_id: string;
   details: unknown;
+}
+
+/* -------------------------------------------------------------------------------------------
+   Persistent Tasks & Honest Today View (LifeOS PR 1)
+   ------------------------------------------------------------------------------------------- */
+
+export type TaskAssignee = 'user' | 'vigil';
+export type TaskStatus =
+  | 'pending'
+  | 'in_progress'
+  | 'awaiting_approval'
+  | 'completed'
+  | 'paused'
+  | 'failed';
+export type TaskApprovalPolicy = 'require_approval' | 'pre_approved' | 'none';
+export type ProbeStatus = 'ok' | 'unconfigured' | 'error';
+
+export interface TaskItem {
+  id: string;
+  user_id: string;
+  assignee: TaskAssignee;
+  title: string;
+  notes: string | null;
+  status: TaskStatus;
+  due_at: string | null;
+  scheduled_at: string | null;
+  recurrence_rule: string | null;
+  instruction: string | null;
+  done_criteria: string | null;
+  approval_policy: TaskApprovalPolicy;
+  last_run_id: string | null;
+  next_run_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TaskCreateRequest {
+  title: string;
+  assignee?: TaskAssignee;
+  notes?: string | null;
+  status?: TaskStatus;
+  due_at?: string | null;
+  scheduled_at?: string | null;
+  recurrence_rule?: string | null;
+  instruction?: string | null;
+  done_criteria?: string | null;
+  approval_policy?: TaskApprovalPolicy;
+}
+
+export interface TaskUpdateRequest {
+  title?: string | null;
+  notes?: string | null;
+  assignee?: TaskAssignee | null;
+  status?: TaskStatus | null;
+  due_at?: string | null;
+  scheduled_at?: string | null;
+  recurrence_rule?: string | null;
+  instruction?: string | null;
+  done_criteria?: string | null;
+  approval_policy?: TaskApprovalPolicy | null;
+}
+
+export interface ProbeState {
+  status: ProbeStatus;
+  items: Record<string, unknown>[];
+  meta: Record<string, unknown>;
+  error: string | null;
+}
+
+export interface TodayResponse {
+  generated_at: string;
+  for_you: ProbeState;
+  for_vigil: ProbeState;
+  blockers: ProbeState;
+  recommended_move: Record<string, unknown> | null;
+  recommended_move_status: ProbeStatus;
 }
