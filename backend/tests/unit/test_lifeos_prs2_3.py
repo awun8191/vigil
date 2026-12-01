@@ -583,3 +583,71 @@ async def test_isolated_vigil_task_worker_wiring() -> None:
     assert await runs_svc._resolve_run_owner_id(stub) == owner_id  # type: ignore[arg-type]
 
 
+def test_build_model_messages_bridges_shared_task_summary() -> None:
+    """Consecutive assistant messages around [TASK RUN SUMMARY |] get a user handoff bridge."""
+    from src.modules.runs.loop import build_model_messages
+    from src.modules.runs.repository import MessageDTO
+
+    now = datetime.now(timezone.utc)
+    sid = uuid4()
+    msgs = [
+        MessageDTO(
+            id=uuid4(),
+            run_id=uuid4(),
+            session_id=sid,
+            role="user",
+            content="hey",
+            tool_calls=None,
+            tool_call_id=None,
+            tool_name=None,
+            tool_arguments=None,
+            tool_result_reference=None,
+            created_at=now,
+        ),
+        MessageDTO(
+            id=uuid4(),
+            run_id=uuid4(),
+            session_id=sid,
+            role="assistant",
+            content="Hey! What's on your mind?",
+            tool_calls=None,
+            tool_call_id=None,
+            tool_name=None,
+            tool_arguments=None,
+            tool_result_reference=None,
+            created_at=now,
+        ),
+        MessageDTO(
+            id=uuid4(),
+            run_id=uuid4(),
+            session_id=sid,
+            role="assistant",
+            content="[TASK RUN SUMMARY | title=MBA Plan | task_id=123 | status=completed]\n4-week plan body",
+            tool_calls=None,
+            tool_call_id=None,
+            tool_name=None,
+            tool_arguments=None,
+            tool_result_reference=None,
+            created_at=now,
+        ),
+        MessageDTO(
+            id=uuid4(),
+            run_id=uuid4(),
+            session_id=sid,
+            role="user",
+            content="can you see this",
+            tool_calls=None,
+            tool_call_id=None,
+            tool_name=None,
+            tool_arguments=None,
+            tool_result_reference=None,
+            created_at=now,
+        ),
+    ]
+    built = build_model_messages("System prompt", msgs)
+    roles = [m["role"] for m in built]
+    assert roles == ["system", "user", "assistant", "user", "assistant", "user"]
+    assert "Task Run Summary" in built[3]["content"]
+    assert "4-week plan body" in built[4]["content"]
+
+

@@ -257,7 +257,20 @@ def build_model_messages(
                         }
                     )
             continue
-        out.append({"role": row.role, "content": row.content or ""})
+        content_text = row.content or ""
+        if (
+            row.role == "assistant"
+            and not row.tool_calls
+            and content_text.startswith("[TASK RUN SUMMARY |")
+            and (not out or out[-1]["role"] != "user")
+        ):
+            out.append(
+                {
+                    "role": "user",
+                    "content": "[User shared this Task Run Summary from Tasks into chat]",
+                }
+            )
+        out.append({"role": row.role, "content": content_text})
     return out
 
 
