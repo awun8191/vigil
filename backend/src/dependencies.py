@@ -467,15 +467,48 @@ class _StubSandboxRunner:
         return True
 
 
+#: Runner module per ``SANDBOX_BACKEND``. The default stays ``docker`` so no
+#: deployment changes behaviour by upgrading.
+_SANDBOX_MODULES = {
+    "docker": "src.integrations.sandbox.sandbox",
+    "modal": "src.integrations.sandbox.modal",
+}
+_SANDBOX_CLASSES = {
+    "docker": "SandboxRunner",
+    "modal": "ModalSandboxRunner",
+}
+
+
 def get_sandbox_runner(settings: Settings = Depends(get_settings)) -> SandboxRunnerProtocol:
-    """Dependency provider yielding Docker sandbox runner adapter."""
+    """Dependency provider yielding the configured sandbox runner adapter."""
+    backend = str(getattr(settings, "SANDBOX_BACKEND", "docker") or "docker").lower()
+    if backend not in _SANDBOX_MODULES:
+        raise RuntimeError(
+            f"unknown SANDBOX_BACKEND {backend!r}; expected one of "
+            f"{sorted(_SANDBOX_MODULES)}"
+        )
+
+    class_name = _SANDBOX_CLASSES[backend]
     try:
-        mod = importlib.import_module("src.integrations.sandbox.sandbox")
-        cls = getattr(mod, "SandboxRunner", None)
+        mod = importlib.import_module(_SANDBOX_MODULES[backend])
+        cls = getattr(mod, class_name, None)
         if cls:
             return cls(settings=settings)
-    except (ImportError, AttributeError):
-        pass
+        detail = f"{_SANDBOX_MODULES[backend]} defines no {class_name}"
+        failure: BaseException | None = None
+    except (ImportError, AttributeError) as exc:
+        detail = f"{type(exc).__name__}: {exc}"
+        failure = exc
+
+    if backend == "modal":
+        # An operator who asked for Modal must never receive the stub, which
+        # answers exit_code=0 and is_healthy()=True for every command. Failing
+        # closed keeps a missing install or image from looking like a sandbox.
+        message = (
+            "SANDBOX_BACKEND=modal but the Modal runner did not load: "
+            f"{detail}. Install modal and publish MODAL_SANDBOX_IMAGE_NAME."
+        )
+        raise RuntimeError(message) from failure
 
     return _StubSandboxRunner()
 
