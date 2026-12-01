@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
-import { FolderKanban, Undo2, X } from 'lucide-react';
+import { ArrowDown, FolderKanban, Undo2, X } from 'lucide-react';
 
 import { HarkTopChrome, type HarkNavTab } from './HarkTopChrome';
 import { DesktopHomeView } from './DesktopHomeView';
@@ -177,6 +177,7 @@ export function HarkUnifiedApp() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const stickRef = useRef(true);
   const lastTopRef = useRef(0);
+  const [showJump, setShowJump] = useState(false);
 
   const handleSeedConsumed = useCallback(() => {
     setSeed(undefined);
@@ -202,7 +203,31 @@ export function HarkUnifiedApp() {
     } else if (gap < STICK_THRESHOLD) {
       stickRef.current = true;
     }
+    setShowJump(gap > 240);
   };
+
+  const jumpToBottom = () => {
+    const node = scrollRef.current;
+    if (!node) return;
+    stickRef.current = true;
+    node.scrollTo({ top: node.scrollHeight, behavior: 'smooth' });
+    setShowJump(false);
+  };
+
+  // Entering the chat (or switching session) always lands on the latest message.
+  useEffect(() => {
+    if (activeTab === 'home') return;
+    stickRef.current = true;
+    const node = scrollRef.current;
+    if (!node) return;
+    const jump = () => {
+      node.scrollTop = node.scrollHeight;
+      lastTopRef.current = node.scrollTop;
+    };
+    jump();
+    const raf = window.requestAnimationFrame(jump);
+    return () => window.cancelAnimationFrame(raf);
+  }, [activeTab, activeSessionId]);
 
   useEffect(() => {
     if (!stickRef.current) return;
@@ -224,7 +249,7 @@ export function HarkUnifiedApp() {
     });
     observer.observe(content);
     return () => observer.disconnect();
-  }, []);
+  }, [activeTab]);
 
   const cycleRail = () => {
     const isDesktop = window.matchMedia('(min-width: 768px)').matches;
@@ -387,6 +412,19 @@ export function HarkUnifiedApp() {
           />
         )}
       </main>
+
+      {activeTab !== 'home' && showJump ? (
+        <button
+          type="button"
+          onClick={jumpToBottom}
+          aria-label="Scroll to latest message"
+          className={`fixed bottom-28 z-40 flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface-solid)] text-[var(--text)] shadow-md transition-transform hover:scale-105 active:scale-95 sm:bottom-32 ${
+            railOpen ? 'left-1/2 md:left-[calc(50%+150px)]' : 'left-1/2'
+          } -translate-x-1/2`}
+        >
+          <ArrowDown size={16} strokeWidth={1.8} />
+        </button>
+      ) : null}
 
       {activeTab !== 'home' ? (
         <div

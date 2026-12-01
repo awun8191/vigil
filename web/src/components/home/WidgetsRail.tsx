@@ -1,10 +1,9 @@
-import { MessageSquarePlus, PinOff, X } from 'lucide-react';
+import { MessageSquarePlus, X } from 'lucide-react';
 import { motion, useReducedMotion } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
-import { useConnectors } from '@/queries/settings';
-import { usePinnedWidgets } from '@/components/chat/ArtifactCard';
+import type { DeliverableItem } from '@/components/chat/ArtifactCard';
+import { ArtifactCard, usePinnedWidgets } from '@/components/chat/ArtifactCard';
 import { useDeleteWidget, useWidgets, useWidgetsStream } from '@/queries/widgets';
-import { buildThemedMicroAppSrcDoc } from '@/components/widgets/microAppTheme';
 import { WidgetView } from '@/components/widgets/registry';
 
 /** A quiet counterpoint to the briefing spring: slide, settle, then stay still. */
@@ -16,21 +15,11 @@ function slideIn(reduced: boolean, delay: number) {
   };
 }
 
-/** Backend connector status to a single 6px dot shade: status is verbal, the dot marks live state. */
-function toneFor(status: string): string {
-  const s = status.toLowerCase();
-  if (s === 'active' || s === 'connected' || s === 'ok') return 'var(--text)';
-  if (s === 'error' || s === 'revoked' || s === 'expired') return 'var(--signal-vermilion)';
-  return 'color-mix(in srgb, var(--text) 30%, transparent)';
-}
-
 export function WidgetsRail() {
   const navigate = useNavigate();
-  const connectors = useConnectors();
-  const { widgets, unpinWidget } = usePinnedWidgets();
+  const { widgets } = usePinnedWidgets();
   const reduced = useReducedMotion() ?? false;
 
-  const accounts = connectors.data ?? [];
   const panelsQuery = useWidgets();
   useWidgetsStream();
   const panels = panelsQuery.data ?? [];
@@ -126,95 +115,33 @@ export function WidgetsRail() {
         <motion.section {...slideIn(reduced, 0.08)} className="hark-card rounded-[26px] p-5 sm:p-6">
           <div className="flex items-center justify-between">
             <div className="text-[16px] font-semibold tracking-[-0.015em] text-[var(--text)]">
-              Pinned Micro-Apps
+              Pinned
             </div>
             <span className="text-[12px] font-medium tabular text-[var(--text-muted)]">
               {widgets.length}
             </span>
           </div>
 
-          <div className="mt-4 space-y-2.5">
+          <div className="mt-2 -mb-2">
             {widgets.map((widget) => (
-              <div
+              <ArtifactCard
                 key={widget.id}
-                className="overflow-hidden rounded-[16px] bg-[var(--panel-inset-strong)] p-4"
-              >
-                <div className="flex items-center justify-between gap-2 pb-2">
-                  <span className="truncate text-[13px] font-medium text-[var(--text)]">
-                    {widget.name}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => unpinWidget(widget.id)}
-                    aria-label={`Unpin ${widget.name}`}
-                    title="Unpin widget"
-                    className="cursor-pointer text-[var(--text-muted)] transition-colors hover:text-[var(--text)]"
-                  >
-                    <PinOff size={13} strokeWidth={1.75} />
-                  </button>
-                </div>
-                {widget.format === 'html' ? (
-                  <iframe
-                    sandbox="allow-scripts"
-                    srcDoc={buildThemedMicroAppSrcDoc(widget.content)}
-                    title={widget.name}
-                    className="h-44 w-full rounded-[14px] bg-transparent"
-                  />
-                ) : (
-                  <pre className="max-h-36 overflow-auto rounded-[14px] bg-[var(--panel-inset)] p-2 font-mono text-[11px] text-[var(--text-muted)]">
-                    {widget.content || '// Content ready'}
-                  </pre>
-                )}
-              </div>
+                compact
+                item={{
+                  id: widget.id,
+                  artifactId: widget.artifactId,
+                  name: widget.name,
+                  path: widget.name,
+                  sizeBytes: 0,
+                  sha256: null,
+                  preview: widget.content || null,
+                  format: widget.format as DeliverableItem['format'],
+                }}
+              />
             ))}
           </div>
         </motion.section>
       ) : null}
-
-      <motion.section {...slideIn(reduced, 0.12)} className="hark-card rounded-[26px] p-5 sm:p-6">
-        <div className="flex items-center justify-between">
-          <div className="text-[16px] font-semibold tracking-[-0.015em] text-[var(--text)]">
-            Vigil is watching
-          </div>
-          <button
-            type="button"
-            onClick={() => navigate('/agent/settings/connectors')}
-            className="text-[12px] font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text)]"
-          >
-            Manage
-          </button>
-        </div>
-
-        {accounts.length > 0 ? (
-          <ul className="mt-4 space-y-2">
-            {accounts.map((account) => (
-              <li
-                key={account.id}
-                className="flex items-center justify-between gap-3 rounded-[16px] bg-[var(--panel-inset-strong)] px-4 py-3"
-              >
-                <span className="min-w-0">
-                  <span className="block truncate text-[13px] font-medium text-[var(--text)]">
-                    {account.account_label}
-                  </span>
-                </span>
-                <span className="flex shrink-0 items-center gap-2 text-[11.5px] font-medium text-[var(--text-muted)]">
-                  <span>{account.connector_id}</span>
-                  <span
-                    className="h-1.5 w-1.5 shrink-0 rounded-full"
-                    style={{ background: toneFor(account.status) }}
-                    role="img"
-                    aria-label={account.status.replace(/_/g, ' ')}
-                  />
-                </span>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="mt-4 rounded-[16px] bg-[var(--panel-inset-strong)] px-4 py-3.5 text-[13px] leading-relaxed text-[var(--text-muted)]">
-            {connectors.isLoading ? 'Checking connectors...' : 'No connectors linked yet.'}
-          </p>
-        )}
-      </motion.section>
     </div>
   );
 }

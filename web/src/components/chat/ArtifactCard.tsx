@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { useSearchParams } from 'react-router-dom';
 import {
   Download,
-  Expand,
   ExternalLink,
   FileCode2,
   FileSpreadsheet,
@@ -12,8 +12,6 @@ import {
   X,
   ZoomIn,
   ZoomOut,
-  ChevronDown,
-  ChevronUp,
   Pin,
   Eye,
   Code,
@@ -110,13 +108,6 @@ function detectDeliverableFormat(name: string, rawFormat?: string | null): Deliv
   }
   if (ext === 'html' || ext === 'htm' || fmt === 'html' || fmt === 'micro_app') return 'html';
   return 'text';
-}
-
-function formatFileSize(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes < 0) return '0 B';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
 interface ParsedSheet {
@@ -396,32 +387,8 @@ function ViewerSegment({
   );
 }
 
-export function ArtifactCard({ item }: { item: DeliverableItem }) {
+export function ArtifactCard({ item, compact = false }: { item: DeliverableItem; compact?: boolean }) {
   const viewerKey = item.artifactId ?? item.id;
-  const [expandedInline, setExpandedInline] = useState(() => {
-    try {
-      const raw = localStorage.getItem('vigil_expanded_artifacts');
-      return raw ? (JSON.parse(raw) as string[]).includes(viewerKey) : false;
-    } catch {
-      return false;
-    }
-  });
-  const toggleExpanded = () => {
-    setExpandedInline((v) => {
-      const next = !v;
-      try {
-        const raw = localStorage.getItem('vigil_expanded_artifacts');
-        const list = raw ? (JSON.parse(raw) as string[]) : [];
-        const updated = next
-          ? [...new Set([...list, viewerKey])].slice(-50)
-          : list.filter((k) => k !== viewerKey);
-        localStorage.setItem('vigil_expanded_artifacts', JSON.stringify(updated));
-      } catch {
-        // ignore
-      }
-      return next;
-    });
-  };
   const [searchParams, setSearchParams] = useSearchParams();
   const rawParam = searchParams.get('artifact');
   const modalOpen =
@@ -463,6 +430,15 @@ export function ArtifactCard({ item }: { item: DeliverableItem }) {
       });
     }
   };
+
+  const pinButton = (
+    <ViewerIconButton
+      label={pinned ? `Unpin ${item.name}` : `Pin ${item.name} to home`}
+      onClick={handleTogglePin}
+    >
+      <Pin size={15} strokeWidth={1.7} className={pinned ? 'fill-current text-[var(--text)]' : ''} />
+    </ViewerIconButton>
+  );
 
   const needsBlobForInline = item.format === 'image' || item.format === 'pdf';
   const isTextFormat =
@@ -557,7 +533,6 @@ export function ArtifactCard({ item }: { item: DeliverableItem }) {
   }, [item.format, fullText, item.preview]);
 
   const currentSheet = sheets[activeSheet] ?? sheets[0];
-  const shortSha = item.sha256 ? item.sha256.slice(0, 8) : null;
   const canOpenExternal = item.format === 'image' || item.format === 'pdf';
   const documentText = fullText ?? item.preview ?? '';
 
@@ -571,94 +546,24 @@ export function ArtifactCard({ item }: { item: DeliverableItem }) {
 
   return (
     <>
-      <div className="hark-card my-2.5 w-full max-w-full min-w-0 overflow-hidden rounded-squircle-md p-1">
-        <div className="overflow-hidden rounded-squircle-sm border border-[var(--border)] bg-[color-mix(in_srgb,var(--hark-card-fg)_4%,var(--hark-card-bg))]">
-          {/* Card Header */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] px-4 py-3">
-            <div className="flex min-w-0 items-center gap-2.5">
-              <FormatIcon format={item.format} />
-              <span className="truncate font-mono text-[12px] font-semibold text-[var(--text)]">
-                {item.name}
-              </span>
-              <span className="rounded-full border border-[var(--border)] bg-[color-mix(in_srgb,var(--text)_6%,transparent)] px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.06em] text-[var(--text-muted)]">
-                {item.format}
-              </span>
-              {item.sizeBytes > 0 ? (
-                <span className="font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
-                  {formatFileSize(item.sizeBytes)}
-                </span>
-              ) : null}
-              {shortSha ? (
-                <span
-                  title={`SHA-256: ${item.sha256}`}
-                  className="hidden sm:inline-block rounded-[5px] bg-[color-mix(in_srgb,var(--text)_6%,transparent)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-muted)]"
-                >
-                  #{shortSha}
-                </span>
-              ) : null}
-            </div>
-
-            <div className="flex shrink-0 items-center gap-1.5">
-              {(item.format === 'markdown' || item.format === 'text' || item.format === 'docx') &&
-              (fullText ?? item.preview) ? (
-                <button
-                  type="button"
-                  onClick={toggleExpanded}
-                  className="inline-flex cursor-pointer items-center gap-1 rounded-[7px] border border-transparent px-2 py-1 text-[11px] font-medium text-[var(--text-muted)] transition-colors hover:border-[var(--border)] hover:bg-[color-mix(in_srgb,var(--text)_7%,transparent)] hover:text-[var(--text)]"
-                >
-                  {expandedInline ? (
-                    <>
-                      <ChevronUp size={12} strokeWidth={1.75} />
-                      <span>Collapse</span>
-                    </>
-                  ) : (
-                    <>
-                      <ChevronDown size={12} strokeWidth={1.75} />
-                      <span>Expand</span>
-                    </>
-                  )}
-                </button>
-              ) : null}
-
-              <button
-                type="button"
-                onClick={openViewer}
-                aria-label={`Open ${item.name} in full viewer`}
-                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-[var(--btn-primary-bg)] px-3.5 text-[11.5px] font-medium text-[var(--btn-primary-ink)] transition-transform hover:scale-[1.02] active:scale-95"
-              >
-                <Expand size={11} strokeWidth={1.75} />
-                <span>Open</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleTogglePin}
-                aria-label={pinned ? `Unpin ${item.name} from dashboard` : `Pin ${item.name} to dashboard`}
-                title={pinned ? 'Unpin from dashboard' : 'Pin to dashboard'}
-                className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-3 text-[11px] font-medium transition-colors ${
-                  pinned
-                    ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-ink)]'
-                    : 'bg-[var(--panel-inset-strong)] text-[var(--text-muted)] hover:text-[var(--text)]'
-                }`}
-              >
-                <Pin size={11} strokeWidth={1.75} className={pinned ? 'fill-current' : ''} />
-                <span>{pinned ? 'Pinned' : 'Pin'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleDownload}
-                aria-label={`Download ${item.name}`}
-                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-[var(--panel-inset-strong)] px-3 text-[11px] font-medium text-[var(--text)] transition-colors hover:bg-[var(--card-hover)] active:scale-95"
-              >
-                <Download size={11} strokeWidth={1.75} />
-                <span>Download</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Card Body by Format */}
-          <div className="p-3.5">
+      <div className="my-2.5 w-full min-w-0 max-w-full overflow-hidden rounded-squircle-md border border-[var(--border)] bg-[var(--hark-card-bg)]">
+        <div className="flex items-center gap-1 pl-3.5 pr-2 py-2">
+          <button
+            type="button"
+            onClick={openViewer}
+            aria-label={`Open ${item.name}`}
+            className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 py-1 text-left"
+          >
+            <FormatIcon format={item.format} />
+            <span className="truncate text-[13px] font-medium text-[var(--text)]">{item.name}</span>
+          </button>
+          {pinButton}
+          <ViewerIconButton label={`Download ${item.name}`} onClick={handleDownload}>
+            <Download size={15} strokeWidth={1.7} />
+          </ViewerIconButton>
+        </div>
+        {compact ? null : (
+          <div className="px-3.5 pb-3.5">
             {item.format === 'image' ? (
               <div className="flex flex-col items-center justify-center overflow-hidden rounded-[8px] border border-[var(--border)] bg-[color-mix(in_srgb,var(--text)_2%,transparent)] p-2">
                 {blobUrl ? (
@@ -759,93 +664,42 @@ export function ArtifactCard({ item }: { item: DeliverableItem }) {
                 )}
               </div>
             ) : item.format === 'html' ? (
-              <div className="flex flex-col gap-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-0.5 rounded-[9px] bg-[color-mix(in_srgb,var(--text)_7%,transparent)] p-0.5">
-                    <ViewerSegment
-                      active={viewMode === 'preview'}
-                      onClick={() => setViewMode('preview')}
-                    >
-                      <Eye size={12} strokeWidth={1.8} />
-                      Preview
-                    </ViewerSegment>
-                    <ViewerSegment active={viewMode === 'code'} onClick={() => setViewMode('code')}>
-                      <Code size={12} strokeWidth={1.8} />
-                      Code
-                    </ViewerSegment>
-                  </div>
-
-                  {viewMode === 'preview' ? (
-                    <div className="flex items-center gap-0.5 rounded-[9px] bg-[color-mix(in_srgb,var(--text)_7%,transparent)] p-0.5">
-                      <ViewerSegment
-                        active={viewportWidth === '375px'}
-                        onClick={() => setViewportWidth('375px')}
-                      >
-                        <Smartphone size={11} strokeWidth={1.8} />
-                        375
-                      </ViewerSegment>
-                      <ViewerSegment
-                        active={viewportWidth === '768px'}
-                        onClick={() => setViewportWidth('768px')}
-                      >
-                        <Tablet size={11} strokeWidth={1.8} />
-                        768
-                      </ViewerSegment>
-                      <ViewerSegment
-                        active={viewportWidth === '100%'}
-                        onClick={() => setViewportWidth('100%')}
-                      >
-                        <Monitor size={11} strokeWidth={1.8} />
-                        Full
-                      </ViewerSegment>
-                    </div>
-                  ) : null}
-                </div>
-
-                {viewMode === 'preview' ? (
-                  <div className="scroll-soft overflow-x-auto rounded-[8px] bg-[var(--surface-solid)]">
-                    <iframe
-                      sandbox="allow-scripts"
-                      srcDoc={buildThemedMicroAppSrcDoc(documentText)}
-                      title={item.name}
-                      style={{ width: viewportWidth }}
-                      className="mx-auto block h-[380px] border-0 bg-[var(--surface-solid)]"
-                    />
-                  </div>
-                ) : (
-                  <pre className="scroll-soft max-h-[380px] overflow-auto whitespace-pre rounded-[8px] bg-[color-mix(in_srgb,var(--text)_3%,transparent)] p-3 font-mono text-[12px] leading-relaxed text-[var(--text)]">
-                    {documentText || 'No HTML content available.'}
-                  </pre>
-                )}
+              <div className="overflow-hidden rounded-[10px] bg-[var(--surface-solid)]">
+                <iframe
+                  sandbox="allow-scripts"
+                  srcDoc={buildThemedMicroAppSrcDoc(documentText)}
+                  title={item.name}
+                  className="block h-[280px] w-full border-0 bg-[var(--surface-solid)]"
+                />
               </div>
             ) : (
               /* Markdown, DOCX, or Plain Text */
-              <div
-                className={`relative overflow-hidden transition-all ${
-                  expandedInline ? 'max-h-none' : 'max-h-[15.5rem]'
-                }`}
+              <button
+                type="button"
+                onClick={openViewer}
+                aria-label={`Open ${item.name}`}
+                className="relative block max-h-72 w-full cursor-pointer overflow-hidden text-left"
               >
                 {item.format === 'markdown' ? (
                   <MarkdownContent
-                    content={fullText ?? item.preview ?? '*Document ready for download.*'}
-                    className="text-[13.5px]"
+                    content={fullText ?? item.preview ?? '*Document ready.*'}
+                    className="text-[13px]"
                   />
                 ) : (
-                  <pre className="whitespace-pre-wrap font-mono text-[12.5px] leading-[1.65] text-[var(--text)]">
-                    {fullText ?? item.preview ?? 'Document ready for download.'}
+                  <pre className="whitespace-pre-wrap font-mono text-[12px] leading-[1.6] text-[var(--text-muted)]">
+                    {fullText ?? item.preview ?? 'Document ready.'}
                   </pre>
                 )}
-                {!expandedInline && (fullText ?? item.preview ?? '').split('\n').length > 12 ? (
-                  <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-[var(--surface-solid)] to-transparent" />
-                ) : null}
-              </div>
+                <div className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-[var(--hark-card-bg)] to-transparent" />
+              </button>
             )}
           </div>
-        </div>
+        )}
       </div>
 
       {/* Full-Width Modal Viewer */}
-      {modalOpen ? (
+      {modalOpen
+        ? createPortal(
         <div
           role="dialog"
           aria-modal="true"
@@ -864,9 +718,6 @@ export function ArtifactCard({ item }: { item: DeliverableItem }) {
                 <span className="truncate text-[13px] font-semibold tracking-[-0.01em] text-[var(--text)]">
                   {item.name}
                 </span>
-                <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
-                  {formatFileSize(item.sizeBytes)}
-                </span>
               </div>
 
               <div className="ml-auto flex items-center gap-0.5">
@@ -875,6 +726,7 @@ export function ArtifactCard({ item }: { item: DeliverableItem }) {
                     <ExternalLink size={15} strokeWidth={1.7} />
                   </ViewerIconButton>
                 ) : null}
+                {pinButton}
                 <ViewerIconButton label={`Download ${item.name}`} onClick={handleDownload}>
                   <Download size={15} strokeWidth={1.7} />
                 </ViewerIconButton>
@@ -1089,7 +941,8 @@ export function ArtifactCard({ item }: { item: DeliverableItem }) {
             </div>
           </div>
         </div>
-      ) : null}
+        , document.body)
+        : null}
     </>
   );
 }
