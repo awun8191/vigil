@@ -1320,9 +1320,13 @@ class RunsService:
         return await self.journal.append_step(data)
 
     async def get_steps_since(self, run_id: UUID, step_number: int) -> list[RunStepDTO]:
-        """Return the step events above a step number."""
-        steps = await self.journal.list_steps(run_id)
-        return [step for step in steps if step.step_number > step_number]
+        """Return the step events above a step number.
+
+        The cursor is passed to the journal rather than applied here. The
+        journal pushes it into SQL, so a poll returns only the rows the client
+        has not seen. Filtering a full read on every poll is O(polls x steps).
+        """
+        return await self.journal.list_steps(run_id, after=step_number)
 
     async def get_agent_config(self, config_id: UUID) -> AgentConfigDTO | None:
         """Return one agent config by id."""

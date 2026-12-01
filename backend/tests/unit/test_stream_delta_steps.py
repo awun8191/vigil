@@ -160,13 +160,13 @@ class NoRescanJournal(InMemoryRunJournal):
         super().__init__()
         self.guarded = False
 
-    async def list_steps(self, run_id: UUID):
+    async def list_steps(self, run_id: UUID, *, after: int = 0):
         """Refuse a read while the loop is running."""
         if self.guarded:
             raise AssertionError(
                 "the loop reloaded every step row of the run to number the next one"
             )
-        return await super().list_steps(run_id)
+        return await super().list_steps(run_id, after=after)
 
 
 @pytest.mark.asyncio

@@ -12,10 +12,10 @@ Two journals implement :class:`RunJournal`:
     service instances, so a test can simulate a restart without a database.
 
 ``SqlRunJournal``
-    The production journal. It reads and writes ``runs``, ``messages``,
-    ``approvals``, ``jobs`` and ``agent_configs``. The schema has no step table,
-    so step events stay in a process-local buffer. Steps are telemetry only, and
-    the loop never reads a step back to decide what to do.
+    The production journal. It reads and writes ``runs``, ``messages``, ``steps``,
+    ``approvals``, ``jobs`` and ``agent_configs``. Steps are rows in ``run_steps``
+    since migration ``0007``, so a restart keeps the history and the SSE resume
+    point. The loop never reads a step back to decide what to do.
 """
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Literal, Protocol, runtime_checkable
 from uuid import UUID, uuid4
 
-from sqlalchemy import and_, delete, func, or_, select
+from sqlalchemy import Select, and_, delete, func, or_, select
 
 from src.config.exceptions import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -440,8 +440,20 @@ class RunJournal(Protocol):
         """Insert one message row and return it."""
         ...
 
-    async def list_steps(self, run_id: UUID) -> list[RunStepDTO]:
-        """Return the recorded steps of a run in order."""
+    async def list_steps(
+        self, run_id: UUID, *, after: int = 0
+    ) -> list[RunStepDTO]:
+        """Return the recorded steps of a run in order.
+
+        Args:
+            run_id: The run that owns the steps.
+            after: Exclusive lower bound on ``step_number``. Only steps
+                numbered above it return. The SSE cursor passes its last
+                acknowledged number here so a poll never reloads the run.
+
+        Returns:
+            The steps ordered by ``step_number`` ascending.
+        """
         ...
 
     async def append_step(self, data: RunStepCreateDTO) -> RunStepDTO:
@@ -1048,8 +1060,14 @@ class InMemoryRunJournal:
             self.messages.setdefault(data.run_id, []).append(message)
         return message
 
-    async def list_steps(self, run_id: UUID) -> list[RunStepDTO]:
-        return list(self.steps.get(run_id, ()))
+    async def list_steps(
+        self, run_id: UUID, *, after: int = 0
+    ) -> list[RunStepDTO]:
+        return [
+            step
+            for step in self.steps.get(run_id, ())
+            if step.step_number > after
+        ]
 
     async def append_step(self, data: RunStepCreateDTO) -> RunStepDTO:
         steps = self.steps.setdefault(data.run_id, [])
@@ -1209,6 +1227,24 @@ class InMemoryRunJournal:
 # ---------------------------------------------------------------------------
 # SQL journal: the production path.
 # ---------------------------------------------------------------------------
+
+
+def steps_select(run_id: UUID, after: int = 0) -> Select[tuple[RunStepModel]]:
+    """Build the cursor read of one run's steps.
+
+    Both predicates belong in SQL. ``run_id`` and ``step_number`` are served by
+    the composite index ``ix_run_steps_run_step``, so the plan is an index scan
+    that leaves the database with only the rows above the cursor. Filtering a
+    full read in Python costs polls x steps for the life of a stream.
+    """
+    return (
+        select(RunStepModel)
+        .where(
+            RunStepModel.run_id == run_id,
+            RunStepModel.step_number > after,
+        )
+        .order_by(RunStepModel.step_number.asc())
+    )
 
 
 class SqlRunJournal:
@@ -1885,12 +1921,15 @@ class SqlRunJournal:
 
     # -- steps (durable) ---------------------------------------------------
 
-    async def list_steps(self, run_id: UUID) -> list[RunStepDTO]:
-        result = await self.session.execute(
-            select(RunStepModel)
-            .where(RunStepModel.run_id == run_id)
-            .order_by(RunStepModel.step_number.asc())
-        )
+    async def list_steps(
+        self, run_id: UUID, *, after: int = 0
+    ) -> list[RunStepDTO]:
+        """Read only the steps above ``after``, in order.
+
+        ``steps_select`` carries the cursor into the WHERE clause. See it for
+        the cost of filtering a full read instead.
+        """
+        result = await self.session.execute(steps_select(run_id, after))
         return [self._step_dto(model) for model in result.scalars().all()]
 
     async def append_step(self, data: RunStepCreateDTO) -> RunStepDTO:
