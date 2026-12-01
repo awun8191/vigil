@@ -32,14 +32,14 @@ from src.worker import PermanentJobError, resolve_handler
 from tests.unit.test_job_dispatch import make_context, make_job
 
 
-def test_core_prompt_is_slim_and_embeds_six_principles(tmp_path: Path) -> None:
+async def test_core_prompt_is_slim_and_embeds_six_principles(tmp_path: Path) -> None:
     """Core identity + philosophy stays under 300 words and carries the 6 universal principles."""
     combined = f"{DEFAULT_BASE_IDENTITY}\n\n{CORE_PHILOSOPHY_AND_BRAINSTORMING}"
     word_count = len(combined.split())
     assert 150 <= word_count < 300, f"Expected <300-word core prompt, got {word_count} words"
 
     store = MemoryStore(home_dir=tmp_path)
-    prompt = build_core_system_prompt(store=store)
+    prompt = await build_core_system_prompt(store=store)
     for principle in (
         "Verify before asserting",
         "Read primary sources, not just previews",

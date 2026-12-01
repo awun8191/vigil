@@ -20,7 +20,9 @@ from src.modules.memory.data import (
     PersonalizationUsage,
 )
 from src.modules.memory.repository import MemoryRepository
-from src.modules.memory.store import PERSONA_PRESETS, MemoryStore
+from src.modules.memory.curated import CuratedContextService
+from src.modules.memory.dependencies import build_context_store
+from src.modules.memory.store import PERSONA_PRESETS
 
 
 def _to_items(results: list) -> list[MemorySearchResultItem]:
@@ -175,16 +177,16 @@ def build_memory_router(settings: Settings) -> APIRouter:
         if not deleted:
             raise NotFoundError(f"Memory chunk {chunk_id} not found")
 
-    def _build_personalization_response(
-        store: MemoryStore,
+    async def _build_personalization_response(
+        svc: CuratedContextService,
         display_name: str,
     ) -> PersonalizationResponse:
-        soul_raw = store.load_soul_raw()
-        user_entries = store.get_entries("user")
-        memory_entries = store.get_entries("memory")
-        user_raw = store.get_raw("user")
-        memory_raw = store.get_raw("memory")
-        learned_name = store.extract_user_name()
+        soul_raw = await svc.load_soul_raw()
+        user_entries = await svc.get_entries("user")
+        memory_entries = await svc.get_entries("memory")
+        user_raw = await svc.get_raw("user")
+        memory_raw = await svc.get_raw("memory")
+        learned_name = await svc.extract_user_name()
         effective_name = (
             learned_name
             if (not display_name or display_name == "Paired user") and learned_name
@@ -193,13 +195,13 @@ def build_memory_router(settings: Settings) -> APIRouter:
         return PersonalizationResponse(
             display_name=effective_name,
             soul_md=soul_raw,
-            soul_usage=PersonalizationUsage(**store.soul_usage()),
+            soul_usage=PersonalizationUsage(**await svc.soul_usage()),
             user_md=user_raw,
             user_entries=user_entries,
-            user_usage=PersonalizationUsage(**store.usage("user")),
+            user_usage=PersonalizationUsage(**await svc.usage("user")),
             memory_md=memory_raw,
             memory_entries=memory_entries,
-            memory_usage=PersonalizationUsage(**store.usage("memory")),
+            memory_usage=PersonalizationUsage(**await svc.usage("memory")),
             presets=[PersonalizationPresetItem(**p) for p in PERSONA_PRESETS],
         )
 
@@ -211,9 +213,13 @@ def build_memory_router(settings: Settings) -> APIRouter:
     )
     async def get_personalization(
         user: UserDTO = Depends(get_current_user),
+        session: AsyncSession = Depends(get_db_session),
     ) -> PersonalizationResponse:
-        store = MemoryStore(settings=settings)
-        return _build_personalization_response(store, user.display_name)
+        svc = CuratedContextService(
+            build_context_store(settings, session=session, user_id=user.id),
+            settings=settings,
+        )
+        return await _build_personalization_response(svc, user.display_name)
 
     @router.put(
         "/personalization",
@@ -226,44 +232,47 @@ def build_memory_router(settings: Settings) -> APIRouter:
         user: UserDTO = Depends(get_current_user),
         session: AsyncSession = Depends(get_db_session),
     ) -> PersonalizationResponse:
-        store = MemoryStore(settings=settings)
+        store = CuratedContextService(
+            build_context_store(settings, session=session, user_id=user.id),
+            settings=settings,
+        )
         display_name = user.display_name
 
         if payload.reset_soul:
-            res = store.reset_soul()
+            res = await store.reset_soul()
             if not res.get("success"):
                 raise ValidationError(str(res.get("error") or "Failed to reset SOUL.md"))
         elif payload.soul_md is not None:
-            res = store.save_soul(payload.soul_md)
+            res = await store.save_soul(payload.soul_md)
             if not res.get("success"):
                 raise ValidationError(str(res.get("error") or "Invalid SOUL.md content"))
 
         if payload.user_entries is not None:
-            res = store.set_entries("user", payload.user_entries)
+            res = await store.set_entries("user", payload.user_entries)
             if not res.get("success"):
                 raise ValidationError(str(res.get("error") or "Invalid USER.md entries"))
         elif payload.user_md is not None:
-            res = store.set_raw("user", payload.user_md)
+            res = await store.set_raw("user", payload.user_md)
             if not res.get("success"):
                 raise ValidationError(str(res.get("error") or "Invalid USER.md content"))
 
         if payload.memory_entries is not None:
-            res = store.set_entries("memory", payload.memory_entries)
+            res = await store.set_entries("memory", payload.memory_entries)
             if not res.get("success"):
                 raise ValidationError(str(res.get("error") or "Invalid MEMORY.md entries"))
         elif payload.memory_md is not None:
-            res = store.set_raw("memory", payload.memory_md)
+            res = await store.set_raw("memory", payload.memory_md)
             if not res.get("success"):
                 raise ValidationError(str(res.get("error") or "Invalid MEMORY.md content"))
 
         new_name: str | None = None
         if payload.display_name is not None and payload.display_name.strip():
             new_name = payload.display_name.strip()
-            name_res = store.upsert_user_name(new_name)
+            name_res = await store.upsert_user_name(new_name)
             if not name_res.get("success"):
                 raise ValidationError(str(name_res.get("error") or "Failed to update name in USER.md"))
         else:
-            extracted = store.extract_user_name()
+            extracted = await store.extract_user_name()
             if extracted:
                 new_name = extracted
 
@@ -284,6 +293,6 @@ def build_memory_router(settings: Settings) -> APIRouter:
             except Exception:
                 pass
 
-        return _build_personalization_response(store, display_name)
+        return await _build_personalization_response(store, display_name)
 
     return router

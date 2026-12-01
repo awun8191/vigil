@@ -294,7 +294,9 @@ async def run_ambient_proactivity_pass(
     if llm is None:
         return {"status": "no_llm", "cards_created": 0}
 
-    system_prompt = build_core_system_prompt(store=store, include_proactivity=True)
+    system_prompt = await build_core_system_prompt(
+        store=store, session=session, user_id=user_id, include_proactivity=True
+    )
     user_prompt = (
         "Evaluate the background signals below for the user's Home view. "
         "Only propose a card when there is a concrete, unaddressed item worth surfacing. "

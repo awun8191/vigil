@@ -224,7 +224,7 @@ async def test_memory_search_tool_queries_curated_and_semantic_layers(
 # ---------------------------------------------------------------------------
 
 
-def test_compose_run_system_prompt_injects_soul_snapshot_and_recalled_chunks(
+async def test_compose_run_system_prompt_injects_soul_snapshot_and_recalled_chunks(
     tmp_path: Path,
 ) -> None:
     """`build_core_system_prompt` and `compose_run_system_prompt` inject SOUL.md, USER.md, MEMORY.md, and recalled chunks."""
@@ -242,7 +242,7 @@ def test_compose_run_system_prompt_injects_soul_snapshot_and_recalled_chunks(
         }
     ]
 
-    prompt = compose_run_system_prompt(
+    prompt = await compose_run_system_prompt(
         None,
         store=store,
         recalled_chunks=recalled,

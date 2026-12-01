@@ -127,3 +127,30 @@ class MemoryRepository(Protocol):
             True if deleted, False if not found.
         """
         ...
+
+
+@runtime_checkable
+class ContextStore(Protocol):
+    """Document-level primitives for SOUL/USER/MEMORY style prompt documents."""
+
+    async def load(self, doc_type: str, name: str = "default") -> str | None:
+        """Return document content, or None when absent."""
+        ...
+
+    async def save(
+        self,
+        doc_type: str,
+        content: str,
+        name: str = "default",
+        char_limit: int | None = None,
+    ) -> None:
+        """Persist document content, creating the row when absent."""
+        ...
+
+    async def delete(self, doc_type: str, name: str = "default") -> None:
+        """Remove a document when present, no-op otherwise."""
+        ...
+
+    async def default_char_limit(self, doc_type: str) -> int:
+        """Return the character budget for a document type."""
+        ...
