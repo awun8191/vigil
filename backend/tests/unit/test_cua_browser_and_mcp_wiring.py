@@ -220,7 +220,13 @@ async def test_firecrawl_full_cua_interaction_cycle(tmp_path: Path) -> None:
 @pytest.mark.asyncio
 async def test_local_chromium_cdp_real_interactive_session(tmp_path: Path) -> None:
     """If Chromium is installed locally, drive a real headless CDP session end-to-end."""
-    if not (shutil.which("chromium") or shutil.which("chromium-browser") or shutil.which("google-chrome")):
+    from src.config.settings import get_settings
+    from src.modules.runs.tools.browser import _find_chromium_binary
+
+    # Use the production finder. It honours CHROMIUM_BINARY before falling
+    # back to PATH, so a host that points at a Chrome for Testing build runs
+    # this test instead of skipping the exact path a run takes.
+    if _find_chromium_binary(get_settings()) is None:
         pytest.skip("No Chromium binary installed")
 
     html = (
