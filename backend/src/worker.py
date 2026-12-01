@@ -830,7 +830,8 @@ async def handle_execute_vigil_task(job: JobDTO, context: JobContext) -> None:
     if task.done_criteria:
         prompt = f"{prompt}\n\nDone criteria:\n{task.done_criteria}"
 
-    run = await runs_service.journal.create_run(RunCreateDTO())
+    config = await runs_service.get_or_create_default_agent_config()
+    run = await runs_service.journal.create_run(RunCreateDTO(config_id=config.id))
     if context.session is not None:
         from src.schemas.runtime import RunModel
 
@@ -847,6 +848,8 @@ async def handle_execute_vigil_task(job: JobDTO, context: JobContext) -> None:
         user_id,
         TaskUpdateDTO(status="in_progress", last_run_id=run.id),
     )
+    if context.session is not None:
+        await context.session.commit()
 
     try:
         await _drive_run(job, context, run.id)
@@ -856,6 +859,8 @@ async def handle_execute_vigil_task(job: JobDTO, context: JobContext) -> None:
             user_id,
             TaskUpdateDTO(status="failed", last_run_id=run.id),
         )
+        if context.session is not None:
+            await context.session.commit()
         raise
 
     latest_run = await runs_service.journal.get_run(run.id)
@@ -885,6 +890,68 @@ async def handle_execute_vigil_task(job: JobDTO, context: JobContext) -> None:
             clear_next_run_at=next_run_at is None,
         ),
     )
+
+
+async def sweep_due_vigil_tasks(
+    session: Any,
+    settings: Any,
+    limit: int = 25,
+) -> int:
+    """Enqueue execute_vigil_task jobs for due scheduled For Vigil tasks."""
+    if session is None:
+        return 0
+    from sqlalchemy import select
+    from src.modules.jobs.repository import JobCreateDTO
+    from src.modules.jobs.service import JobsService
+    from src.schemas.system import JobModel
+    from src.schemas.tasks import TaskModel
+
+    now = datetime.now(timezone.utc)
+    due_rows = (
+        await session.execute(
+            select(TaskModel)
+            .where(
+                TaskModel.assignee == "vigil",
+                TaskModel.status == "pending",
+                TaskModel.next_run_at.is_not(None),
+                TaskModel.next_run_at <= now,
+            )
+            .order_by(TaskModel.next_run_at.asc())
+            .limit(limit)
+        )
+    ).scalars().all()
+    if not due_rows:
+        return 0
+
+    pending_jobs = (
+        await session.execute(
+            select(JobModel).where(
+                JobModel.type == "execute_vigil_task",
+                JobModel.status.in_(("pending", "running")),
+            )
+        )
+    ).scalars().all()
+    active_task_ids = {
+        str(j.payload.get("task_id"))
+        for j in pending_jobs
+        if isinstance(j.payload, dict) and j.payload.get("task_id")
+    }
+
+    jobs_service = JobsService(session=session, settings=settings)
+    enqueued = 0
+    for row in due_rows:
+        if str(row.id) in active_task_ids:
+            continue
+        row.status = "in_progress"
+        row.updated_at = now
+        await jobs_service.enqueue(
+            JobCreateDTO(
+                type="execute_vigil_task",
+                payload={"task_id": str(row.id), "user_id": str(row.user_id)},
+            )
+        )
+        enqueued += 1
+    return enqueued
 
 
 async def _has_pending_ambient_proactivity(
@@ -1359,7 +1426,7 @@ async def _worker_slot(
                             "Enqueued idle session index jobs", count=len(idle_jobs)
                         )
 
-                # 2b. Enqueue one refresh job per due widget row.
+                # 2b. Enqueue one refresh job per due widget row + due For Vigil tasks.
                 if should_sweep_widgets:
                     from src.modules.jobs.heartbeat_tick import (
                         EXPECTED_SOURCES,
@@ -1367,6 +1434,9 @@ async def _worker_slot(
                     )
 
                     widget_jobs = await sweep_due_widget_refreshes(
+                        session=session, settings=settings
+                    )
+                    vigil_task_jobs = await sweep_due_vigil_tasks(
                         session=session, settings=settings
                     )
                     await record_heartbeat(
@@ -1377,6 +1447,11 @@ async def _worker_slot(
                     if widget_jobs:
                         logger.info(
                             "Enqueued widget refresh jobs", count=widget_jobs
+                        )
+                    if vigil_task_jobs:
+                        logger.info(
+                            "Enqueued scheduled For Vigil task jobs",
+                            count=vigil_task_jobs,
                         )
 
                 # 2c. Enqueue one poll_connector job per active connector account.

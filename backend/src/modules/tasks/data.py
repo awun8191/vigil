@@ -138,3 +138,21 @@ class RecommenderRunResponse(BaseModel):
     cost_micros: int = 0
     model_used: str = ""
     recommendations: list[TaskRecommendationResponse] = Field(default_factory=list)
+
+
+class AcceptRecommendationRequest(BaseModel):
+    """Optional override when accepting a recommendation into For You or For Vigil."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    assignee: Literal["user", "vigil"] | None = None
+    run_now: bool = False
+
+
+class TaskSendToChatResponse(BaseModel):
+    """Confirmation returned when a compressed For Vigil task summary is added to Chat."""
+
+    session_id: UUID
+    message_id: UUID
+    run_id: UUID | None = None
+    summary: str

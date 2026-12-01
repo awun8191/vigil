@@ -767,7 +767,14 @@ class TasksService:
         )
         return await recommender.generate_recommendations(user_id, force=force)
 
-    async def accept_recommendation(self, rec_id: UUID, user_id: UUID) -> TaskDTO | None:
+    async def accept_recommendation(
+        self,
+        rec_id: UUID,
+        user_id: UUID,
+        *,
+        assignee_override: str | None = None,
+        run_now: bool = False,
+    ) -> TaskDTO | None:
         from src.config.exceptions import ConflictError
         from src.modules.tasks.recommender import TaskRecommenderService
 
@@ -778,20 +785,119 @@ class TasksService:
         if rec.status != "pending":
             raise ConflictError(f"Recommendation {rec_id} is already {rec.status}")
 
+        target_assignee = assignee_override if assignee_override in TASK_ASSIGNEES else rec.assignee
+        effective_instruction = rec.proposed_instruction
+        if target_assignee == "vigil" and not (effective_instruction and effective_instruction.strip()):
+            effective_instruction = f"{rec.title}\n\nContext: {rec.rationale}"
+
         task = await self.create_task(
             TaskCreateDTO(
                 user_id=user_id,
-                assignee=rec.assignee,
+                assignee=target_assignee,
                 title=rec.title,
                 notes=f"Accepted recommendation ({rec.source_kind}): {rec.rationale}",
-                instruction=rec.proposed_instruction,
+                instruction=effective_instruction,
                 recurrence_rule=rec.proposed_recurrence_rule,
                 due_at=rec.proposed_due_at,
                 approval_policy="require_approval",
             )
         )
         await recommender.mark_accepted(rec_id, user_id, task_id=task.id)
+        if run_now and target_assignee == "vigil":
+            task = await self.run_now(task.id, user_id)
         return task
+
+    async def send_task_to_chat(self, task_id: UUID, user_id: UUID) -> dict[str, Any]:
+        """Inject a compressed provenance summary of a Vigil task run into primary chat."""
+        task = await self.get_owned_task(task_id, user_id)
+        if task is None:
+            raise NotFoundError(f"Task {task_id} not found")
+
+        run_status = task.status
+        final_output = ""
+        docs_summary: list[str] = []
+
+        if self._is_db_session_active() and task.last_run_id is not None:
+            assert self.session is not None
+            from src.schemas.runtime import ArtifactModel, MessageModel, RunModel
+
+            run_row = await self.session.get(RunModel, task.last_run_id)
+            if run_row is not None:
+                run_status = run_row.status
+
+            msg_rows = (
+                await self.session.execute(
+                    select(MessageModel)
+                    .where(
+                        MessageModel.run_id == task.last_run_id,
+                        MessageModel.role == "assistant",
+                    )
+                    .order_by(MessageModel.created_at.desc())
+                    .limit(10)
+                )
+            ).scalars().all()
+            for row in msg_rows:
+                if row.content and row.content.strip():
+                    final_output = row.content.strip()
+                    break
+
+            art_rows = (
+                await self.session.execute(
+                    select(ArtifactModel)
+                    .where(ArtifactModel.run_id == task.last_run_id)
+                    .order_by(ArtifactModel.created_at.asc())
+                )
+            ).scalars().all()
+            docs_summary = [a.path.rsplit("/", 1)[-1] for a in art_rows if a.path]
+
+        if not final_output:
+            if task.status == "in_progress":
+                final_output = "This autonomous job is currently running in isolation. Inspect live steps on the Tasks page or steer it directly."
+            else:
+                final_output = task.instruction or task.notes or "No assistant output has been produced yet."
+
+        bounded_body = final_output[:3200].rstrip()
+        if len(final_output) > 3200:
+            bounded_body += "\n[... truncated; full run journal stored separately ...]"
+
+        header = (
+            f"[TASK RUN SUMMARY | title={task.title} | task_id={task.id} | "
+            f"status={run_status}"
+            + (f" | run_id={task.last_run_id}" if task.last_run_id else "")
+            + "]"
+        )
+        lines = [header]
+        if docs_summary:
+            lines.append("Documents: " + " | ".join(docs_summary))
+        lines.append(bounded_body)
+        summary_text = "\n".join(lines)
+
+        session_id = uuid4()
+        message_id = uuid4()
+        if self._is_db_session_active():
+            assert self.session is not None
+            from src.modules.chat.service import ChatService
+            from src.schemas.runtime import MessageModel
+
+            chat_svc = ChatService(session=self.session, settings=self.settings)
+            primary = await chat_svc.get_or_create_primary_session(user_id)
+            session_id = primary.session_id
+            msg = MessageModel(
+                id=message_id,
+                run_id=task.last_run_id,
+                session_id=session_id,
+                role="assistant",
+                content=summary_text,
+            )
+            self.session.add(msg)
+            await self.session.commit()
+
+        return {
+            "session_id": session_id,
+            "message_id": message_id,
+            "run_id": task.last_run_id,
+            "summary": summary_text,
+        }
 
     async def dismiss_recommendation(self, rec_id: UUID, user_id: UUID) -> Any | None:
         from src.config.exceptions import ConflictError

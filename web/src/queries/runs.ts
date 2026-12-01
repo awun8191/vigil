@@ -7,6 +7,7 @@ import type {
   Artifact,
   ContextUsageResponse,
   Run,
+  RunMessageResponse,
   RunStatus,
   RunSteerRequest,
   RunStep,
@@ -16,6 +17,7 @@ import type {
 
 export const runKey = (runId: string) => ['runs', runId] as const;
 export const runStepsKey = (runId: string) => ['runs', runId, 'steps'] as const;
+export const runMessagesKey = (runId: string) => ['runs', runId, 'messages'] as const;
 export const runArtifactsKey = (runId: string) => ['runs', runId, 'artifacts'] as const;
 export const RUN_CONFIG_KEY = ['runs', 'default-config'] as const;
 export const sessionSubagentsKey = (sessionId?: string | null) =>
@@ -402,6 +404,15 @@ export function useRunSteps(runId: string | null, sinceStep = 0) {
     queryKey: [...runStepsKey(runId ?? 'none'), sinceStep],
     queryFn: () => api.getRunSteps(runId as string, sinceStep),
     enabled: Boolean(runId),
+  });
+}
+
+export function useRunMessages(runId: string | null, active = false) {
+  return useQuery<RunMessageResponse[]>({
+    queryKey: runMessagesKey(runId ?? 'none'),
+    queryFn: () => api.getRunMessages(runId as string),
+    enabled: Boolean(runId),
+    refetchInterval: active ? 4_000 : false,
   });
 }
 

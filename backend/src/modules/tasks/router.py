@@ -9,10 +9,12 @@ from src.config.settings import Settings
 from src.dependencies import get_current_user, get_tasks_service
 from src.modules.auth.repository import UserDTO
 from src.modules.tasks.data import (
+    AcceptRecommendationRequest,
     RecommenderRunResponse,
     TaskCreateRequest,
     TaskRecommendationResponse,
     TaskResponse,
+    TaskSendToChatResponse,
     TaskUpdateRequest,
     TodayResponse,
 )
@@ -87,10 +89,16 @@ def build_tasks_router(settings: Settings) -> APIRouter:
     )
     async def accept_recommendation(
         rec_id: UUID,
+        payload: AcceptRecommendationRequest | None = None,
         service: TasksService = Depends(get_tasks_service),
         user: UserDTO = Depends(get_current_user),
     ) -> TaskResponse:
-        task = await service.accept_recommendation(rec_id, user.id)
+        task = await service.accept_recommendation(
+            rec_id,
+            user.id,
+            assignee_override=payload.assignee if payload else None,
+            run_now=bool(payload.run_now) if payload else False,
+        )
         if task is None:
             from src.config.exceptions import NotFoundError
 
@@ -231,5 +239,19 @@ def build_tasks_router(settings: Settings) -> APIRouter:
     ) -> TaskResponse:
         task = await service.run_now(task_id, user.id)
         return TaskResponse.model_validate(task)
+
+    @router.post(
+        "/{task_id}/send-to-chat",
+        response_model=TaskSendToChatResponse,
+        status_code=status.HTTP_200_OK,
+        summary="Add Compressed Task Run Summary to Primary Chat",
+    )
+    async def send_task_to_chat(
+        task_id: UUID,
+        service: TasksService = Depends(get_tasks_service),
+        user: UserDTO = Depends(get_current_user),
+    ) -> TaskSendToChatResponse:
+        result = await service.send_task_to_chat(task_id, user.id)
+        return TaskSendToChatResponse.model_validate(result)
 
     return router

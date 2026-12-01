@@ -829,6 +829,18 @@ export interface RecommenderRunResponse {
   recommendations: TaskRecommendation[];
 }
 
+export interface AcceptRecommendationRequest {
+  assignee?: TaskAssignee | null;
+  run_now?: boolean;
+}
+
+export interface TaskSendToChatResponse {
+  session_id: string;
+  message_id: string;
+  run_id: string | null;
+  summary: string;
+}
+
 export type ErrataSeverity = 'low' | 'medium' | 'high' | 'critical';
 
 export interface ErrataEntry {

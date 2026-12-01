@@ -54,6 +54,8 @@ import type {
   TaskItem,
   TaskRecommendation,
   RecommenderRunResponse,
+  AcceptRecommendationRequest,
+  TaskSendToChatResponse,
   TaskUpdateRequest,
   ErrataEntry,
   ErrataCreateRequest,
@@ -236,9 +238,14 @@ export interface VigilApi {
   updateTask(taskId: string, body: TaskUpdateRequest, scope: string): Promise<TaskItem>;
   deleteTask(taskId: string, scope: string): Promise<void>;
   runTaskNow(taskId: string, scope: string): Promise<TaskItem>;
+  sendTaskToChat(taskId: string, scope: string): Promise<TaskSendToChatResponse>;
   listTaskRecommendations(params?: { status?: 'pending' | 'accepted' | 'dismissed' }): Promise<TaskRecommendation[]>;
   runTaskRecommender(force?: boolean): Promise<RecommenderRunResponse>;
-  acceptTaskRecommendation(recId: string, scope: string): Promise<TaskItem>;
+  acceptTaskRecommendation(
+    recId: string,
+    scope: string,
+    body?: AcceptRecommendationRequest,
+  ): Promise<TaskItem>;
   dismissTaskRecommendation(recId: string, scope: string): Promise<TaskRecommendation>;
 
   /* User Dissatisfaction Ledger (Errata) */

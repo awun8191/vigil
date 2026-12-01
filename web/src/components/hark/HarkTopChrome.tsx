@@ -14,6 +14,7 @@ interface Props {
   leftRailMode?: 'widgets' | 'clock' | 'collapsed';
   showRailToggle?: boolean;
   showSearch?: boolean;
+  activeBackgroundCount?: number;
 }
 
 const RAIL_LABEL: Record<'widgets' | 'clock' | 'collapsed', string> = {
@@ -50,6 +51,7 @@ export function HarkTopChrome({
   leftRailMode = 'widgets',
   showRailToggle = false,
   showSearch = true,
+  activeBackgroundCount = 0,
 }: Props) {
   const device = useSession((state) => state.device);
   const initials = initialsFor(device?.user_display_name);
@@ -104,13 +106,22 @@ export function HarkTopChrome({
                   />
                 ) : null}
                 <span
-                  className={`relative z-10 ${
+                  className={`relative z-10 inline-flex items-center gap-1.5 ${
                     active
                       ? 'text-[var(--chrome-active-ink)]'
                       : 'text-[var(--chrome-inactive)] transition-colors hover:text-[var(--text)]'
                   }`}
                 >
-                  {tab.label}
+                  <span>{tab.label}</span>
+                  {tab.id === 'tasks' && activeBackgroundCount > 0 ? (
+                    <span
+                      title={`${activeBackgroundCount} background job${activeBackgroundCount === 1 ? '' : 's'} running`}
+                      className="inline-flex items-center gap-1 text-[10.5px] font-medium"
+                    >
+                      <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--signal-amber,#d97706)]" />
+                      <span className="tabular-nums opacity-80">{activeBackgroundCount}</span>
+                    </span>
+                  ) : null}
                 </span>
               </button>
             );

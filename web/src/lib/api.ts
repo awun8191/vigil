@@ -52,6 +52,8 @@ import type {
   TaskItem,
   TaskRecommendation,
   RecommenderRunResponse,
+  AcceptRecommendationRequest,
+  TaskSendToChatResponse,
   TaskUpdateRequest,
   TodayResponse,
   ErrataEntry,
@@ -822,6 +824,13 @@ const liveApi: VigilApi = {
     });
   },
 
+  sendTaskToChat(taskId: string, scope: string) {
+    return request<TaskSendToChatResponse>(`/tasks/${taskId}/send-to-chat`, {
+      method: 'POST',
+      scope,
+    });
+  },
+
   listTaskRecommendations(params) {
     return request<TaskRecommendation[]>('/tasks/recommendations', {
       query: { status: params?.status },
@@ -835,9 +844,14 @@ const liveApi: VigilApi = {
     });
   },
 
-  acceptTaskRecommendation(recId: string, scope: string) {
+  acceptTaskRecommendation(
+    recId: string,
+    scope: string,
+    body?: AcceptRecommendationRequest,
+  ) {
     return request<TaskItem>(`/tasks/recommendations/${recId}/accept`, {
       method: 'POST',
+      body: body ?? {},
       scope,
     });
   },

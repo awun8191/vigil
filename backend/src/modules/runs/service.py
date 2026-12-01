@@ -257,11 +257,14 @@ class RunsService:
 
     async def _resolve_run_owner_id(self, run: RunDTO) -> UUID | None:
         """Resolve the owning user_id of a run, walking parent runs if nested."""
+        direct_owner = getattr(run, "user_id", None)
+        if direct_owner is not None:
+            return direct_owner
         if self.session is None:
             return None
         from sqlalchemy import select
         from src.schemas.projects import ProjectModel
-        from src.schemas.runtime import MessageModel, ThreadModel
+        from src.schemas.runtime import MessageModel, RunModel, ThreadModel
         from src.schemas.triage import CardModel
 
         current: RunDTO | None = run
@@ -270,6 +273,16 @@ class RunsService:
             if current is None or current.id in seen:
                 break
             seen.add(current.id)
+            cur_direct = getattr(current, "user_id", None)
+            if cur_direct is not None:
+                return cur_direct
+            run_owner = (
+                await self.session.execute(
+                    select(RunModel.user_id).where(RunModel.id == current.id)
+                )
+            ).scalar_one_or_none()
+            if run_owner is not None:
+                return run_owner
             if current.card_id is not None:
                 owner = (
                     await self.session.execute(

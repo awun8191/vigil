@@ -23,6 +23,7 @@ import {
   usePrimarySession,
 } from '@/queries/chat';
 import { useProjects } from '@/queries/projects';
+import { useTasks } from '@/queries/tasks';
 import { api } from '@/lib/api';
 import { useQueryClient } from '@tanstack/react-query';
 import { compareCards, timeOfDayGreeting } from '@/lib/format';
@@ -143,6 +144,16 @@ export function HarkUnifiedApp() {
 
   const primarySession = usePrimarySession();
   const projectsQuery = useProjects();
+  const tasksQuery = useTasks();
+  const activeBackgroundCount = useMemo(
+    () =>
+      (tasksQuery.data ?? []).filter(
+        (t) =>
+          t.assignee === 'vigil' &&
+          (t.status === 'in_progress' || t.status === 'awaiting_approval'),
+      ).length,
+    [tasksQuery.data],
+  );
 
   const activeSessionId =
     routeSessionId ?? primarySession.data?.session_id ?? null;
@@ -312,14 +323,7 @@ export function HarkUnifiedApp() {
 
   const streamingTrailing = showThinking ? (
     <div className="w-full min-w-0 space-y-2">
-      <ThinkingCapsule
-        active
-        steps={chat.steps}
-        paused={chat.paused}
-        onPause={() => chat.pause()}
-        onResume={() => chat.resume()}
-        onStop={() => chat.stop()}
-      />
+      <ThinkingCapsule active steps={chat.steps} />
       {liveBrowserPreview ? <LiveBrowserCard preview={liveBrowserPreview} live /> : null}
     </div>
   ) : null;
@@ -335,6 +339,7 @@ export function HarkUnifiedApp() {
         onProfileClick={() => navigate('/agent/settings')}
         leftRailMode={leftRailMode}
         showRailToggle={activeTab === 'chat'}
+        activeBackgroundCount={activeBackgroundCount}
       />
 
       {/* Panels rail is a desktop-only feature; never shown on mobile chat */}
@@ -407,7 +412,7 @@ export function HarkUnifiedApp() {
             </div>
           </div>
         ) : (
-          <TasksWorkspaceView />
+          <TasksWorkspaceView onSwitchToChat={() => setActiveTab('chat')} />
         )}
       </main>
 

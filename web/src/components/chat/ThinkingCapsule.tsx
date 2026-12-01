@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ChevronDown,
-  Sparkles,
   Terminal,
   FileText,
   FileCode2,
@@ -30,10 +29,10 @@ import { HarkEmailCard } from '@/components/hark/HarkEmailCard';
 
 interface Props {
   active: boolean;
+  paused?: boolean;
   steps?: RunStepEvent[];
   summary?: string;
   defaultOpen?: boolean;
-  paused?: boolean;
   onPause?: () => void;
   onResume?: () => void;
   onStop?: () => void;
@@ -1048,7 +1047,7 @@ function GenericToolCard({
 
 function getTimelineNodeIcon(item: TimelineItem) {
   if (item.kind === 'thought') {
-    return <Sparkles size={11} strokeWidth={1.75} className="text-[var(--text-muted)]" />;
+    return <span aria-hidden="true" className="thinking-dots"><span /><span /><span /></span>;
   }
   if (item.kind === 'approval_required') {
     return <ShieldAlert size={11} strokeWidth={1.75} className="text-[var(--text)]" />;
@@ -1182,10 +1181,10 @@ function renderTimelineItem(item: TimelineItem, active: boolean) {
 
 export function ThinkingCapsule({
   active,
+  paused = false,
   steps = [],
   summary,
   defaultOpen,
-  paused = false,
   onPause,
   onResume,
   onStop,
@@ -1228,10 +1227,10 @@ export function ThinkingCapsule({
 
   let displaySummary = summary;
   if (!displaySummary) {
-    if (paused) {
-      displaySummary = 'Paused by user';
-    } else if (active) {
-      if (latestItem?.kind === 'tool' && !latestItem.resultStep) {
+    if (active) {
+      if (paused) {
+        displaySummary = 'Paused by user';
+      } else if (latestItem?.kind === 'tool' && !latestItem.resultStep) {
         if (latestItem.toolName === 'bash') {
           const cmd =
             typeof latestItem.arguments.command === 'string'
@@ -1271,19 +1270,11 @@ export function ThinkingCapsule({
 
   const pillContent = (
     <>
-      {active ? (
-        <span className="thinking-dots shrink-0 text-[var(--text)]" aria-hidden="true">
-          <span />
-          <span />
-          <span />
-        </span>
-      ) : (
-        <Sparkles
-          size={12}
-          strokeWidth={1.75}
-          className="shrink-0 text-[var(--text-secondary)] transition-colors group-hover:text-[var(--text)]"
-        />
-      )}
+      <span className="thinking-dots shrink-0 text-[var(--text)]" aria-hidden="true">
+        <span />
+        <span />
+        <span />
+      </span>
 
       <span className="truncate text-[var(--text)]">{displaySummary}</span>
 
@@ -1308,64 +1299,67 @@ export function ThinkingCapsule({
   const visibleItems = showReasoningDetails ? items : approvalItems;
   const showTimeline = showReasoningDetails ? open && visibleItems.length > 0 : visibleItems.length > 0;
 
+  const showPauseControl = active && !paused && Boolean(onPause);
+  const showResumeControl = active && paused && Boolean(onResume);
+  const showStopControl = active && Boolean(onStop);
+
   return (
     <div className="my-1.5 w-full max-w-2xl min-w-0" role="status" aria-live="polite">
-      <div className="flex flex-wrap items-center gap-2">
-        {/* Clean frosted toggle / status pill */}
+      {/* Clean frosted toggle / status pill */}
+      <div className="flex flex-wrap items-center gap-1.5">
         {showReasoningDetails ? (
           <button
             type="button"
             onClick={() => setOpen((o) => !o)}
             aria-expanded={open}
-            aria-label={active ? 'Vigil is thinking' : displaySummary}
+            aria-label={active ? (paused ? 'Paused by user' : 'Vigil is thinking') : displaySummary}
             className={`${pillSurfaceClass} cursor-pointer hover:border-[var(--border-strong)] hover:text-[var(--text)]`}
           >
             {pillContent}
           </button>
         ) : (
           <div
-            aria-label={active ? 'Vigil is thinking' : displaySummary}
+            aria-label={active ? (paused ? 'Paused by user' : 'Vigil is thinking') : displaySummary}
             className={pillSurfaceClass}
           >
             {pillContent}
           </div>
         )}
 
-        {active && (onPause || onResume || onStop) ? (
-          <div className="inline-flex items-center gap-1 rounded-full border border-[var(--chrome-pill-border)] bg-[var(--chrome-pill-bg)] p-1 backdrop-blur-md">
-            {paused && onResume ? (
-              <button
-                type="button"
-                onClick={onResume}
-                aria-label="Resume run"
-                className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11.5px] font-medium text-[var(--text)] transition-colors hover:bg-[var(--panel-inset)]"
-              >
-                <Play size={11} />
-                <span>Resume</span>
-              </button>
-            ) : !paused && onPause ? (
-              <button
-                type="button"
-                onClick={onPause}
-                aria-label="Pause run"
-                className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11.5px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--panel-inset)] hover:text-[var(--text)]"
-              >
-                <Pause size={11} />
-                <span>Pause</span>
-              </button>
-            ) : null}
-            {onStop ? (
-              <button
-                type="button"
-                onClick={onStop}
-                aria-label="Stop run"
-                className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11.5px] font-medium text-[var(--signal-vermilion)] transition-colors hover:bg-[var(--tag-urgent-bg)]"
-              >
-                <Square size={10} />
-                <span>Stop</span>
-              </button>
-            ) : null}
-          </div>
+        {showPauseControl ? (
+          <button
+            type="button"
+            onClick={onPause}
+            aria-label="Pause run"
+            className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-[var(--chrome-pill-border)] bg-[var(--chrome-pill-bg)] px-2.5 py-1.5 text-[11.5px] font-medium text-[var(--text-secondary)] backdrop-blur-md transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text)]"
+          >
+            <Pause size={11} strokeWidth={2} />
+            Pause
+          </button>
+        ) : null}
+
+        {showResumeControl ? (
+          <button
+            type="button"
+            onClick={onResume}
+            aria-label="Resume run"
+            className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-[var(--chrome-pill-border)] bg-[var(--chrome-pill-bg)] px-2.5 py-1.5 text-[11.5px] font-medium text-[var(--text)] backdrop-blur-md transition-colors hover:border-[var(--border-strong)]"
+          >
+            <Play size={11} strokeWidth={2} />
+            Resume
+          </button>
+        ) : null}
+
+        {showStopControl ? (
+          <button
+            type="button"
+            onClick={onStop}
+            aria-label="Stop run"
+            className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-[var(--chrome-pill-border)] bg-[var(--chrome-pill-bg)] px-2.5 py-1.5 text-[11.5px] font-medium text-[var(--text-secondary)] backdrop-blur-md transition-colors hover:border-rose-500/40 hover:text-rose-400"
+          >
+            <Square size={10} strokeWidth={2} />
+            Stop
+          </button>
         ) : null}
       </div>
 

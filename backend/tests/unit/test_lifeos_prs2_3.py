@@ -513,10 +513,20 @@ async def test_errata_and_configurable_task_recommender(tmp_path: Path) -> None:
     assert accepted_task.approval_policy == "require_approval"
     assert len(await tasks_svc.list_tasks(user_id)) == 1
 
-    # Explicit dismiss leaves tasks empty of dismissed suggestion
-    dismissed = await tasks_svc.dismiss_recommendation(res1.recommendations[0].id, user_id)
-    assert dismissed is not None
-    assert dismissed.status == "dismissed"
+    # Accepting a 'user' suggestion with assignee_override='vigil' assigns it to Vigil
+    routed_to_vigil = await tasks_svc.accept_recommendation(
+        res1.recommendations[0].id,
+        user_id,
+        assignee_override="vigil",
+    )
+    assert routed_to_vigil is not None
+    assert routed_to_vigil.assignee == "vigil"
+    assert routed_to_vigil.instruction
+
+    # Discussing a Vigil task in Chat produces a bounded provenance summary
+    chat_summary = await tasks_svc.send_task_to_chat(routed_to_vigil.id, user_id)
+    assert "[TASK RUN SUMMARY |" in chat_summary["summary"]
+    assert routed_to_vigil.title in chat_summary["summary"]
 
     # Resolve errata marks resolved_at
     resolved = await errata.resolve_entry(e1.id, user_id)
@@ -548,4 +558,28 @@ async def test_ntfy_dispatcher_builds_concise_headers() -> None:
         NotificationPayloadDTO(target="", title="t", body="b")
     )
     assert bad.success is False
+
+
+@pytest.mark.asyncio
+async def test_isolated_vigil_task_worker_wiring() -> None:
+    """For Vigil task execution and due-task sweeping are wired in worker cleanly."""
+    from dataclasses import make_dataclass
+    from src.modules.runs.service import RunsService
+    from src.worker import (
+        EXTRA_JOB_HANDLERS,
+        handle_execute_vigil_task,
+        resolve_handler,
+        sweep_due_vigil_tasks,
+    )
+
+    assert EXTRA_JOB_HANDLERS["execute_vigil_task"] is handle_execute_vigil_task
+    assert resolve_handler("execute_vigil_task") is handle_execute_vigil_task
+    assert await sweep_due_vigil_tasks(session=None, settings=Settings()) == 0
+
+    owner_id = uuid4()
+    runs_svc = RunsService(session=None, settings=Settings())
+    StubRun = make_dataclass("StubRun", ["id", "user_id", "card_id", "project_id", "parent_run_id"])
+    stub = StubRun(id=uuid4(), user_id=owner_id, card_id=None, project_id=None, parent_run_id=None)
+    assert await runs_svc._resolve_run_owner_id(stub) == owner_id  # type: ignore[arg-type]
+
 

@@ -84,6 +84,9 @@ export function DesktopHomeView({ onCard, onCardVerb, onCreatePanel, onOpenTasks
   const navigate = useNavigate();
   const [mobileView, setMobileView] = useState<'panels' | 'usage'>('panels');
   const [menuOpen, setMenuOpen] = useState(false);
+  const [openTodayBucket, setOpenTodayBucket] = useState<'for_you' | 'for_vigil' | 'blockers' | null>(
+    null,
+  );
   const device = useSession((state) => state.device);
   const cardsQuery = useCards();
   const todayQuery = useToday();
@@ -265,35 +268,112 @@ export function DesktopHomeView({ onCard, onCardVerb, onCreatePanel, onOpenTasks
               ) : null}
             </div>
 
-            <div className="mt-4 grid gap-2.5 sm:grid-cols-3">
-              <div className="rounded-[16px] bg-[var(--panel-inset-strong)] px-4 py-3.5">
-                <span className="text-[11.5px] font-medium text-[var(--text-muted)]">
-                  For You
-                </span>
+            <div className="mt-4 grid gap-3 sm:grid-cols-3">
+              <button
+                type="button"
+                onClick={() =>
+                  setOpenTodayBucket((prev) => (prev === 'for_you' ? null : 'for_you'))
+                }
+                aria-expanded={openTodayBucket === 'for_you'}
+                className={`rounded-[18px] px-4 py-4 text-left transition-colors ${
+                  openTodayBucket === 'for_you'
+                    ? 'bg-[var(--panel-inset)] ring-1 ring-[var(--border-strong)]'
+                    : 'bg-[var(--panel-inset-strong)] hover:bg-[var(--panel-inset)]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11.5px] font-medium text-[var(--text-muted)]">
+                    For You
+                  </span>
+                  <ChevronDown
+                    size={13}
+                    className={`text-[var(--text-muted)] transition-transform ${
+                      openTodayBucket === 'for_you' ? 'rotate-180' : ''
+                    }`}
+                  />
+                </div>
                 <div className="mt-2.5 text-[24px] font-semibold leading-none tracking-[-0.02em] tabular text-[var(--text)]">
                   {todayQuery.data ? todayQuery.data.for_you.items.length : '—'}
                 </div>
-                <span className="mt-1.5 block text-[11.5px] text-[var(--text-muted)]">
+                <span className="mt-2 block text-[11.5px] text-[var(--text-muted)]">
                   {todayQuery.data?.for_you.meta?.calendar_status === 'ok'
-                    ? 'Calendar connected'
-                    : 'Calendar unconfigured'}
+                    ? 'Calendar connected · Inspect'
+                    : 'Open personal items'}
                 </span>
-              </div>
-              <div className="rounded-[16px] bg-[var(--panel-inset-strong)] px-4 py-3.5">
-                <span className="text-[11.5px] font-medium text-[var(--text-muted)]">
-                  For Vigil
-                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  setOpenTodayBucket((prev) => (prev === 'for_vigil' ? null : 'for_vigil'))
+                }
+                aria-expanded={openTodayBucket === 'for_vigil'}
+                className={`rounded-[18px] px-4 py-4 text-left transition-colors ${
+                  openTodayBucket === 'for_vigil'
+                    ? 'bg-[var(--panel-inset)] ring-1 ring-[var(--border-strong)]'
+                    : 'bg-[var(--panel-inset-strong)] hover:bg-[var(--panel-inset)]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11.5px] font-medium text-[var(--text-muted)]">
+                    For Vigil
+                  </span>
+                  <ChevronDown
+                    size={13}
+                    className={`text-[var(--text-muted)] transition-transform ${
+                      openTodayBucket === 'for_vigil' ? 'rotate-180' : ''
+                    }`}
+                  />
+                </div>
                 <div className="mt-2.5 text-[24px] font-semibold leading-none tracking-[-0.02em] tabular text-[var(--text)]">
                   {todayQuery.data ? todayQuery.data.for_vigil.items.length : '—'}
                 </div>
-                <span className="mt-1.5 block text-[11.5px] text-[var(--text-muted)]">
-                  Scheduled jobs
-                </span>
-              </div>
-              <div className="rounded-[16px] bg-[var(--panel-inset-strong)] px-4 py-3.5">
-                <span className="text-[11.5px] font-medium text-[var(--text-muted)]">
-                  Blockers
-                </span>
+                {(() => {
+                  const runningCount = (todayQuery.data?.for_vigil.items ?? []).filter(
+                    (it) => it.status === 'in_progress' || it.status === 'awaiting_approval',
+                  ).length;
+                  return (
+                    <span className="mt-2 flex items-center gap-1.5 text-[11.5px] text-[var(--text-muted)]">
+                      {runningCount > 0 ? (
+                        <>
+                          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--signal-amber,#d97706)]" />
+                          <span>{runningCount} running · Inspect</span>
+                        </>
+                      ) : (
+                        <span>
+                          {(todayQuery.data?.for_vigil.items.length ?? 0) > 0
+                            ? 'Autonomous jobs · Inspect'
+                            : 'No jobs queued'}
+                        </span>
+                      )}
+                    </span>
+                  );
+                })()}
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  setOpenTodayBucket((prev) => (prev === 'blockers' ? null : 'blockers'))
+                }
+                aria-expanded={openTodayBucket === 'blockers'}
+                className={`rounded-[18px] px-4 py-4 text-left transition-colors ${
+                  openTodayBucket === 'blockers'
+                    ? 'bg-[var(--panel-inset)] ring-1 ring-[var(--border-strong)]'
+                    : 'bg-[var(--panel-inset-strong)] hover:bg-[var(--panel-inset)]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11.5px] font-medium text-[var(--text-muted)]">
+                    Blockers
+                  </span>
+                  <ChevronDown
+                    size={13}
+                    className={`text-[var(--text-muted)] transition-transform ${
+                      openTodayBucket === 'blockers' ? 'rotate-180' : ''
+                    }`}
+                  />
+                </div>
                 <div
                   className={`mt-2.5 text-[24px] font-semibold leading-none tracking-[-0.02em] tabular ${
                     (todayQuery.data?.blockers.items.length ?? 0) > 0
@@ -303,44 +383,159 @@ export function DesktopHomeView({ onCard, onCardVerb, onCreatePanel, onOpenTasks
                 >
                   {todayQuery.data ? todayQuery.data.blockers.items.length : '—'}
                 </div>
-                <span className="mt-1.5 block text-[11.5px] text-[var(--text-muted)]">
+                <span className="mt-2 block text-[11.5px] text-[var(--text-muted)]">
                   {(todayQuery.data?.blockers.items.length ?? 0) > 0
-                    ? 'Needs attention'
+                    ? 'Needs attention · Inspect'
                     : 'All clear'}
                 </span>
-              </div>
+              </button>
             </div>
+
+            {openTodayBucket && todayQuery.data ? (
+              <div className="mt-3.5 rounded-[18px] border border-[var(--border)] bg-[var(--panel-inset-strong)] px-4 py-3.5">
+                <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] pb-2.5">
+                  <span className="text-[11.5px] font-semibold uppercase tracking-[0.06em] text-[var(--text-muted)]">
+                    {openTodayBucket === 'for_you'
+                      ? `For You · ${todayQuery.data.for_you.items.length} Open`
+                      : openTodayBucket === 'for_vigil'
+                        ? `For Vigil · ${todayQuery.data.for_vigil.items.length} Jobs`
+                        : `Blockers · ${todayQuery.data.blockers.items.length}`}
+                  </span>
+                  {onOpenTasks ? (
+                    <button
+                      type="button"
+                      onClick={onOpenTasks}
+                      className="text-[12px] font-medium text-[var(--text)] transition-opacity hover:opacity-75"
+                    >
+                      Open in Tasks →
+                    </button>
+                  ) : null}
+                </div>
+                {(todayQuery.data[openTodayBucket]?.items ?? []).length === 0 ? (
+                  <p className="py-3 text-[12.5px] text-[var(--text-muted)]">
+                    {openTodayBucket === 'for_you'
+                      ? 'No open tasks in your personal queue right now.'
+                      : openTodayBucket === 'for_vigil'
+                        ? 'No autonomous background jobs scheduled yet.'
+                        : 'No stalled approvals, failed tasks, or unhealthy pollers.'}
+                  </p>
+                ) : (
+                  <div className="scroll-soft mt-1 max-h-60 overflow-y-auto pr-1">
+                    <ul className="divide-y divide-[var(--border)]">
+                      {todayQuery.data[openTodayBucket].items.map((item, idx) => {
+                        const title = String(item.title ?? 'Untitled');
+                        const itemStatus = typeof item.status === 'string' ? item.status : null;
+                        const subtext =
+                          (typeof item.notes === 'string' && item.notes.trim()) ||
+                          (typeof item.instruction === 'string' && item.instruction.trim()) ||
+                          (typeof item.last_error === 'string' && item.last_error.trim()) ||
+                          (typeof item.recurrence_rule === 'string' && `Schedule: ${item.recurrence_rule}`) ||
+                          '';
+                        const dotBg =
+                          itemStatus === 'completed'
+                            ? 'var(--signal-emerald, #16a34a)'
+                            : itemStatus === 'failed'
+                              ? 'var(--signal-vermilion)'
+                              : itemStatus === 'in_progress' || itemStatus === 'awaiting_approval'
+                                ? 'var(--signal-amber, #d97706)'
+                                : 'var(--text-muted)';
+                        return (
+                          <li key={String(item.id ?? idx)}>
+                            <button
+                              type="button"
+                              onClick={() => onOpenTasks?.()}
+                              className="w-full py-3 text-left transition-opacity hover:opacity-80"
+                            >
+                              <div className="flex items-start justify-between gap-3">
+                                <div className="flex min-w-0 items-center gap-2">
+                                  <span
+                                    aria-hidden="true"
+                                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                                      itemStatus === 'in_progress' ? 'animate-pulse' : ''
+                                    }`}
+                                    style={{ background: dotBg }}
+                                  />
+                                  <span className="truncate text-[13px] font-medium text-[var(--text)]">
+                                    {title}
+                                  </span>
+                                </div>
+                                {itemStatus ? (
+                                  <span className="shrink-0 text-[11px] capitalize text-[var(--text-muted)]">
+                                    {itemStatus.replace(/_/g, ' ')}
+                                  </span>
+                                ) : null}
+                              </div>
+                              {subtext ? (
+                                <p className="mt-1 pl-3.5 text-[12px] leading-relaxed text-[var(--text-muted)]">
+                                  {subtext}
+                                </p>
+                              ) : null}
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            ) : null}
 
             {todayQuery.data?.recommended_move_status === 'ok' &&
             todayQuery.data.recommended_move ? (
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-[16px] border border-[var(--border)] bg-[var(--panel-inset)] px-4 py-3">
-                <div className="min-w-0 flex-1">
-                  <span className="text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[var(--text-muted)]">
-                    Recommended Move
-                  </span>
-                  <div className="mt-0.5 truncate text-[13.5px] font-medium text-[var(--text)]">
-                    {String(todayQuery.data.recommended_move.title ?? '')}
+              <div className="mt-3.5 space-y-3 rounded-[18px] border border-[var(--border)] bg-[var(--panel-inset)] px-4 py-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--text-muted)]">
+                      <span>Recommended Move</span>
+                      <span>·</span>
+                      <span>
+                        Suggested {todayQuery.data.recommended_move.assignee === 'vigil' ? 'For Vigil' : 'For You'}
+                      </span>
+                    </div>
+                    <div className="mt-1.5 text-[14px] font-medium leading-snug text-[var(--text)]">
+                      {String(todayQuery.data.recommended_move.title ?? '')}
+                    </div>
                   </div>
-                  {todayQuery.data.recommended_move.evidence_quote ? (
-                    <p className="mt-0.5 line-clamp-1 text-[11.5px] italic text-[var(--text-muted)]">
-                      &ldquo;{String(todayQuery.data.recommended_move.evidence_quote)}&rdquo;
-                    </p>
-                  ) : null}
                 </div>
+                {todayQuery.data.recommended_move.rationale ? (
+                  <p className="text-[12.5px] leading-relaxed text-[var(--text-secondary)]">
+                    {String(todayQuery.data.recommended_move.rationale)}
+                  </p>
+                ) : null}
+                {todayQuery.data.recommended_move.evidence_quote ? (
+                  <p className="line-clamp-2 text-[11.5px] italic text-[var(--text-muted)]">
+                    &ldquo;{String(todayQuery.data.recommended_move.evidence_quote)}&rdquo;
+                  </p>
+                ) : null}
                 {typeof todayQuery.data.recommended_move.id === 'string' ? (
-                  <div className="flex shrink-0 items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
                     <button
                       type="button"
                       disabled={acceptRec.isPending}
                       onClick={() =>
                         acceptRec.mutate({
                           recId: String(todayQuery.data?.recommended_move?.id),
-                          scope: `rec:accept:${Date.now()}`,
+                          scope: `rec:accept:user:${Date.now()}`,
+                          body: { assignee: 'user' },
                         })
                       }
-                      className="chrome-pill h-7 rounded-full px-3 text-[11.5px] font-medium text-[var(--text)]"
+                      className="chrome-pill h-7 rounded-full px-3.5 text-[11.5px] font-medium text-[var(--text)]"
                     >
-                      Accept
+                      Assign to You
+                    </button>
+                    <button
+                      type="button"
+                      disabled={acceptRec.isPending}
+                      onClick={() =>
+                        acceptRec.mutate({
+                          recId: String(todayQuery.data?.recommended_move?.id),
+                          scope: `rec:accept:vigil:${Date.now()}`,
+                          body: { assignee: 'vigil', run_now: false },
+                        })
+                      }
+                      className="rounded-full bg-[var(--chrome-active-bg)] px-3.5 py-1 text-[11.5px] font-medium text-[var(--chrome-active-ink)]"
+                    >
+                      Assign to Vigil
                     </button>
                     <button
                       type="button"

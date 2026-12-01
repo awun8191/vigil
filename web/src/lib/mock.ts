@@ -45,6 +45,8 @@ import type {
   TaskItem,
   TaskRecommendation,
   RecommenderRunResponse,
+  AcceptRecommendationRequest,
+  TaskSendToChatResponse,
   TaskUpdateRequest,
   TodayResponse,
   ErrataEntry,
@@ -1741,6 +1743,17 @@ export const mockApi: VigilApi = {
     return later(updated);
   },
 
+  sendTaskToChat(taskId: string): Promise<TaskSendToChatResponse> {
+    const task = mockTasks.find((t) => t.id === taskId);
+    const summary = `[TASK RUN SUMMARY | title=${task?.title ?? taskId} | status=${task?.status ?? 'completed'}]\n${task?.instruction ?? task?.notes ?? 'Task ready to discuss.'}`;
+    return later({
+      session_id: sessions[0]?.session_id ?? 's-primary',
+      message_id: `msg-${Date.now()}`,
+      run_id: task?.last_run_id ?? null,
+      summary,
+    });
+  },
+
   listTaskRecommendations(params) {
     let items = [...mockRecommendations];
     if (params?.status) items = items.filter((r) => r.status === params.status);
@@ -1759,21 +1772,22 @@ export const mockApi: VigilApi = {
     });
   },
 
-  acceptTaskRecommendation(recId: string) {
+  acceptTaskRecommendation(recId: string, _scope: string, body?: AcceptRecommendationRequest) {
     const rec = mockRecommendations.find((r) => r.id === recId);
     if (!rec) return Promise.reject(new Error(`Recommendation ${recId} not found`));
     const now = new Date().toISOString();
+    const assignee = body?.assignee ?? rec.assignee;
     const task: TaskItem = {
       id: `task-${Date.now()}`,
       user_id: 'u-1',
-      assignee: rec.assignee,
+      assignee,
       title: rec.title,
       notes: rec.rationale,
-      status: 'pending',
+      status: body?.run_now && assignee === 'vigil' ? 'in_progress' : 'pending',
       due_at: rec.proposed_due_at,
       scheduled_at: null,
       recurrence_rule: rec.proposed_recurrence_rule,
-      instruction: rec.proposed_instruction,
+      instruction: rec.proposed_instruction ?? (assignee === 'vigil' ? rec.rationale : null),
       done_criteria: null,
       approval_policy: 'require_approval',
       last_run_id: null,

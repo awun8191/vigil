@@ -91,6 +91,41 @@ export function VigilSpark({ className = '' }: { className?: string }) {
   );
 }
 
+function parseTaskRunSummary(content: string): {
+  title: string;
+  status: string;
+  runId: string | null;
+  documents: string[];
+  body: string;
+} | null {
+  if (!content.startsWith('[TASK RUN SUMMARY |')) return null;
+  const firstNewline = content.indexOf('\n');
+  const headerLine = firstNewline === -1 ? content : content.slice(0, firstNewline);
+  const rest = firstNewline === -1 ? '' : content.slice(firstNewline + 1);
+  const titleMatch = /title=([^|\]]+)/.exec(headerLine);
+  const statusMatch = /status=([^|\]]+)/.exec(headerLine);
+  const runMatch = /run_id=([^|\]]+)/.exec(headerLine);
+  let body = rest.trim();
+  let documents: string[] = [];
+  if (body.startsWith('Documents:')) {
+    const docEnd = body.indexOf('\n');
+    const docLine = docEnd === -1 ? body : body.slice(0, docEnd);
+    documents = docLine
+      .replace(/^Documents:\s*/, '')
+      .split('|')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    body = docEnd === -1 ? '' : body.slice(docEnd + 1).trim();
+  }
+  return {
+    title: (titleMatch?.[1] ?? 'Background Task').trim(),
+    status: (statusMatch?.[1] ?? 'unknown').trim(),
+    runId: runMatch?.[1]?.trim() ?? null,
+    documents,
+    body,
+  };
+}
+
 export const MessageItem = memo(function MessageItem({
   message,
   divider,
@@ -314,9 +349,53 @@ export const MessageItem = memo(function MessageItem({
               </div>
             ) : null}
 
-            <Bubble variant="assistant" className="w-fit max-w-full">
-              <MarkdownContent content={message.content} />
-            </Bubble>
+            {(() => {
+              const taskSummary = parseTaskRunSummary(message.content);
+              if (!taskSummary) {
+                return (
+                  <Bubble variant="assistant" className="w-fit max-w-full">
+                    <MarkdownContent content={message.content} />
+                  </Bubble>
+                );
+              }
+              return (
+                <div className="w-full rounded-[18px] border border-[var(--border)] bg-[var(--panel-inset-strong)] px-4 py-3.5 text-[13px] text-[var(--text)]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] pb-2">
+                    <div className="min-w-0">
+                      <span className="text-[10.5px] font-semibold uppercase tracking-[0.07em] text-[var(--text-muted)]">
+                        Task Run Summary
+                      </span>
+                      <div className="mt-0.5 text-[13.5px] font-semibold text-[var(--text)]">
+                        {taskSummary.title}
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2 text-[11px] text-[var(--text-muted)]">
+                      <span className="capitalize">{taskSummary.status.replace(/_/g, ' ')}</span>
+                      {taskSummary.runId ? (
+                        <span className="font-mono">· {taskSummary.runId.slice(0, 8)}</span>
+                      ) : null}
+                    </div>
+                  </div>
+                  {taskSummary.documents.length > 0 ? (
+                    <div className="mt-2 flex flex-wrap gap-1.5 text-[11px] text-[var(--text-muted)]">
+                      {taskSummary.documents.map((doc) => (
+                        <span
+                          key={doc}
+                          className="rounded-md border border-[var(--border)] bg-[var(--surface-solid)] px-2 py-0.5 font-mono"
+                        >
+                          {doc}
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
+                  {taskSummary.body ? (
+                    <div className="mt-2.5">
+                      <MarkdownContent content={taskSummary.body} />
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })()}
 
             {browserPreviews.length > 0 ? (
               <div className="w-full min-w-0 space-y-2 pt-1">

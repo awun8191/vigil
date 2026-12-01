@@ -472,6 +472,10 @@ class TaskRecommenderService:
                     '{"recommendations": [{"assignee": "user"|"vigil", "title": str, '
                     '"rationale": str, "evidence_quote": str, "source_kind": str, '
                     '"proposed_instruction": str|null, "proposed_recurrence_rule": str|null}]}. '
+                    "Assign 'vigil' (with a crisp actionable 'proposed_instruction') whenever Vigil "
+                    "can handle the research, drafting, inbox/calendar monitoring, planning, or "
+                    "background audit asynchronously; assign 'user' only for real-world actions "
+                    "requiring the human personally. "
                     f"Propose at most {MAX_USER_RECOMMENDATIONS} 'user' tasks and at most "
                     f"{MAX_VIGIL_RECOMMENDATIONS} 'vigil' tasks. Every 'evidence_quote' MUST be "
                     "an exact verbatim quote copied from the provided context. Never propose "

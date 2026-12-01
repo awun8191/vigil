@@ -1,7 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
+import { messagesKey, PRIMARY_SESSION_KEY } from '@/queries/chat';
 import { releaseIdempotencyKey } from '@/lib/idempotency';
 import type {
+  AcceptRecommendationRequest,
   TaskAssignee,
   TaskCreateRequest,
   TaskItem,
@@ -18,6 +20,13 @@ export function useTasks(params?: { assignee?: TaskAssignee; status?: string }) 
   return useQuery<TaskItem[]>({
     queryKey: [...TASKS_KEY, params?.assignee ?? 'all', params?.status ?? 'all'],
     queryFn: () => api.listTasks(params),
+    refetchInterval: (query) => {
+      const data = query.state.data ?? [];
+      const hasActive = data.some(
+        (t) => t.status === 'in_progress' || t.status === 'awaiting_approval',
+      );
+      return hasActive ? 2_000 : false;
+    },
   });
 }
 
@@ -88,6 +97,22 @@ export function useRunTaskNow() {
   });
 }
 
+export function useSendTaskToChat() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ taskId, scope }: { taskId: string; scope: string }) =>
+      api.sendTaskToChat(taskId, scope),
+    onSuccess: (res) => {
+      void queryClient.invalidateQueries({ queryKey: PRIMARY_SESSION_KEY });
+      void queryClient.invalidateQueries({ queryKey: messagesKey(res.session_id) });
+      void queryClient.refetchQueries({ queryKey: messagesKey(res.session_id) });
+    },
+    onSettled: (_data, _error, variables) => {
+      releaseIdempotencyKey(variables.scope);
+    },
+  });
+}
+
 export function useTaskRecommendations(status: 'pending' | 'accepted' | 'dismissed' = 'pending') {
   return useQuery<TaskRecommendation[]>({
     queryKey: [...TASK_RECS_KEY, status],
@@ -109,8 +134,15 @@ export function useRunTaskRecommender() {
 export function useAcceptTaskRecommendation() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ recId, scope }: { recId: string; scope: string }) =>
-      api.acceptTaskRecommendation(recId, scope),
+    mutationFn: ({
+      recId,
+      scope,
+      body,
+    }: {
+      recId: string;
+      scope: string;
+      body?: AcceptRecommendationRequest;
+    }) => api.acceptTaskRecommendation(recId, scope, body),
     onSettled: (_data, _error, variables) => {
       releaseIdempotencyKey(variables.scope);
       void queryClient.invalidateQueries({ queryKey: TASKS_KEY });
