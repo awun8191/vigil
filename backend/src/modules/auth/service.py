@@ -232,33 +232,22 @@ class AuthService:
         transaction, matching the store rule used everywhere in this repo.
         """
         device_name = f"supabase:{identity.sub}"
+        if not identity.email:
+            # Refuse rather than merge. Two Supabase users with no email would
+            # both land on the one local default user, so their SOUL, USER and
+            # MEMORY would collide. A deployment in supabase mode must enable
+            # an identity provider that supplies an email.
+            raise UnauthorizedError(
+                message="This sign-in method does not provide an email address",
+                code="INVALID_TOKEN",
+            )
         if self.session is None:
-            logger.warning(
-                "Supabase identity has no database session, using default user",
-                extra={"sub": identity.sub},
+            # No session means no way to key a user by email, so every identity
+            # would share the one default user. Refuse instead of merging them.
+            raise UnauthorizedError(
+                message="Supabase auth requires a database session",
+                code="INVALID_TOKEN",
             )
-            if not identity.email:
-                logger.warning(
-                    "Supabase identity has no email, falling back to default user",
-                    extra={"sub": identity.sub},
-                )
-            user = await self.get_or_create_default_user()
-            for candidate in InMemoryAuthStore.devices_by_id.values():
-                if (
-                    candidate.user_id == user.id
-                    and candidate.name == device_name
-                    and candidate.revoked_at is None
-                ):
-                    return candidate, user
-            device = await self.create_device(
-                DeviceCreateDTO(
-                    user_id=user.id,
-                    name=device_name,
-                    token_hash=hash_token(f"supabase:{identity.sub}:{secrets.token_urlsafe(16)}"),
-                    push_token=None,
-                )
-            )
-            return device, user
 
         session = self.session
         user_model: UserModel | None = None

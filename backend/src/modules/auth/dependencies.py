@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config.exceptions import UnauthorizedError
 from src.config.settings import Settings, get_settings
+from src.dependencies import get_db_session
 from src.modules.auth.repository import DeviceDTO, UserDTO
 from src.modules.auth.service import AuthService
 from src.modules.auth.supabase import SupabaseAuthVerifier
@@ -22,7 +23,7 @@ def get_auth_service(
 async def get_current_device(
     authorization: str | None = Header(None, description="Device Bearer token: 'Bearer vgt_...'"),
     settings: Settings = Depends(get_settings),
-    session: AsyncSession = None,  # type: ignore[assignment]
+    session: AsyncSession = Depends(get_db_session),
 ) -> DeviceDTO:
     """FastAPI dependency resolving and authenticating the calling client device."""
     service = AuthService(session=session, settings=settings)
@@ -45,7 +46,7 @@ async def get_current_device(
 async def get_current_user(
     device: DeviceDTO = Depends(get_current_device),
     settings: Settings = Depends(get_settings),
-    session: AsyncSession = None,  # type: ignore[assignment]
+    session: AsyncSession = Depends(get_db_session),
 ) -> UserDTO:
     """FastAPI dependency resolving the User entity owning the authenticated device."""
     service = AuthService(session=session, settings=settings)

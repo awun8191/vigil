@@ -228,17 +228,97 @@ async def test_get_current_device_supabase_branch_resolves_device(monkeypatch) -
 
 
 @pytest.mark.asyncio
-async def test_identity_without_email_falls_back_to_default_user() -> None:
-    """Phone or anonymous sign-ins (no email) map to the default user."""
+async def test_identity_without_email_is_refused() -> None:
+    """A Supabase identity with no email is refused, never merged into a shared user.
+
+    Two users without an email would both resolve to the single local default
+    user, so their curated documents would overwrite each other.
+    """
+    from src.config.exceptions import UnauthorizedError
     from src.modules.auth.service import AuthService
 
     settings = _supabase_settings()
     service = AuthService(session=None, settings=settings)
-    device, user = await service.resolve_supabase_user(
-        VerifiedIdentity(sub="phone-xyz", email=None, email_verified=False)
-    )
-    assert device.name == "supabase:phone-xyz"
-    assert device.user_id == user.id
+    with pytest.raises(UnauthorizedError):
+        await service.resolve_supabase_user(
+            VerifiedIdentity(sub="phone-xyz", email=None, email_verified=False)
+        )
+
+
+@pytest.mark.asyncio
+async def test_two_email_identities_never_share_a_user() -> None:
+    """Two different Supabase emails must land on two different local users.
+
+    Without a database session there is no way to key a user by email, so the
+    resolver refuses rather than handing every identity the one default user.
+    """
+    from src.config.exceptions import UnauthorizedError
+    from src.modules.auth.service import AuthService
+
+    settings = _supabase_settings()
+    service = AuthService(session=None, settings=settings)
+
+    with pytest.raises(UnauthorizedError):
+        await service.resolve_supabase_user(
+            VerifiedIdentity(sub="sub-a", email="a@example.test", email_verified=True)
+        )
+
+
+@pytest.mark.asyncio
+async def test_two_email_identities_get_separate_rows_on_a_real_session() -> None:
+    """With a session, distinct emails resolve to distinct users and rows."""
+    from sqlalchemy import delete, select
+
+    from src.modules.auth.service import AuthService
+    from src.schemas.identity import UserModel
+
+    engine, factory = await _open_session_factory()
+    emails = ["ctx-two-a@example.test", "ctx-two-b@example.test"]
+    try:
+        async with factory() as session:
+            await session.execute(delete(UserModel).where(UserModel.email.in_(emails)))
+            await session.commit()
+            service = AuthService(session=session, settings=_supabase_settings())
+            _, first = await service.resolve_supabase_user(
+                VerifiedIdentity(sub="sub-a", email=emails[0], email_verified=True)
+            )
+            _, second = await service.resolve_supabase_user(
+                VerifiedIdentity(sub="sub-b", email=emails[1], email_verified=True)
+            )
+            await session.commit()
+            assert first.id != second.id
+
+        async with factory() as session:
+            rows = (
+                await session.execute(
+                    select(UserModel.email).where(UserModel.email.in_(emails))
+                )
+            ).scalars().all()
+            assert sorted(rows) == sorted(emails)
+
+        async with factory() as session:
+            await session.execute(delete(UserModel).where(UserModel.email.in_(emails)))
+            await session.commit()
+    finally:
+        await engine.dispose()
+
+
+def test_request_dependency_injects_a_real_session() -> None:
+    """The route dependency must ask for a session, not default one to None.
+
+    Without this, every authenticated request reaches AuthService with
+    session=None and the Supabase path silently uses the in-memory store.
+    """
+    import inspect
+
+    from src.modules.auth.dependencies import get_current_device, get_current_user
+
+    for func in (get_current_device, get_current_user):
+        param = inspect.signature(func).parameters["session"]
+        assert param.default is not None, f"{func.__name__} defaults session to None"
+        assert hasattr(param.default, "dependency"), (
+            f"{func.__name__} does not declare Depends(get_db_session)"
+        )
 
 
 # --- Device mode unchanged -----------------------------------------------------
