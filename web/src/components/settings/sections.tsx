@@ -631,10 +631,12 @@ const CREDENTIAL_CONNECTORS = [
 function CredentialDialog({
   target,
   saved,
+  onSaved,
   onClose,
 }: {
   target: CredTarget;
   saved: { masked_value: string } | null;
+  onSaved?: () => void;
   onClose: () => void;
 }) {
   const setSecret = useSetVaultSecret();
@@ -657,7 +659,15 @@ function CredentialDialog({
     if (!trimmed) return;
     setSecret.mutate(
       { body: { key, value: trimmed }, scope: `vault:set:${key}` },
-      { onSuccess: onClose, onError: (err) => setError(userMessageOf(err)) }
+      {
+        onSuccess: () => {
+          // Notify first: the caller registers the connector while the
+          // pending preset is still set, then the dialog closes.
+          onSaved?.();
+          onClose();
+        },
+        onError: (err) => setError(userMessageOf(err)),
+      }
     );
   };
 
@@ -990,6 +1000,10 @@ export function ConnectorsSection() {
   const unregisterMCP = useUnregisterMCPServer();
 
   const [credTarget, setCredTarget] = useState<CredTarget | null>(null);
+  // A preset whose Connect click was interrupted to ask for its credential.
+  // The credential dialog runs onSaved after the vault write so the
+  // registration that the click intended can finish instead of being dropped.
+  const [pendingPreset, setPendingPreset] = useState<MCPGalleryPreset | null>(null);
   // Local state for custom studio
   const [studioOpen, setStudioOpen] = useState(false);
   const [customName, setCustomName] = useState('');
@@ -1214,18 +1228,22 @@ export function ConnectorsSection() {
                   <button
                     type="button"
                     disabled={registerMCP.isPending || isRegistered}
-                    onClick={() =>
-                      !keyConfigured && preset.requiredKey
-                        ? setCredTarget({ name: preset.name, keyName: preset.requiredKey })
-                        : registerMCP.mutate({
-                            body: {
-                              name: preset.id,
-                              transport: preset.transport,
-                              command: preset.command,
-                            },
-                            scope: `mcp:preset:${preset.id}`,
-                          })
-                    }
+                    onClick={() => {
+                      if (!keyConfigured && preset.requiredKey) {
+                        // Ask for the credential first, then register on save.
+                        setPendingPreset(preset);
+                        setCredTarget({ name: preset.name, keyName: preset.requiredKey });
+                        return;
+                      }
+                      registerMCP.mutate({
+                        body: {
+                          name: preset.id,
+                          transport: preset.transport,
+                          command: preset.command,
+                        },
+                        scope: `mcp:preset:${preset.id}`,
+                      });
+                    }}
                     className={`shrink-0 rounded-full px-3.5 py-1.5 text-[12px] font-semibold transition-all disabled:opacity-75 ${
                       isRegistered
                         ? 'bg-[var(--panel-inset-strong)] text-[var(--text-muted)]'
@@ -1467,7 +1485,25 @@ export function ConnectorsSection() {
         <CredentialDialog
           target={credTarget}
           saved={vaultSecrets.data?.find((k) => k.key_name === credTarget.keyName) ?? null}
-          onClose={() => setCredTarget(null)}
+          onSaved={() => {
+            // Finish the registration the Connect click started before it
+            // stopped to ask for the credential.
+            const preset = pendingPreset;
+            if (!preset) return;
+            setPendingPreset(null);
+            registerMCP.mutate({
+              body: {
+                name: preset.id,
+                transport: preset.transport,
+                command: preset.command,
+              },
+              scope: `mcp:preset:${preset.id}`,
+            });
+          }}
+          onClose={() => {
+            setCredTarget(null);
+            setPendingPreset(null);
+          }}
         />
       ) : null}
 
