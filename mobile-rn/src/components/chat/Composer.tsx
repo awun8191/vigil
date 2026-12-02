@@ -10,9 +10,25 @@ import { ArrowUp, Mic, Plus } from 'lucide-react-native';
 
 import type { ThemeTokens } from '@/theme/tokens';
 
-export function Composer({ colors }: { colors: ThemeTokens }) {
+export function Composer({
+  colors,
+  onSend,
+  sending = false,
+}: {
+  colors: ThemeTokens;
+  onSend?: (text: string) => void;
+  sending?: boolean;
+}) {
   const [draft, setDraft] = useState('');
   const hasText = draft.trim().length > 0;
+  const disabled = !hasText || sending;
+
+  const submit = () => {
+    const content = draft.trim();
+    if (!content || sending) return;
+    setDraft('');
+    onSend?.(content);
+  };
 
   return (
     <View
@@ -52,8 +68,8 @@ export function Composer({ colors }: { colors: ThemeTokens }) {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Send"
-          disabled={!hasText}
-          onPress={() => setDraft('')}
+          disabled={disabled}
+          onPress={submit}
           style={[
             styles.send,
             hasText

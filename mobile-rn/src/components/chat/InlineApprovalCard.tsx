@@ -16,15 +16,25 @@ export function InlineApprovalCard({
   args,
   colors,
   theme,
+  approvalId,
+  onDecide,
 }: {
   tool: string;
   args: string;
   colors: ThemeTokens;
   theme: ThemeName;
+  /** Live approval id; when set, Allow/Reject posts the decision. */
+  approvalId?: string;
+  onDecide?: (approvalId: string, decision: 'approved' | 'rejected') => void;
 }) {
   const [decision, setDecision] = useState<'pending' | 'approved' | 'rejected'>(
     'pending',
   );
+
+  const decide = (next: 'approved' | 'rejected') => {
+    if (approvalId && onDecide) onDecide(approvalId, next);
+    setDecision(next);
+  };
 
   return (
     <View
@@ -60,7 +70,7 @@ export function InlineApprovalCard({
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Allow"
-            onPress={() => setDecision('approved')}
+            onPress={() => decide('approved')}
             style={[
               styles.allow,
               { backgroundColor: chatToken(theme, 'verb-pill-bg') },
@@ -74,7 +84,7 @@ export function InlineApprovalCard({
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Reject"
-            onPress={() => setDecision('rejected')}
+            onPress={() => decide('rejected')}
             style={[
               styles.reject,
               {
