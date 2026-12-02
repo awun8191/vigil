@@ -13,7 +13,7 @@ from src.modules.auth.supabase import SupabaseAuthVerifier
 
 
 def get_auth_service(
-    session: AsyncSession,
+    session: AsyncSession = Depends(get_db_session),
     settings: Settings = Depends(get_settings),
 ) -> AuthService:
     """Dependency provider for AuthService."""

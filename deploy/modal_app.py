@@ -1,0 +1,147 @@
+"""Modal deployment for Vigil: the API web app and the job worker.
+
+Two entrypoints, one image:
+
+  vigil_api     an ASGI app that serves the FastAPI application over HTTPS
+  wake_worker   a bounded job-queue drain, scheduled once a minute
+
+The API scales to zero, so it bills nothing while no request arrives. The
+worker has no HTTP traffic of its own, so it cannot scale up from zero on a
+request; the schedule wakes it instead, and the API also pokes it right after
+it enqueues a job.
+
+There is deliberately no ``from __future__ import annotations`` in this file.
+With it, FastAPI cannot resolve a locally imported Request and treats the
+parameter as a required query field.
+
+Deploy:   modal deploy deploy/modal_app.py
+Logs:     modal app logs vigil
+"""
+import os
+
+import modal
+
+APP_NAME = os.environ.get("MODAL_APP_NAME", "vigil")
+
+# Directories are relative to this file, so the command works from any cwd.
+_REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_BACKEND = os.path.join(_REPO, "backend")
+
+api_image = (
+    modal.Image.debian_slim(python_version="3.12")
+    .apt_install("curl", "libpq5")
+    .pip_install_from_pyproject(os.path.join(_BACKEND, "pyproject.toml"))
+    # Build steps must precede add_local_*. Modal rejects a run step that
+    # follows a local file copy.
+    .workdir("/app")
+    .env({"PYTHONPATH": "/app"})
+    .add_local_dir(os.path.join(_BACKEND, "src"), remote_path="/app/src")
+    .add_local_dir(
+        os.path.join(_BACKEND, "alembic"), remote_path="/app/alembic"
+    )
+    .add_local_file(
+        os.path.join(_BACKEND, "alembic.ini"), remote_path="/app/alembic.ini"
+    )
+    .add_local_file(
+        os.path.join(_BACKEND, "pyproject.toml"), remote_path="/app/pyproject.toml"
+    )
+)
+
+app = modal.App(name=APP_NAME)
+
+
+def _secret() -> modal.Secret:
+    """Runtime settings, read from the Modal secret named vigil-env-pooler.
+
+    The database URL must use the Supavisor pooler, not the direct host.
+    Supabase's direct host publishes only an AAAA record, and Modal containers
+    have no outbound IPv6, so a direct host fails with errno 101. The pooler is
+    IPv4 only. Create the secret once with:
+
+        modal secret create vigil-env-pooler \\
+            DATABASE_URL=postgresql+asyncpg://postgres.<ref>:<pw>@aws-1-<region>.pooler.supabase.com:6543/postgres?ssl=require \\
+            APP_ENV=production SECRET_KEY=... AUTH_MODE=supabase \\
+            SUPABASE_URL=... SUPABASE_ANON_KEY=... CONTEXT_STORE=sql \\
+            SANDBOX_BACKEND=modal EMBED_WORKER=false
+    """
+    return modal.Secret.from_name("vigil-env-pooler")
+
+
+@app.function(
+    image=api_image,
+    secrets=[_secret()],
+    # A Vigil run streams for up to five minutes, and the client resumes with
+    # Last-Event-ID, so the ceiling is generous. Measured on Modal: a single
+    # SSE response stayed open for 601 seconds without drift.
+    timeout=900,
+    scaledown_window=300,
+    min_containers=0,
+)
+@modal.concurrent(max_inputs=20)
+@modal.asgi_app()
+def vigil_api():
+    from src.main import app as fastapi_app
+
+    return fastapi_app
+
+
+@app.function(image=api_image, secrets=[_secret()], timeout=120)
+def env_report() -> str:
+    """Report what the deployed container actually resolves. Prints no secret."""
+    import os
+
+    from src.config.settings import get_settings
+
+    settings = get_settings()
+    env_url = os.environ.get("DATABASE_URL", "")
+    lines = [
+        f"env.readings={len([k for k in os.environ if k.isupper()])}",
+        f"env.DATABASE_URL_host={env_url.split('@')[-1] if '@' in env_url else env_url[:40]}",
+        f"settings.DATABASE_URL_host={settings.DATABASE_URL.split('@')[-1]}",
+        f"APP_ENV={settings.APP_ENV}",
+        f"AUTH_MODE_set={getattr(settings, 'AUTH_MODE', '<missing>') == 'supabase'}",
+        f"AUTH_MODE_repr={getattr(settings, 'AUTH_MODE', '<missing>')!r}",
+        f"CONTEXT_STORE={getattr(settings, 'CONTEXT_STORE', '?')}",
+        f"SANDBOX_BACKEND={getattr(settings, 'SANDBOX_BACKEND', '?')}",
+    ]
+    return "\n".join(lines)
+
+
+@app.function(
+    image=api_image,
+    secrets=[_secret()],
+    timeout=300,
+    # One wake per minute is the safety net. A client never waits for it: the
+    # API pokes this function right after it enqueues a job.
+    schedule=modal.Period(minutes=1),
+)
+async def wake_worker() -> str:
+    """Drain the job queue for a bounded window, then stop.
+
+    The worker loop already accepts a stop signal, so the slot exits cleanly
+    instead of being killed. Environment overrides narrow the cadence for a
+    short wake.
+    """
+    import asyncio
+    import os
+
+    os.environ.setdefault("WORKER_CONCURRENCY", "2")
+    # One pass per slot: the next wake is one minute away, and the API pokes
+    # immediately on enqueue, so a tight inner poll only burns credits.
+    os.environ.setdefault("JOB_POLL_INTERVAL_SECONDS", "5")
+
+    from src.worker import run_worker
+
+    stop_event = asyncio.Event()
+
+    async def stop_after(seconds: float) -> None:
+        await asyncio.sleep(seconds)
+        stop_event.set()
+
+    drain_seconds = float(os.environ.get("WORKER_WAKE_SECONDS", "50"))
+    stopper = asyncio.create_task(stop_after(drain_seconds))
+    try:
+        await run_worker(stop_event=stop_event, install_signal_handlers=False)
+    finally:
+        stopper.cancel()
+    return "drained"

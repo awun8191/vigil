@@ -5,11 +5,12 @@ from fastapi import Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config.settings import Settings, get_settings
+from src.dependencies import get_db_session
 from src.modules.settings.service import SettingsService
 
 
 def get_settings_service(
-    session: AsyncSession,
+    session: AsyncSession = Depends(get_db_session),
     settings: Settings = Depends(get_settings),
 ) -> SettingsService:
     """Dependency provider for SettingsService."""

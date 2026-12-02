@@ -9,10 +9,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.config.settings import Settings, get_settings
 from src.modules.memory.repository import ContextStore
 from src.modules.memory.service import MemoryService
+from src.dependencies import get_db_session
 
 
 def get_memory_service(
-    session: AsyncSession,
+    session: AsyncSession = Depends(get_db_session),
     settings: Settings = Depends(get_settings),
 ) -> MemoryService:
     """Dependency provider for MemoryService."""
