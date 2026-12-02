@@ -168,3 +168,30 @@ class DeviceModel(Base):
     )
 
     user: Mapped[UserModel] = relationship("UserModel", back_populates="devices")
+
+
+class PairingCodeModel(Base):
+    """One-time pairing code exchanged for a device token.
+
+    Stored in Postgres, not in process memory: a serverless API runs several
+    containers, and a code minted in one must be visible in the next.
+    """
+
+    __tablename__ = "pairing_codes"
+
+    code: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+        server_default=func.now(),
+    )

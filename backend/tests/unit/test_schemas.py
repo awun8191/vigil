@@ -90,14 +90,15 @@ EXPECTED_TABLES = {
     "system_heartbeats",
     "errata_entries",
     "task_recommendations",
+    "pairing_codes",
 }
 
 
 def test_central_schema_exports_all_tables() -> None:
-    """Verify that all 38 tables are registered in the centralized Base metadata."""
+    """Verify that all 39 tables are registered in the centralized Base metadata."""
     registered_tables = set(Base.metadata.tables.keys())
     assert registered_tables == EXPECTED_TABLES
-    assert len(registered_tables) == 38
+    assert len(registered_tables) == 39
 
 
 def test_models_map_to_expected_table_names() -> None:
@@ -160,6 +161,8 @@ def test_primary_keys() -> None:
             assert pk_cols == ["user_id", "skill_id"]
         elif table_name == "system_heartbeats":
             assert pk_cols == ["source"]
+        elif table_name == "pairing_codes":
+            assert pk_cols == ["code"]
         else:
             assert pk_cols == ["id"]
 

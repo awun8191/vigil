@@ -10,7 +10,7 @@ from src.schemas.connectors import (
     MCPServerModel,
 )
 from src.schemas.errata import ErrataEntryModel, TaskRecommendationModel
-from src.schemas.identity import DeviceModel, UserModel
+from src.schemas.identity import DeviceModel, PairingCodeModel, UserModel
 from src.schemas.memory import ContextDocumentModel, MemoryChunkModel
 from src.schemas.projects import ProjectModel
 from src.schemas.providers import (
@@ -47,6 +47,7 @@ __all__ = [
     # identity.py
     "UserModel",
     "DeviceModel",
+    "PairingCodeModel",
     # connectors.py
     "ConnectedAccountModel",
     "ConnectorToolModel",

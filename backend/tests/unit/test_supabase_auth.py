@@ -413,3 +413,44 @@ async def test_supabase_jwt_still_reaches_the_verifier(monkeypatch: pytest.Monke
             session=None,
         )
     assert calls["n"] == 1
+
+
+# --- A pairing code must survive a container boundary ---------------------------
+
+@pytest.mark.asyncio
+async def test_pairing_code_crosses_a_session_boundary() -> None:
+    """A code stored on one session is consumed on another.
+
+    Two sessions stand in for two API containers. A module-level map passes
+    every single-process test and fails this one, which is exactly how the
+    defect reached the deployment.
+    """
+    import secrets
+    from datetime import datetime, timedelta, timezone
+
+    from src.modules.auth.repository import PairingCodeDTO
+    from src.modules.auth.service import AuthService
+    from src.modules.auth.state import DEFAULT_USER_ID
+
+    engine, factory = await _open_session_factory()
+    code = f"VIG-{secrets.token_hex(8).upper()}"
+    expires = datetime.now(timezone.utc) + timedelta(minutes=5)
+    try:
+        async with factory() as first:
+            await AuthService(session=first, settings=Settings(APP_ENV="test")).store_pairing_code(
+                PairingCodeDTO(code=code, expires_at=expires, user_id=DEFAULT_USER_ID)
+            )
+            await first.commit()
+
+        async with factory() as second:
+            service = AuthService(session=second, settings=Settings(APP_ENV="test"))
+            got = await service.validate_and_consume_pairing_code(code)
+            assert got is not None, "a code minted in another session was not visible"
+            assert got.code == code
+            await second.commit()
+
+        async with factory() as third:
+            service = AuthService(session=third, settings=Settings(APP_ENV="test"))
+            assert await service.validate_and_consume_pairing_code(code) is None
+    finally:
+        await engine.dispose()

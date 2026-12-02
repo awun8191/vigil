@@ -108,6 +108,30 @@ def env_report() -> str:
     return "\n".join(lines)
 
 
+@app.function(image=api_image, secrets=[_secret()], timeout=120)
+def mint_pairing_code() -> str:
+    """Mint a one-time pairing code for a device, like the boot banner does.
+
+    Useful when the container is already warm and no fresh banner is printed.
+    """
+    import asyncio
+
+    async def _mint() -> str:
+        from src.config.settings import get_settings
+        from src.dependencies import _get_sessionmaker
+        from src.modules.auth.service import AuthService
+
+        settings = get_settings()
+        factory = _get_sessionmaker(settings)
+        async with factory() as session:
+            service = AuthService(session=session, settings=settings)
+            code = await service.generate_startup_pairing_code()
+            await session.commit()
+            return code
+
+    return asyncio.run(_mint())
+
+
 @app.function(
     image=api_image,
     secrets=[_secret()],

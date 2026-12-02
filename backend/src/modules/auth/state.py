@@ -1,9 +1,12 @@
-"""Auth stores: durable SQL for users and devices, process-local pairing codes.
+"""Auth stores: durable SQL for users, devices and pairing codes.
 
 The service keeps its logic and the store swaps underneath it: SQL on a
 request database session, in-memory dicts in tests and the CLI harness.
-Pairing codes are ephemeral by design (a new one prints at every startup), so
-they stay in a module-level map for both stores.
+
+Pairing codes are durable in the SQL store. A serverless API runs several
+containers, and a code minted when one starts must be visible to the container
+that receives the pair request, which a module-level map cannot do. The
+in-memory store keeps them in a map because it never spans processes.
 """
 from __future__ import annotations
 
@@ -21,7 +24,7 @@ from src.modules.auth.repository import (
     PairingCodeDTO,
     UserDTO,
 )
-from src.schemas.identity import DeviceModel, UserModel
+from src.schemas.identity import DeviceModel, PairingCodeModel, UserModel
 
 DEFAULT_USER_ID = UUID("00000000-0000-0000-0000-000000000001")
 """The single local user account every device pairs against."""
@@ -214,15 +217,34 @@ class SqlAuthStore:
         return None if model is None else self._user_dto(model)
 
     async def store_pairing_code(self, pairing: PairingCodeDTO) -> None:
-        PAIRING_CODES[pairing.code] = pairing
+        self.session.add(
+            PairingCodeModel(
+                code=pairing.code,
+                user_id=pairing.user_id,
+                expires_at=pairing.expires_at,
+            )
+        )
+        await self.session.flush()
 
     async def validate_and_consume_pairing_code(self, code: str) -> PairingCodeDTO | None:
-        pairing = PAIRING_CODES.pop(code, None)
-        if not pairing:
+        result = await self.session.execute(
+            select(PairingCodeModel)
+            .where(PairingCodeModel.code == code)
+            .with_for_update()
+        )
+        model = result.scalars().first()
+        if model is None:
             return None
-        if _now() > pairing.expires_at:
+        # Read the row before deleting it, then consume it whatever the outcome
+        # so an expired code cannot be replayed.
+        dto = PairingCodeDTO(
+            code=model.code, expires_at=model.expires_at, user_id=model.user_id
+        )
+        await self.session.delete(model)
+        await self.session.flush()
+        if _now() > dto.expires_at:
             return None
-        return pairing
+        return dto
 
 
 __all__ = [
