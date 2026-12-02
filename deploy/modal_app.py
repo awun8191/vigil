@@ -46,7 +46,21 @@ def _build_tag() -> str:
 
 api_image = (
     modal.Image.debian_slim(python_version="3.12")
-    .apt_install("curl", "libpq5")
+    .apt_install(
+        "curl",
+        "libpq5",
+        # The browser tools run in this container, not in the sandbox, so the
+        # CDP driver needs a real Chromium here. Without it every driver fell
+        # through to the mock and answered with a simulated page.
+        "chromium",
+        "fonts-liberation",
+        "fonts-dejavu-core",
+        # MCP servers run as `npx` children of this process. Without Node the
+        # stdio handshake fails with "No such file or directory: 'npx'", which
+        # is how the GitHub connection appeared broken.
+        "nodejs",
+        "npm",
+    )
     .pip_install_from_pyproject(os.path.join(_BACKEND, "pyproject.toml"))
     # Build steps must precede add_local_*. Modal rejects a run step that
     # follows a local file copy.

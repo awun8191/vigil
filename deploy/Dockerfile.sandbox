@@ -19,6 +19,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     poppler-utils \
     # GitHub CLI for repository and issue commands
     gh \
+    # Headless Chromium for the browser CDP driver. Without it every browser
+    # action failed with "No Chromium/Chrome binary found on PATH".
+    chromium \
+    fonts-liberation \
+    fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
 
 # Install Node.js 22 LTS and npm from official Node image
