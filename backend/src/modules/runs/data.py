@@ -2,7 +2,7 @@
 from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class RunAttachmentItem(BaseModel):
@@ -56,6 +56,19 @@ class RunCreateRequest(BaseModel):
         default_factory=list,
         description="Optional uploaded file attachments staged in /workspace for this run.",
     )
+
+    @field_validator("card_id", "session_id", "project_id", mode="before")
+    @classmethod
+    def _blank_id_is_absent(cls, value: object) -> object:
+        """Treat a blank id as an absent id.
+
+        A client with no session yet sends ``""`` rather than omitting the
+        field, and the UUID check would then reject the whole request with
+        "invalid length: found 0". Absent and blank mean the same thing here.
+        """
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
 
 
 class AgentConfigResponse(BaseModel):

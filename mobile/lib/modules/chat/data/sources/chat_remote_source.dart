@@ -65,7 +65,9 @@ class ChatRemoteSource {
         '/runs',
         data: {
           'config_id': configId,
-          'session_id': sessionId,
+          // A new chat has no session yet; send nothing rather than an empty
+          // string, which the API rejects as a malformed UUID.
+          'session_id': ?(sessionId.isEmpty ? null : sessionId),
           'initial_prompt': initialPrompt,
           'project_id': ?projectId,
           'attachments': attachments,
