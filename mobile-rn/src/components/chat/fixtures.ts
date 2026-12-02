@@ -19,6 +19,10 @@ export interface ChatMessage {
   day?: string;
   text: string;
   time: string;
+  /** ISO timestamp the row was created; drives day dividers for live rows. */
+  createdAt?: string;
+  /** Completed-run steps rendered inside the assistant bubble. */
+  steps?: CapsuleStep[];
   attachments?: ChatAttachment[];
   /** Renders the Python CodeBlock fixture below the markdown body. */
   codeBlock?: { language: string; code: string };

@@ -2,7 +2,8 @@
  * Chat screen at phone width (390): full-width message column, assistant
  * bubbles left, user bubbles right (~65%), thinking capsule, inline approval
  * card, streaming row, jump-to-bottom button, and the composer pinned above
- * the bottom safe area. Fixture data only — TODO(api) for the live feed.
+ * the bottom safe area. Live feed via `useChatFeed` (contract endpoints);
+ * fixtures only survive as the shape-mismatch fallback inside the hook.
  */
 import { useEffect, useRef, useState } from 'react';
 import type { ComponentRef } from 'react';
@@ -11,11 +12,12 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  Text,
   View,
 } from 'react-native';
 import type { NativeScrollEvent, NativeSyntheticEvent } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ArrowDown } from 'lucide-react-native';
+import { AlertCircle, ArrowDown, X } from 'lucide-react-native';
 
 import { useTheme } from '@/theme/tokens';
 import { AssistantMessage, DayDivider, StreamingRow, UserMessage } from '@/components/chat/MessageRow';
@@ -23,12 +25,8 @@ import { ThinkingCapsule } from '@/components/chat/ThinkingCapsule';
 import { InlineApprovalCard } from '@/components/chat/InlineApprovalCard';
 import { Composer } from '@/components/chat/Composer';
 import { EmptyState } from '@/components/chat/EmptyState';
-import {
-  FIXTURE_APPROVAL,
-  FIXTURE_MESSAGES,
-  FIXTURE_STEPS,
-  FIXTURE_STREAMING_TEXT,
-} from '@/components/chat/fixtures';
+import { chatToken } from '@/components/chat/chatTokens';
+import { useChatFeed } from '@/components/chat/useChatFeed';
 
 function timeOfDayGreeting(hour: number): string {
   if (hour < 5) return 'Late night';
@@ -44,6 +42,7 @@ export default function ChatScreen() {
   const metrics = useRef({ y: 0, height: 0, content: 0 });
   const [showJump, setShowJump] = useState(false);
   const [reduceMotion, setReduceMotion] = useState(false);
+  const feed = useChatFeed();
 
   useEffect(() => {
     AccessibilityInfo.isReduceMotionEnabled().then(setReduceMotion);
@@ -72,6 +71,11 @@ export default function ChatScreen() {
     day: 'numeric',
   });
 
+  const messages = feed.messages;
+  const showEmpty =
+    !feed.loading && messages !== null && messages.length === 0 && !feed.streaming;
+  let lastDay: string | null = null;
+
   return (
     <View style={styles.root}>
       <ScrollView
@@ -87,54 +91,129 @@ export default function ChatScreen() {
           { paddingTop: 112, paddingBottom: 176 },
         ]}
       >
-        {FIXTURE_MESSAGES.length === 0 ? (
-          <EmptyState
-            colors={colors}
-            greeting={timeOfDayGreeting(now.getHours())}
-            dateLine={dateLine}
-          />
+        {showEmpty || messages === null ? (
+          messages === null && feed.loading ? null : (
+            <EmptyState
+              colors={colors}
+              greeting={timeOfDayGreeting(now.getHours())}
+              dateLine={dateLine}
+            />
+          )
         ) : (
-          FIXTURE_MESSAGES.map((message, index) => (
-            <View key={message.id}>
-              {message.day ? (
-                <DayDivider label={message.day} colors={colors} />
-              ) : null}
-              {message.role === 'user' ? (
-                <UserMessage
-                  message={message}
-                  index={index}
-                  palette={{ theme, colors }}
-                />
-              ) : (
-                <AssistantMessage
-                  message={message}
-                  index={index}
-                  palette={{ theme, colors }}
-                >
-                  {message.id === 'm4' ? (
-                    <ThinkingCapsule
-                      steps={FIXTURE_STEPS}
-                      colors={colors}
-                      summary="Synthesizing response..."
-                    />
-                  ) : null}
-                </AssistantMessage>
-              )}
-            </View>
-          ))
+          messages.map((message, index) => {
+            const showDay =
+              typeof message.day === 'string' &&
+              message.day.length > 0 &&
+              message.day !== lastDay;
+            lastDay = message.day ?? lastDay;
+            const stepCount = message.steps?.length ?? 0;
+            return (
+              <View key={message.id}>
+                {showDay && message.day ? (
+                  <DayDivider label={message.day} colors={colors} />
+                ) : null}
+                {message.role === 'user' ? (
+                  <UserMessage
+                    message={message}
+                    index={index}
+                    palette={{ theme, colors }}
+                  />
+                ) : (
+                  <AssistantMessage
+                    message={message}
+                    index={index}
+                    palette={{ theme, colors }}
+                  >
+                    {stepCount > 0 && message.steps ? (
+                      <ThinkingCapsule
+                        steps={message.steps}
+                        colors={colors}
+                        summary={`Executed ${stepCount} action${stepCount === 1 ? '' : 's'}`}
+                      />
+                    ) : null}
+                  </AssistantMessage>
+                )}
+              </View>
+            );
+          })
         )}
-        <InlineApprovalCard
-          tool={FIXTURE_APPROVAL.tool}
-          args={FIXTURE_APPROVAL.args}
-          colors={colors}
-          theme={theme}
-        />
-        <StreamingRow
-          text={FIXTURE_STREAMING_TEXT}
-          palette={{ theme, colors }}
-          reduced={reduceMotion}
-        />
+        {feed.runState?.approvals.map((approval) => (
+          <InlineApprovalCard
+            key={approval.approvalId}
+            tool={approval.tool}
+            args={approval.args}
+            colors={colors}
+            theme={theme}
+            approvalId={approval.approvalId}
+            onDecide={feed.decideApproval}
+          />
+        ))}
+        {feed.streaming && feed.capsuleSummary ? (
+          <ThinkingCapsule
+            steps={feed.runState?.steps ?? []}
+            colors={colors}
+            summary={feed.capsuleSummary}
+          />
+        ) : null}
+        {feed.streaming && feed.streamedText.length > 0 ? (
+          <StreamingRow
+            text={feed.streamedText}
+            palette={{ theme, colors }}
+            reduced={reduceMotion}
+          />
+        ) : null}
       </ScrollView>
+      {feed.error ? (
+        <View
+          accessibilityRole="alert"
+          style={[
+            styles.banner,
+            {
+              backgroundColor: chatToken(theme, 'signal-error-bg'),
+              borderColor: chatToken(theme, 'signal-error-border'),
+              bottom: insets.bottom + 88,
+            },
+          ]}
+        >
+          <AlertCircle
+            size={15}
+            strokeWidth={1.75}
+            color={chatToken(theme, 'signal-error-text')}
+          />
+          <Text
+            style={[styles.bannerText, { color: chatToken(theme, 'signal-error-text') }]}
+          >
+            {feed.error}
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Retry"
+            onPress={feed.retry}
+            style={styles.bannerRetry}
+          >
+            <Text
+              style={[
+                styles.bannerRetryText,
+                { color: chatToken(theme, 'signal-error-text') },
+              ]}
+            >
+              Retry
+            </Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss error"
+            onPress={feed.clearError}
+            style={styles.bannerDismiss}
+          >
+            <X
+              size={13}
+              strokeWidth={1.8}
+              color={chatToken(theme, 'signal-error-text')}
+            />
+          </Pressable>
+        </View>
+      ) : null}
       {showJump ? (
         <Pressable
           accessibilityRole="button"
@@ -153,7 +232,7 @@ export default function ChatScreen() {
         </Pressable>
       ) : null}
       <View style={[styles.composerDock, { bottom: insets.bottom + 16 }]}>
-        <Composer colors={colors} />
+        <Composer colors={colors} onSend={feed.send} sending={feed.busy} />
       </View>
     </View>
   );
@@ -167,6 +246,40 @@ const styles = StyleSheet.create({
     width: '100%',
     paddingHorizontal: 16,
     gap: 24,
+  },
+  banner: {
+    position: 'absolute',
+    left: 16,
+    right: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    borderWidth: 1,
+    borderRadius: 18,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+  },
+  bannerText: {
+    flex: 1,
+    fontSize: 12.5,
+    lineHeight: 18,
+  },
+  bannerRetry: {
+    borderRadius: 9999,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+  },
+  bannerRetryText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    textDecorationLine: 'underline',
+  },
+  bannerDismiss: {
+    width: 20,
+    height: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 9999,
   },
   jump: {
     position: 'absolute',
