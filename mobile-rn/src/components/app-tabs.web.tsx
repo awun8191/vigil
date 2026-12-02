@@ -1,3 +1,5 @@
+import type { ComponentProps } from 'react';
+
 import {
   Tabs,
   TabList,
@@ -33,9 +35,11 @@ export default function AppTabs() {
   );
 }
 
-export function TabButton({ children, isFocused, ...props }: TabTriggerSlotProps) {
+export function TabButton({ children, isFocused, ref, ...props }: TabTriggerSlotProps) {
+  // TabTriggerSlotProps types the ref for a View, and Pressable types it for its host element.
+  const pressableRef = ref as unknown as ComponentProps<typeof Pressable>['ref'];
   return (
-    <Pressable {...props} style={({ pressed }) => pressed && styles.pressed}>
+    <Pressable ref={pressableRef} {...props} style={({ pressed }) => pressed && styles.pressed}>
       <ThemedView
         type={isFocused ? 'backgroundSelected' : 'backgroundElement'}
         style={styles.tabButtonView}>

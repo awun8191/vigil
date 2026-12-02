@@ -6,13 +6,30 @@ from src.config.settings import Settings
 from src.dependencies import get_auth_service, get_current_device, get_current_user
 from src.modules.auth.data import (
     AuthMeResponse,
+    LoginRequest,
     PairingRequest,
     PairingResponse,
+    RefreshRequest,
     RevokeDeviceRequest,
     RevokeDeviceResponse,
+    SessionResponse,
+    SessionUser,
+    SignupResponse,
 )
 from src.modules.auth.rate_limit import pairing_limiter
 from src.modules.auth.repository import AuthRepository, DeviceDTO, UserDTO
+from src.modules.auth.supabase import SessionTokens, SupabaseAuthClient
+
+
+def _session_response(tokens: SessionTokens) -> SessionResponse:
+    """Map Supabase session tokens onto the wire shape."""
+    return SessionResponse(
+        access_token=tokens.access_token,
+        refresh_token=tokens.refresh_token,
+        expires_in=tokens.expires_in,
+        token_type=tokens.token_type,
+        user=SessionUser(id=tokens.user_id, email=tokens.email),
+    )
 
 
 def build_auth_router(settings: Settings) -> APIRouter:
@@ -40,6 +57,51 @@ def build_auth_router(settings: Settings) -> APIRouter:
         client_ip = request.client.host if request.client else "unknown"
         pairing_limiter.check(client_ip)
         return await service.pair_device(payload)  # type: ignore[attr-defined]
+
+    @router.post(
+        "/login",
+        response_model=SessionResponse,
+        status_code=status.HTTP_200_OK,
+        summary="Sign In With Email And Password",
+        description="Check an email and password against Supabase Auth and return a session.",
+    )
+    async def login(payload: LoginRequest, request: Request) -> SessionResponse:
+        client_ip = request.client.host if request.client else "unknown"
+        # The same limiter guards password guessing. Keyed apart from pairing so
+        # one budget does not starve the other.
+        pairing_limiter.check(f"login:{client_ip}")
+        client = SupabaseAuthClient(settings)
+        tokens = await client.sign_in(payload.email.strip(), payload.password)
+        return _session_response(tokens)
+
+    @router.post(
+        "/refresh",
+        response_model=SessionResponse,
+        status_code=status.HTTP_200_OK,
+        summary="Renew A Session",
+        description="Exchange a refresh token for a new access token, so a client never dies mid-session.",
+    )
+    async def refresh(payload: RefreshRequest) -> SessionResponse:
+        client = SupabaseAuthClient(settings)
+        tokens = await client.refresh(payload.refresh_token)
+        return _session_response(tokens)
+
+    @router.post(
+        "/signup",
+        response_model=SignupResponse,
+        status_code=status.HTTP_201_CREATED,
+        summary="Create An Account",
+        description="Register an email and password. Email confirmation may be required before sign-in.",
+    )
+    async def signup(payload: LoginRequest, request: Request) -> SignupResponse:
+        client_ip = request.client.host if request.client else "unknown"
+        pairing_limiter.check(f"signup:{client_ip}")
+        client = SupabaseAuthClient(settings)
+        tokens = await client.sign_up(payload.email.strip(), payload.password)
+        return SignupResponse(
+            confirmation_required=tokens is None,
+            session=_session_response(tokens) if tokens is not None else None,
+        )
 
     @router.get(
         "/me",

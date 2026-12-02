@@ -454,3 +454,99 @@ async def test_pairing_code_crosses_a_session_boundary() -> None:
             assert await service.validate_and_consume_pairing_code(code) is None
     finally:
         await engine.dispose()
+
+
+# --- Email and password sign-in ---------------------------------------------------
+
+def _token_body() -> dict:
+    return {
+        "access_token": "access-abc",
+        "refresh_token": "refresh-xyz",
+        "expires_in": 3600,
+        "token_type": "bearer",
+        "user": {"id": "user-1", "email": "ada@example.test"},
+    }
+
+
+@pytest.mark.asyncio
+async def test_sign_in_returns_a_session() -> None:
+    """A 200 from the token endpoint becomes SessionTokens."""
+    from src.modules.auth.supabase import SupabaseAuthClient
+
+    seen: dict[str, str] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["url"] = str(request.url)
+        seen["apikey"] = request.headers.get("apikey", "")
+        return httpx.Response(200, json=_token_body())
+
+    client = SupabaseAuthClient(_supabase_settings(), client=_mock_client(handler))
+    tokens = await client.sign_in("ada@example.test", "secret")
+    assert tokens.access_token == "access-abc"
+    assert tokens.refresh_token == "refresh-xyz"
+    assert tokens.expires_in == 3600
+    assert tokens.email == "ada@example.test"
+    assert "grant_type=password" in seen["url"]
+    assert seen["apikey"] == "test-anon-key"
+
+
+@pytest.mark.asyncio
+async def test_sign_in_rejects_bad_credentials() -> None:
+    """A 400 from the token endpoint raises UnauthorizedError, never a token."""
+    from src.modules.auth.supabase import SupabaseAuthClient
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(400, json={"error": "invalid_grant"})
+
+    client = SupabaseAuthClient(_supabase_settings(), client=_mock_client(handler))
+    with pytest.raises(UnauthorizedError) as caught:
+        await client.sign_in("ada@example.test", "wrong")
+    assert caught.value.code == "INVALID_CREDENTIALS"
+
+
+@pytest.mark.asyncio
+async def test_refresh_rejects_an_expired_token() -> None:
+    """A non-200 on refresh raises, so the client knows to sign in again."""
+    from src.modules.auth.supabase import SupabaseAuthClient
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(401, json={"error": "invalid_token"})
+
+    client = SupabaseAuthClient(_supabase_settings(), client=_mock_client(handler))
+    with pytest.raises(UnauthorizedError):
+        await client.refresh("stale-refresh-token")
+
+
+@pytest.mark.asyncio
+async def test_refresh_returns_a_new_session() -> None:
+    """A 200 on refresh returns fresh tokens."""
+    from src.modules.auth.supabase import SupabaseAuthClient
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=_token_body())
+
+    client = SupabaseAuthClient(_supabase_settings(), client=_mock_client(handler))
+    tokens = await client.refresh("good-refresh-token")
+    assert tokens.access_token == "access-abc"
+
+
+@pytest.mark.asyncio
+async def test_sign_up_without_a_session_means_confirm_by_email() -> None:
+    """Supabase answers 200 with no session when confirmation is required."""
+    from src.modules.auth.supabase import SupabaseAuthClient
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"id": "user-1", "email": "ada@example.test"})
+
+    client = SupabaseAuthClient(_supabase_settings(), client=_mock_client(handler))
+    assert await client.sign_up("ada@example.test", "secret") is None
+
+
+def test_sign_in_client_refuses_to_build_without_config() -> None:
+    """No Supabase URL or key means no sign-in, loudly."""
+    from src.modules.auth.supabase import SupabaseAuthClient
+
+    with pytest.raises(RuntimeError):
+        SupabaseAuthClient(_supabase_settings(SUPABASE_URL=""))
+    with pytest.raises(RuntimeError):
+        SupabaseAuthClient(_supabase_settings(SUPABASE_ANON_KEY=""))

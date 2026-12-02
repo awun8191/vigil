@@ -72,3 +72,35 @@ class RevokeDeviceResponse(BaseModel):
     device_id: UUID = Field(..., description="Revoked device UUID.")
     revoked: bool = Field(default=True, description="Indicates successful revocation.")
     revoked_at: datetime = Field(..., description="Revocation UTC timestamp.")
+
+
+class LoginRequest(BaseModel):
+    """Inbound email and password for sign-in."""
+    email: str = Field(..., min_length=3, max_length=320, description="Account email.")
+    password: str = Field(..., min_length=1, max_length=200, description="Account password.")
+
+
+class RefreshRequest(BaseModel):
+    """Inbound refresh token for renewing a session."""
+    refresh_token: str = Field(..., min_length=10, description="Refresh token from a previous session.")
+
+
+class SessionUser(BaseModel):
+    """The account behind a session."""
+    id: str | None = Field(default=None, description="Supabase user id.")
+    email: str | None = Field(default=None, description="Account email.")
+
+
+class SessionResponse(BaseModel):
+    """Outbound session, usable as a bearer token until it expires."""
+    access_token: str = Field(..., description="Bearer token for API requests.")
+    refresh_token: str = Field(..., description="Token used to renew the session.")
+    expires_in: int = Field(..., description="Seconds until the access token expires.")
+    token_type: str = Field(default="bearer", description="Token scheme.")
+    user: SessionUser = Field(..., description="Account the session belongs to.")
+
+
+class SignupResponse(BaseModel):
+    """Outbound result of a sign-up. A session is absent when confirmation is required."""
+    confirmation_required: bool = Field(..., description="True when the user must confirm by email.")
+    session: SessionResponse | None = Field(default=None, description="Session, when sign-up returned one.")

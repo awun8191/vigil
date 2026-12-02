@@ -89,3 +89,139 @@ class SupabaseAuthVerifier:
             or data.get("email_verified")
         )
         return VerifiedIdentity(sub=sub, email=email, email_verified=email_verified)
+
+
+@dataclass(frozen=True)
+class SessionTokens:
+    """A Supabase Auth session returned by sign-in, sign-up or refresh."""
+
+    access_token: str
+    refresh_token: str
+    expires_in: int
+    token_type: str
+    user_id: str | None
+    email: str | None
+
+
+class SupabaseAuthClient:
+    """Sign in, sign up and refresh against Supabase Auth.
+
+    Unlike the verifier this does not depend on AUTH_MODE: a deployment that
+    has a Supabase project can offer email and password sign-in whatever mode
+    its bearer tokens use.
+    """
+
+    def __init__(self, settings: Settings, client: httpx.AsyncClient | None = None) -> None:
+        if not settings.SUPABASE_URL.strip() or not settings.SUPABASE_ANON_KEY.strip():
+            raise RuntimeError(
+                "Email sign-in needs SUPABASE_URL and SUPABASE_ANON_KEY. Set both."
+            )
+        self._settings = settings
+        self._client = client
+
+    def _headers(self) -> dict[str, str]:
+        return {
+            "apikey": self._settings.SUPABASE_ANON_KEY,
+            "Content-Type": "application/json",
+        }
+
+    async def _request(
+        self, path: str, payload: dict[str, str], *, timeout: float = 15.0
+    ) -> httpx.Response | None:
+        url = f"{self._settings.SUPABASE_URL.rstrip('/')}{path}"
+        try:
+            if self._client is not None:
+                return await self._client.post(
+                    url, headers=self._headers(), json=payload, timeout=timeout
+                )
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                return await client.post(
+                    url, headers=self._headers(), json=payload, timeout=timeout
+                )
+        except Exception:
+            return None
+
+    @staticmethod
+    def _tokens(data: object) -> SessionTokens | None:
+        if not isinstance(data, dict):
+            return None
+        access = data.get("access_token")
+        if not access:
+            return None
+        raw_user = data.get("user")
+        user: dict = raw_user if isinstance(raw_user, dict) else {}
+        raw_id = user.get("id")
+        raw_email = user.get("email")
+        return SessionTokens(
+            access_token=str(access),
+            refresh_token=str(data.get("refresh_token") or ""),
+            expires_in=int(data.get("expires_in") or 3600),
+            token_type=str(data.get("token_type") or "bearer"),
+            user_id=str(raw_id) if raw_id else None,
+            email=str(raw_email) if raw_email else None,
+        )
+
+    async def sign_in(self, email: str, password: str) -> SessionTokens:
+        """Exchange an email and password for a session."""
+        response = await self._request(
+            "/auth/v1/token?grant_type=password",
+            {"email": email, "password": password},
+        )
+        if response is None:
+            raise UnauthorizedError(
+                message="Could not reach the sign-in service", code="INVALID_CREDENTIALS"
+            )
+        if response.status_code != 200:
+            raise UnauthorizedError(
+                message="Invalid email or password", code="INVALID_CREDENTIALS"
+            )
+        tokens = self._tokens(response.json() if response.content else None)
+        if tokens is None:
+            raise UnauthorizedError(
+                message="Invalid sign-in response", code="INVALID_CREDENTIALS"
+            )
+        return tokens
+
+    async def refresh(self, refresh_token: str) -> SessionTokens:
+        """Exchange a refresh token for a new session."""
+        response = await self._request(
+            "/auth/v1/token?grant_type=refresh_token",
+            {"refresh_token": refresh_token},
+        )
+        if response is None or response.status_code != 200:
+            raise UnauthorizedError(
+                message="Session expired, sign in again", code="INVALID_TOKEN"
+            )
+        tokens = self._tokens(response.json() if response.content else None)
+        if tokens is None:
+            raise UnauthorizedError(
+                message="Session expired, sign in again", code="INVALID_TOKEN"
+            )
+        return tokens
+
+    async def sign_up(self, email: str, password: str) -> SessionTokens | None:
+        """Create an account. Returns None when email confirmation is required."""
+        response = await self._request(
+            "/auth/v1/signup", {"email": email, "password": password}
+        )
+        if response is None:
+            raise UnauthorizedError(
+                message="Could not reach the sign-up service", code="SIGNUP_FAILED"
+            )
+        if response.status_code not in (200, 201):
+            detail = "Could not create the account"
+            try:
+                body = response.json()
+                detail = str(body.get("msg") or body.get("message") or detail)
+            except Exception:
+                pass
+            raise UnauthorizedError(message=detail, code="SIGNUP_FAILED")
+        return self._tokens(response.json() if response.content else None)
+
+
+__all__ = [
+    "SessionTokens",
+    "SupabaseAuthClient",
+    "SupabaseAuthVerifier",
+    "VerifiedIdentity",
+]
