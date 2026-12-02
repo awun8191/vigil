@@ -8,7 +8,7 @@
  * noise source is bundled in P1/P2.
  */
 import { useEffect, useMemo, useState } from 'react';
-import { AccessibilityInfo, StyleSheet, View } from 'react-native';
+import { AccessibilityInfo, Platform, StyleSheet, View } from 'react-native';
 import Animated, {
   useAnimatedStyle,
   useSharedValue,
@@ -22,6 +22,7 @@ import {
   Rect,
   vec,
 } from '@shopify/react-native-skia';
+import { initSkiaWeb } from '@/lib/skiaWeb';
 import type { ThemeTokens } from '@/theme/tokens';
 
 type Size = { w: number; h: number };
@@ -86,15 +87,35 @@ export function BackgroundCanvas({ colors }: { colors: ThemeTokens }) {
   const [size, setSize] = useState<Size>({ w: 0, h: 0 });
   const [previous, setPrevious] = useState<ThemeTokens | null>(null);
   const [reduceMotion, setReduceMotion] = useState(false);
-  const fade = useSharedValue(0);
+  const [webSkiaLoaded, setWebSkiaLoaded] = useState(Platform.OS !== 'web');
+  const fade = useSharedValue(Platform.OS === 'web' ? 1 : 0);
 
   useEffect(() => {
-    AccessibilityInfo.isReduceMotionEnabled().then(setReduceMotion);
+    AccessibilityInfo.isReduceMotionEnabled().then(setReduceMotion).catch(() => false);
+  }, []);
+
+  useEffect(() => {
+    // Web only: CanvasKit must load before any Skia Canvas mounts. When the
+    // wasm is missing the flat fallback below keeps the app on screen.
+    if (Platform.OS !== 'web') return;
+    let alive = true;
+    void initSkiaWeb().finally(() => {
+      if (alive) setWebSkiaLoaded(true);
+    });
+    return () => {
+      alive = false;
+    };
   }, []);
 
   const firstPaint = previous === null;
 
   useEffect(() => {
+    // Web: skip the cross-fade and paint the incoming theme immediately.
+    if (Platform.OS === 'web') {
+      fade.value = 1;
+      const t = setTimeout(() => setPrevious(colors), 0);
+      return () => clearTimeout(t);
+    }
     // Cross-fade the incoming theme over 0.5s (web transition time).
     fade.value = 0;
     fade.value = withTiming(1, { duration: reduceMotion ? 1 : 500 });
@@ -112,6 +133,15 @@ export function BackgroundCanvas({ colors }: { colors: ThemeTokens }) {
     [previous, colors, size],
   );
   const fadeStyle = useAnimatedStyle(() => ({ opacity: firstPaint ? 1 : fade.value }));
+
+  const canDraw =
+    Platform.OS !== 'web' ||
+    (webSkiaLoaded && (globalThis as { CanvasKit?: unknown }).CanvasKit !== undefined);
+
+  if (!canDraw) {
+    // Flat sky plate while CanvasKit loads or when the wasm is unavailable.
+    return <View style={[StyleSheet.absoluteFill, { backgroundColor: colors['bg-mid'] }]} />;
+  }
 
   return (
     <View

@@ -3,7 +3,7 @@
  * opacity 0.35 → 1 with a 2px rise at 30% (tokens.css `.thinking-dots`).
  */
 import { useEffect } from 'react';
-import { AccessibilityInfo, StyleSheet, View } from 'react-native';
+import { AccessibilityInfo, Platform, StyleSheet, View } from 'react-native';
 import Animated, {
   useAnimatedStyle,
   useSharedValue,
@@ -18,9 +18,13 @@ const LOOP_MS = 1200;
 const HALF_MS = LOOP_MS / 2;
 
 function Dot({ index, color }: { index: number; color: string }) {
-  const progress = useSharedValue(0);
+  // Web: static mid state instead of a repeating loop, so the dots are
+  // visible even if the Reanimated web runtime never runs animations.
+  const progress = useSharedValue(Platform.OS === 'web' ? 0.6 : 0);
 
   useEffect(() => {
+    // Web: keep the static mid state; schedule no repeating animation.
+    if (Platform.OS === 'web') return;
     let mounted = true;
     AccessibilityInfo.isReduceMotionEnabled().then((reduced) => {
       if (!mounted) return;
@@ -39,7 +43,7 @@ function Dot({ index, color }: { index: number; color: string }) {
           false,
         ),
       );
-    });
+    }).catch(() => false);
     return () => {
       mounted = false;
     };

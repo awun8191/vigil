@@ -4,7 +4,7 @@
  * Reduced motion is honoured via AccessibilityInfo.
  */
 import { useEffect } from 'react';
-import { AccessibilityInfo, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, Platform, StyleSheet, Text, View } from 'react-native';
 import type { ReactNode } from 'react';
 import Animated, {
   Easing,
@@ -41,10 +41,14 @@ export function HarkCard({ children }: { children: ReactNode }) {
 
 /** Entrance wrapper: opacity 0→1, translateY 12→0 over 0.4s ease-out. */
 export function Entrance({ children }: { children: ReactNode }) {
-  const opacity = useSharedValue(0);
-  const translateY = useSharedValue(12);
+  // Web: initialise to the final state so content is visible even if the
+  // Reanimated web runtime never runs an animation.
+  const opacity = useSharedValue(Platform.OS === 'web' ? 1 : 0);
+  const translateY = useSharedValue(Platform.OS === 'web' ? 0 : 12);
 
   useEffect(() => {
+    // Web: no Reanimated entrance is scheduled; final state is already set.
+    if (Platform.OS === 'web') return;
     let mounted = true;
     AccessibilityInfo.isReduceMotionEnabled().then((reduced) => {
       if (!mounted) return;
@@ -52,7 +56,7 @@ export function Entrance({ children }: { children: ReactNode }) {
       const easing = Easing.out(Easing.ease);
       opacity.value = withTiming(1, { duration, easing });
       translateY.value = withTiming(0, { duration, easing });
-    });
+    }).catch(() => false);
     return () => {
       mounted = false;
     };

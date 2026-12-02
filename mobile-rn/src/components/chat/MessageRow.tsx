@@ -5,7 +5,7 @@
  * stagger; reduced motion collapses to a 0.2s opacity fade.
  */
 import { useEffect, useState } from 'react';
-import { AccessibilityInfo, Pressable, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { BlurView } from 'expo-blur';
 import Animated, {
   Easing,
@@ -29,11 +29,15 @@ export interface RowPalette {
 }
 
 function useEntrance(index: number) {
-  const opacity = useSharedValue(0);
-  const translateY = useSharedValue(12);
+  // Web: initialise to the final state so content is visible even if the
+  // Reanimated web runtime never runs an animation.
+  const opacity = useSharedValue(Platform.OS === 'web' ? 1 : 0);
+  const translateY = useSharedValue(Platform.OS === 'web' ? 0 : 12);
   const [reduced, setReduced] = useState(false);
 
   useEffect(() => {
+    // Web: no Reanimated entrance is scheduled; final state is already set.
+    if (Platform.OS === 'web') return;
     let mounted = true;
     AccessibilityInfo.isReduceMotionEnabled().then((value) => {
       if (!mounted) return;
@@ -52,7 +56,7 @@ function useEntrance(index: number) {
           withSpring(0, { stiffness: 480, damping: 20, mass: 0.9 }),
         );
       }
-    });
+    }).catch(() => false);
     return () => {
       mounted = false;
     };
