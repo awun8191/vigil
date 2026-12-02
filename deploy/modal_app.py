@@ -103,6 +103,7 @@ def env_report() -> str:
         f"AUTH_MODE_repr={getattr(settings, 'AUTH_MODE', '<missing>')!r}",
         f"CONTEXT_STORE={getattr(settings, 'CONTEXT_STORE', '?')}",
         f"SANDBOX_BACKEND={getattr(settings, 'SANDBOX_BACKEND', '?')}",
+        f"engine_uses_statement_cache_zero={'statement_cache_size' if 'pooler.supabase.com' in settings.DATABASE_URL else 'n/a'}",
     ]
     return "\n".join(lines)
 

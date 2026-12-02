@@ -60,10 +60,19 @@ def _get_sessionmaker(settings: Settings) -> async_sessionmaker[AsyncSession]:
     except RuntimeError:
         current_loop = None
     if _sessionmaker is None or (_engine_loop is not None and current_loop is not _engine_loop):
+        # A transaction-mode pooler rebinds a client connection to a different
+        # server connection between transactions, so asyncpg's per-connection
+        # prepared statement cache collides ("prepared statement already
+        # exists"). Disable the cache whenever the URL names a pooler.
+        connect_args: dict[str, object] = {}
+        if "pooler.supabase.com" in settings.DATABASE_URL:
+            connect_args["statement_cache_size"] = 0
+            connect_args["prepared_statement_cache_size"] = 0
         _engine = create_async_engine(
             settings.DATABASE_URL,
             pool_size=settings.DATABASE_POOL_SIZE,
             max_overflow=settings.DATABASE_MAX_OVERFLOW,
+            connect_args=connect_args,
             echo=settings.DATABASE_ECHO,
         )
         _sessionmaker = async_sessionmaker(
