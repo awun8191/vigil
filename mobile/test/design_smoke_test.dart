@@ -417,6 +417,7 @@ void main() {
     final controller = ScrollController();
     addTearDown(controller.dispose);
 
+    final now = DateTime.now();
     await tester.pumpWidget(
       _canvas(
         ChatMessageList(
@@ -427,14 +428,14 @@ void main() {
               sessionId: 's',
               role: 'user',
               content: 'Hello Vigil',
-              createdAt: DateTime(2026, 12, 1, 9, 5),
+              createdAt: DateTime(now.year, now.month, now.day, 9, 5),
             ),
             MessageDto(
               id: 'm2',
               sessionId: 's',
               role: 'assistant',
               content: 'On it.',
-              createdAt: DateTime(2026, 12, 1, 9, 6),
+              createdAt: DateTime(now.year, now.month, now.day, 9, 6),
             ),
           ],
           streamedText: '',

@@ -31,7 +31,7 @@ class Env {
   /// This is always disabled in profile and release builds.
   static const bool uiPreviewMode =
       kDebugMode &&
-      bool.fromEnvironment('VIGIL_UI_PREVIEW', defaultValue: true);
+      bool.fromEnvironment('VIGIL_UI_PREVIEW', defaultValue: false);
 
   /// When true, remote sources may serve canned fixtures instead of the network.
   static const bool mockMode = bool.fromEnvironment(

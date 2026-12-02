@@ -53,6 +53,9 @@ void main() {
     await tester.tap(find.text('Pair device'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Enter the 6-character code'), findsOneWidget);
+    expect(
+      find.text('Enter the full 20-character pairing code'),
+      findsOneWidget,
+    );
   });
 }

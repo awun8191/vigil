@@ -5,19 +5,18 @@ import '../../../../../core/constants/app_constants.dart';
 import '../../../../../core/theme/kite_theme.dart';
 import '../../../../../core/theme/kite_tokens.dart';
 
-/// Formats the pairing code as the user types: `VIG-1A2B3C4D5E6F7A8B`.
+/// Accepts the generated pairing code format: `VIG-` plus 16 hex characters.
 ///
-/// The backend issues eight bytes of entropy, so the body of the code is 16
-/// hexadecimal characters, not 6. The field caps at that length and the type
-/// is sized so 20 characters fit without scrolling.
+/// The backend issues eight bytes of entropy, so the body is 16 hexadecimal
+/// characters and the full code is 20 characters.
 class PairingCodeField extends StatelessWidget {
   const PairingCodeField({super.key, required this.controller});
 
   final TextEditingController controller;
 
   static const _prefix = 'VIG-';
-  static const _bodyLength = 16;
-  static const _maxLength = _prefix.length + _bodyLength;
+  static const _bodyLength = AppConstants.pairingCodeSuffixLength;
+  static const _maxLength = AppConstants.pairingCodeLength;
 
   @override
   Widget build(BuildContext context) {
@@ -76,9 +75,13 @@ class PairingCodeField extends StatelessWidget {
       ),
       validator: (value) {
         final raw = (value ?? '').trim();
-        final digits = raw.replaceFirst(_prefix, '');
-        if (digits.length < AppConstants.pairingCodeMinLength) {
-          return 'Enter the pairing code';
+        final body = raw.startsWith(_prefix)
+            ? raw.substring(_prefix.length)
+            : '';
+        if (raw.length != _maxLength ||
+            body.length != _bodyLength ||
+            !RegExp(r'^[A-F0-9]+$').hasMatch(body)) {
+          return 'Enter the full 20-character pairing code';
         }
         return null;
       },

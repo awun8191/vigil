@@ -49,6 +49,8 @@ class AppConstants {
   // --- Validation ---
   static const int pairingCodeMinLength = 6;
   static const int pairingCodeMaxLength = 32;
+  static const int pairingCodeLength = 20;
+  static const int pairingCodeSuffixLength = 16;
   static const int promptMaxLength = 20000;
 
   // --- A2UI ---
