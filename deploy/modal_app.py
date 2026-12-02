@@ -214,27 +214,26 @@ def mint_pairing_code() -> str:
 @app.function(
     image=api_image,
     secrets=[_secret(), _llm_secret()],
-    timeout=300,
-    # Every minute, or every ten minutes when the install is idle, so a quiet
-    # system does not pay for wake-ups that find no work. The API also pokes
-    # this function right after it enqueues a job, so latency does not depend
-    # on the cadence.
-    schedule=modal.Period(minutes=int(os.environ.get("WORKER_WAKE_MINUTES", "1"))),
+    timeout=1800,
+    # Ten minutes, or every fifteen minutes when the install is idle, so a
+    # quiet system does not pay for wake-ups that find no work. The API also
+    # pokes this function the moment it enqueues a job, so a chat reply never
+    # waits for the cadence.
+    schedule=modal.Period(minutes=int(os.environ.get("WORKER_WAKE_MINUTES", "15"))),
 )
 async def wake_worker() -> str:
-    """Drain the job queue for a bounded window, then stop.
+    """Drain the job queue until it is empty, then stop.
 
-    The worker loop already accepts a stop signal, so the slot exits cleanly
-    instead of being killed. Environment overrides narrow the cadence for a
-    short wake.
+    A fixed window is wrong here. A run with a browser or a document build takes
+    longer than a short window, and stopping mid-run left the job locked until
+    the reaper released it ninety seconds later. The worker now stops when the
+    queue is empty, or at the safety ceiling.
     """
     import asyncio
     import os
 
     os.environ.setdefault("WORKER_CONCURRENCY", "2")
-    # One pass per slot: the next wake is one minute away, and the API pokes
-    # immediately on enqueue, so a tight inner poll only burns credits.
-    os.environ.setdefault("JOB_POLL_INTERVAL_SECONDS", "5")
+    os.environ.setdefault("JOB_POLL_INTERVAL_SECONDS", "2")
 
     from src.worker import run_worker
 
@@ -244,10 +243,38 @@ async def wake_worker() -> str:
         await asyncio.sleep(seconds)
         stop_event.set()
 
-    drain_seconds = float(os.environ.get("WORKER_WAKE_SECONDS", "50"))
-    stopper = asyncio.create_task(stop_after(drain_seconds))
+    async def stop_when_idle() -> None:
+        """Stop once the queue has stayed empty for a settling period."""
+        from src.config.settings import get_settings
+        from src.dependencies import get_db_session
+        from src.modules.jobs.service import JobsService
+
+        settings = get_settings()
+        idle_polls = 0
+        while not stop_event.is_set():
+            await asyncio.sleep(5)
+            try:
+                pending = 0
+                async for session in get_db_session(settings):
+                    stats = await JobsService(
+                        session=session, settings=settings
+                    ).get_queue_stats()
+                    pending = int(stats.get("pending", 0)) + int(stats.get("locked", 0))
+                    break
+            except Exception:  # noqa: BLE001
+                continue
+            idle_polls = idle_polls + 1 if pending == 0 else 0
+            if idle_polls >= 24:  # two minutes with nothing queued or running
+                stop_event.set()
+
+    ceiling = float(os.environ.get("WORKER_WAKE_SECONDS", "1800"))
+    tasks = [
+        asyncio.create_task(stop_after(ceiling)),
+        asyncio.create_task(stop_when_idle()),
+    ]
     try:
         await run_worker(stop_event=stop_event, install_signal_handlers=False)
     finally:
-        stopper.cancel()
+        for task in tasks:
+            task.cancel()
     return "drained"
