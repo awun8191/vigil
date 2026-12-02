@@ -115,7 +115,10 @@ def _llm_secret() -> modal.Secret:
     # Last-Event-ID, so the ceiling is generous. Measured on Modal: a single
     # SSE response stayed open for 601 seconds without drift.
     timeout=900,
-    scaledown_window=300,
+    # Traffic is bursty: a chat turn, then minutes of nothing. A 300-second tail
+    # kept a container warm long after the last request, and that idle time is
+    # billed. Sixty seconds still absorbs a quick follow-up message.
+    scaledown_window=60,
     min_containers=0,
 )
 @modal.concurrent(max_inputs=20)
@@ -212,9 +215,11 @@ def mint_pairing_code() -> str:
     image=api_image,
     secrets=[_secret(), _llm_secret()],
     timeout=300,
-    # One wake per minute is the safety net. A client never waits for it: the
-    # API pokes this function right after it enqueues a job.
-    schedule=modal.Period(minutes=1),
+    # Every minute, or every ten minutes when the install is idle, so a quiet
+    # system does not pay for wake-ups that find no work. The API also pokes
+    # this function right after it enqueues a job, so latency does not depend
+    # on the cadence.
+    schedule=modal.Period(minutes=int(os.environ.get("WORKER_WAKE_MINUTES", "1"))),
 )
 async def wake_worker() -> str:
     """Drain the job queue for a bounded window, then stop.
