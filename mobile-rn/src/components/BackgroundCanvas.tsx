@@ -22,6 +22,7 @@ import {
   Rect,
   vec,
 } from '@shopify/react-native-skia';
+import { LinearGradient as ExpoLinearGradient } from 'expo-linear-gradient';
 import { initSkiaWeb } from '@/lib/skiaWeb';
 import type { ThemeTokens } from '@/theme/tokens';
 
@@ -84,6 +85,32 @@ function Layers({ colors, size }: { colors: ThemeTokens; size: Size }) {
 }
 
 export function BackgroundCanvas({ colors }: { colors: ThemeTokens }) {
+  if (Platform.OS === 'web') {
+    return <WebBackground colors={colors} />;
+  }
+  return <NativeBackgroundCanvas colors={colors} />;
+}
+
+/**
+ * Web-only sky: the same four body stops as the Skia layer
+ * (`--bg-from` 0%, `--bg-mid` 36%, `--bg-to` 76%/100%). In the static web
+ * export the Skia canvas mounted but stayed transparent (pixel samples were
+ * body white at top-left, mid-left and bottom-centre), so the web target
+ * paints this gradient instead. Native keeps the Skia path below untouched.
+ */
+function WebBackground({ colors }: { colors: ThemeTokens }) {
+  return (
+    <View style={StyleSheet.absoluteFill} pointerEvents="none">
+      <ExpoLinearGradient
+        colors={[colors['bg-from'], colors['bg-mid'], colors['bg-to'], colors['bg-to']]}
+        locations={[0, 0.36, 0.76, 1]}
+        style={StyleSheet.absoluteFill}
+      />
+    </View>
+  );
+}
+
+function NativeBackgroundCanvas({ colors }: { colors: ThemeTokens }) {
   const [size, setSize] = useState<Size>({ w: 0, h: 0 });
   const [previous, setPrevious] = useState<ThemeTokens | null>(null);
   const [reduceMotion, setReduceMotion] = useState(false);

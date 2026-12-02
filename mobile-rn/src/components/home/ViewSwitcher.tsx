@@ -41,7 +41,7 @@ export function ViewSwitcher({
           size={15}
           strokeWidth={1.75}
           color={colors.text}
-          style={open ? styles.chevronOpen : undefined}
+          style={open ? styles.chevronOpen : styles.chevron}
         />
       </Pressable>
       {open ? (
@@ -86,7 +86,10 @@ export function ViewSwitcher({
 const styles = StyleSheet.create({
   root: {
     position: 'relative',
-    marginBottom: 16,
+    // Own stacking context so the open menu floats above the section cards
+    // below instead of sliding under them. Spacing is owned by the
+    // switcher row in home.tsx.
+    zIndex: 10,
   },
   trigger: {
     height: 40,
@@ -99,12 +102,23 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     overflow: 'hidden',
   },
-  blur: StyleSheet.absoluteFill,
+  blur: {
+    ...StyleSheet.absoluteFill,
+    borderRadius: 9999,
+  },
   triggerLabel: {
     fontSize: 14,
     fontWeight: '600',
   },
+  chevron: {
+    width: 15,
+    height: 15,
+    flexShrink: 0,
+  },
   chevronOpen: {
+    width: 15,
+    height: 15,
+    flexShrink: 0,
     transform: [{ rotate: '180deg' }],
   },
   menu: {

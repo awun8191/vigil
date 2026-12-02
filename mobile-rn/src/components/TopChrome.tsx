@@ -4,7 +4,7 @@
  * Values from docs/mobile-rn-ui-inventory/shell.md §3.2 and home.md §4.
  */
 import { useEffect, useState } from 'react';
-import { AccessibilityInfo, Pressable, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { usePathname, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -58,33 +58,51 @@ export function TopChrome() {
   const router = useRouter();
   const pathname = usePathname();
   const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
   const [reduceMotion, setReduceMotion] = useState(false);
 
   useEffect(() => {
     AccessibilityInfo.isReduceMotionEnabled().then(setReduceMotion);
   }, []);
 
+  // Container padding from home.md §1.2: px-4 at 390, sm:px-6 at >=640,
+  // plus the safe-area inset so the avatar never touches the screen edge.
+  // Below sm the serif brand is hidden (web: `hidden sm:inline-flex`), which
+  // frees the width the pill group and avatar need at 390.
+  const compact = width < 640;
+  const pad = compact ? 16 : 24;
+
   return (
     <View
       style={[
         styles.root,
-        { paddingTop: insets.top + 16, paddingHorizontal: 16, paddingBottom: 16 },
+        {
+          paddingTop: insets.top + (compact ? 16 : 20),
+          paddingLeft: insets.left + pad,
+          paddingRight: insets.right + pad,
+          paddingBottom: compact ? 16 : 20,
+          gap: compact ? 8 : 12,
+        },
       ]}
     >
       {/* Left: serif brand (Newsreader: `vigil` semibold, `agent` muted) */}
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Vigil, go to home"
-        onPress={() => router.replace('/home')}
-        style={styles.brand}
-      >
-        <Text style={[styles.brandVigil, { color: colors.text, fontFamily: 'Newsreader_500Medium' }]}>
-          vigil
-        </Text>
-        <Text style={[styles.brandAgent, { color: colors['text-muted'], fontFamily: 'Newsreader_400Regular' }]}>
-          agent
-        </Text>
-      </Pressable>
+      <View style={styles.side}>
+        {compact ? null : (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Vigil, go to home"
+            onPress={() => router.replace('/home')}
+            style={styles.brand}
+          >
+            <Text style={[styles.brandVigil, { color: colors.text, fontFamily: 'Newsreader_500Medium' }]}>
+              vigil
+            </Text>
+            <Text style={[styles.brandAgent, { color: colors['text-muted'], fontFamily: 'Newsreader_400Regular' }]}>
+              agent
+            </Text>
+          </Pressable>
+        )}
+      </View>
 
       {/* Center: pill group Home / Chat / Tasks */}
       <View
@@ -159,11 +177,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
+  side: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-start',
+  },
   brand: {
     flexDirection: 'row',
     alignItems: 'baseline',
     gap: 4,
-    minWidth: 72,
   },
   brandVigil: {
     fontSize: 22,
@@ -180,6 +203,7 @@ const styles = StyleSheet.create({
   pillGroup: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexShrink: 1,
     height: 44,
     borderRadius: 9999,
     borderWidth: 1,
@@ -197,11 +221,11 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
   right: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'flex-end',
     gap: 8,
-    minWidth: 72,
   },
   iconButton: {
     width: 42,

@@ -4,7 +4,7 @@
  * layer in this task — typed fixtures (marked TODO(api)) only.
  */
 import { useState } from 'react';
-import { ScrollView, StyleSheet } from 'react-native';
+import { ScrollView, StyleSheet, View } from 'react-native';
 
 import { GreetingRow } from '@/components/home/GreetingRow';
 import { PanelsGroup } from '@/components/home/PanelsGroup';
@@ -40,7 +40,11 @@ export default function HomeScreen() {
           proactivity={HOME_FIXTURES.proactivity}
         />
       </SectionEntrance>
-      <ViewSwitcher value={view} onChange={setView} />
+      {/* Mobile view switcher on its own row (home.md §1.5), above the
+          section header rows. */}
+      <View style={styles.switcherRow}>
+        <ViewSwitcher value={view} onChange={setView} />
+      </View>
       {view === 'panels' ? (
         <SectionEntrance delay={40}>
           <PanelsGroup />
@@ -62,5 +66,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: 112,
     paddingBottom: 48,
+  },
+  switcherRow: {
+    // Own row for the mobile view switcher: keeps the trigger clear of the
+    // greeting pill above and the section kicker row below.
+    marginBottom: 16,
+    zIndex: 10,
   },
 });

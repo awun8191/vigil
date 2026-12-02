@@ -4,7 +4,8 @@
  * docs/mobile-rn-ui-inventory/home.md §10. Keys mirror the CSS variable
  * names (without the leading `--`).
  */
-import { useColorScheme } from 'react-native';
+import { useEffect, useState } from 'react';
+import { Platform, useColorScheme } from 'react-native';
 
 export type ThemeName = 'dark' | 'light';
 
@@ -115,9 +116,56 @@ export const radius = {
   'r-card': 28,
 } as const;
 
+/** System scheme query behind a structural type (no DOM lib needed). */
+type SystemThemeQuery = {
+  matches: boolean;
+  addEventListener: (type: 'change', listener: (event: { matches: boolean }) => void) => void;
+  removeEventListener: (type: 'change', listener: (event: { matches: boolean }) => void) => void;
+};
+
+type MatchMediaWindow = {
+  matchMedia?: (query: string) => SystemThemeQuery;
+};
+
+function matchMediaQuery(): SystemThemeQuery | undefined {
+  const host = globalThis as { window?: MatchMediaWindow };
+  try {
+    return host.window?.matchMedia?.('(prefers-color-scheme: dark)');
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Web: read the OS scheme directly from `matchMedia` so emulated and real
+ * dark mode flip the whole app. Native keeps `useColorScheme`.
+ */
+function useWebSystemTheme(): ThemeName {
+  const [theme, setTheme] = useState<ThemeName>(() =>
+    matchMediaQuery()?.matches ? 'dark' : 'light',
+  );
+
+  useEffect(() => {
+    const query = matchMediaQuery();
+    if (!query) return;
+    const onChange = (event: { matches: boolean }) =>
+      setTheme(event.matches ? 'dark' : 'light');
+    query.addEventListener('change', onChange);
+    return () => query.removeEventListener('change', onChange);
+  }, []);
+
+  return theme;
+}
+
+function useNativeSystemTheme(): ThemeName {
+  const scheme = useColorScheme();
+  return scheme === 'light' ? 'light' : 'dark';
+}
+
 /** Reads the system colour scheme and returns the matching token set. */
 export function useTheme(): { theme: ThemeName; colors: ThemeTokens } {
-  const scheme = useColorScheme();
-  const theme: ThemeName = scheme === 'light' ? 'light' : 'dark';
+  const nativeTheme = useNativeSystemTheme();
+  const webTheme = useWebSystemTheme();
+  const theme = Platform.OS === 'web' ? webTheme : nativeTheme;
   return { theme, colors: themes[theme] };
 }
