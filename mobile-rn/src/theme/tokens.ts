@@ -4,8 +4,8 @@
  * docs/mobile-rn-ui-inventory/home.md §10. Keys mirror the CSS variable
  * names (without the leading `--`).
  */
-import { useEffect, useState } from 'react';
-import { Platform, useColorScheme } from 'react-native';
+import { useEffect, useSyncExternalStore } from 'react';
+import { Appearance, Platform } from 'react-native';
 
 export type ThemeName = 'dark' | 'light';
 
@@ -137,35 +137,67 @@ function matchMediaQuery(): SystemThemeQuery | undefined {
 }
 
 /**
- * Web: read the OS scheme directly from `matchMedia` so emulated and real
- * dark mode flip the whole app. Native keeps `useColorScheme`.
+ * System theme as one module-level store.
+ *
+ * Every consumer reads the same snapshot, so the whole app resolves the same
+ * scheme on the first render, and a matchMedia or Appearance change notifies
+ * React once instead of per-hook state that hydration can strand.
  */
-function useWebSystemTheme(): ThemeName {
-  const [theme, setTheme] = useState<ThemeName>(() =>
-    matchMediaQuery()?.matches ? 'dark' : 'light',
-  );
+type ThemeListener = () => void;
 
-  useEffect(() => {
+const themeListeners = new Set<ThemeListener>();
+
+function readSystemTheme(): ThemeName {
+  if (Platform.OS === 'web') {
     const query = matchMediaQuery();
-    if (!query) return;
-    const onChange = (event: { matches: boolean }) =>
-      setTheme(event.matches ? 'dark' : 'light');
-    query.addEventListener('change', onChange);
-    return () => query.removeEventListener('change', onChange);
-  }, []);
-
-  return theme;
+    if (query) return query.matches ? 'dark' : 'light';
+  }
+  const scheme = Appearance.getColorScheme();
+  return scheme === 'light' ? 'light' : 'dark';
 }
 
-function useNativeSystemTheme(): ThemeName {
-  const scheme = useColorScheme();
-  return scheme === 'light' ? 'light' : 'dark';
+let systemThemeSnapshot: ThemeName = readSystemTheme();
+
+function notifySystemTheme(): void {
+  const next = readSystemTheme();
+  if (next === systemThemeSnapshot) return;
+  systemThemeSnapshot = next;
+  themeListeners.forEach((listener) => listener());
+}
+
+function subscribeSystemTheme(listener: ThemeListener): () => void {
+  // Re-read on subscribe: the scheme can change between module load and mount.
+  systemThemeSnapshot = readSystemTheme();
+  themeListeners.add(listener);
+  if (Platform.OS === 'web') {
+    const query = matchMediaQuery();
+    query?.addEventListener('change', notifySystemTheme);
+    return () => {
+      themeListeners.delete(listener);
+      query?.removeEventListener('change', notifySystemTheme);
+    };
+  }
+  const subscription = Appearance.addChangeListener(() => notifySystemTheme());
+  return () => {
+    themeListeners.delete(listener);
+    subscription.remove();
+  };
 }
 
 /** Reads the system colour scheme and returns the matching token set. */
 export function useTheme(): { theme: ThemeName; colors: ThemeTokens } {
-  const nativeTheme = useNativeSystemTheme();
-  const webTheme = useWebSystemTheme();
-  const theme = Platform.OS === 'web' ? webTheme : nativeTheme;
+  const theme = useSyncExternalStore(
+    subscribeSystemTheme,
+    () => systemThemeSnapshot,
+    () => 'light' as ThemeName,
+  );
+
+  // Test marker: lets the preview verify which theme the hook resolved.
+  useEffect(() => {
+    if (Platform.OS === 'web' && typeof document !== 'undefined') {
+      document.documentElement.dataset.vigilTheme = theme;
+    }
+  }, [theme]);
+
   return { theme, colors: themes[theme] };
 }
