@@ -23,7 +23,7 @@ class Env {
   /// ```
   static const String apiBaseUrl = String.fromEnvironment(
     'VIGIL_API_BASE',
-    defaultValue: 'http://127.0.0.1:8000/api/v1',
+    defaultValue: 'https://nasirdaud2015--vigil-vigil-api.us-east.modal.run/api/v1',
   );
 
   /// Lets debug builds open the app UI without pairing a device.
