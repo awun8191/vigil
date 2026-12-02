@@ -1576,6 +1576,11 @@ class RunsService:
             job_type="execute_run",
             payload={"run_id": str(run.id), "kind": "run"},
         )
+        # A chat turn cannot wait for the schedule. Poking the worker keeps the
+        # wake cadence slow without adding latency to a reply.
+        from src.integrations.worker_wake import wake_worker_now
+
+        await wake_worker_now()
         return run
 
     async def process(
