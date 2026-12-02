@@ -76,12 +76,14 @@ export default function ChatScreen() {
   const messages = feed.messages;
   const showEmpty =
     !feed.loading && messages !== null && messages.length === 0 && !feed.streaming;
+  const approvals = feed.runState?.approvals ?? [];
   let lastDay: string | null = null;
 
   return (
     <View style={styles.root}>
       <ScrollView
         ref={scrollRef}
+        style={styles.scroll}
         onScroll={onScroll}
         scrollEventThrottle={16}
         onContentSizeChange={(_, height) => {
@@ -90,7 +92,7 @@ export default function ChatScreen() {
         }}
         contentContainerStyle={[
           styles.column,
-          { paddingTop: 112, paddingBottom: 176 },
+          { paddingTop: 112, paddingBottom: 24 },
         ]}
       >
         {messages === null && feed.loading ? (
@@ -139,17 +141,6 @@ export default function ChatScreen() {
             );
           })
         )}
-        {feed.runState?.approvals.map((approval) => (
-          <InlineApprovalCard
-            key={approval.approvalId}
-            tool={approval.tool}
-            args={approval.args}
-            colors={colors}
-            theme={theme}
-            approvalId={approval.approvalId}
-            onDecide={feed.decideApproval}
-          />
-        ))}
         {feed.streaming && feed.capsuleSummary ? (
           <ThinkingCapsule
             steps={feed.runState?.steps ?? []}
@@ -165,6 +156,27 @@ export default function ChatScreen() {
           />
         ) : null}
       </ScrollView>
+      {approvals.length > 0 ? (
+        <View testID="approval-queue" style={styles.approvalQueue}>
+          <ScrollView
+            nestedScrollEnabled
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={styles.approvalQueueContent}
+          >
+            {approvals.map((approval) => (
+              <InlineApprovalCard
+                key={approval.approvalId}
+                tool={approval.tool}
+                args={approval.args}
+                colors={colors}
+                theme={theme}
+                approvalId={approval.approvalId}
+                onDecide={feed.decideApproval}
+              />
+            ))}
+          </ScrollView>
+        </View>
+      ) : null}
       {feed.error ? (
         <View
           accessibilityRole="alert"
@@ -233,7 +245,7 @@ export default function ChatScreen() {
           <ArrowDown size={16} strokeWidth={1.8} color={colors.text} />
         </Pressable>
       ) : null}
-      <View style={[styles.composerDock, { bottom: insets.bottom + 16 }]}>
+      <View testID="composer-dock" style={[styles.composerDock, { paddingBottom: insets.bottom + 16 }]}>
         <Composer colors={colors} onSend={feed.send} sending={feed.busy} />
       </View>
     </View>
@@ -244,10 +256,22 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
   },
+  scroll: {
+    flex: 1,
+  },
   column: {
     width: '100%',
     paddingHorizontal: 16,
     gap: 24,
+  },
+  approvalQueue: {
+    flexShrink: 0,
+    maxHeight: 320,
+    marginBottom: 12,
+    paddingHorizontal: 16,
+  },
+  approvalQueueContent: {
+    paddingVertical: 2,
   },
   banner: {
     position: 'absolute',
@@ -294,8 +318,7 @@ const styles = StyleSheet.create({
     borderRadius: 9999,
   },
   composerDock: {
-    position: 'absolute',
-    left: 16,
-    right: 16,
+    paddingHorizontal: 16,
+    paddingTop: 8,
   },
 });
