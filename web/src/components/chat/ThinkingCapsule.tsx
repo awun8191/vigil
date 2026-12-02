@@ -422,7 +422,7 @@ function StepStateMark({
             <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--text-muted)] opacity-50" />
           )
         ) : !ok ? (
-          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--signal-vermilion)] px-2 py-0.5 font-mono text-[10px] font-medium text-white shadow-xs">
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--signal-vermilion)] px-2 py-0.5 font-mono text-[10px] font-medium text-[var(--on-vermilion)] shadow-xs">
             <XCircle size={11} strokeWidth={2} />
             {exitCode !== undefined && exitCode !== null ? `exit ${exitCode}` : 'failed'}
           </span>
@@ -545,7 +545,7 @@ function CommandExecutionCard({
               className="rounded p-1 text-[var(--text-muted)] opacity-0 transition-opacity hover:bg-[color-mix(in_srgb,var(--text)_8%,transparent)] hover:text-[var(--text)] group-hover:opacity-100 focus:opacity-100 sm:opacity-60"
             >
               {copied ? (
-                <Check size={11} className="text-emerald-400" />
+                <Check size={11} className="text-[var(--signal-success-text)]" />
               ) : (
                 <Copy size={11} strokeWidth={1.5} />
               )}
@@ -606,17 +606,17 @@ function CommandExecutionCard({
 
               {parsed.stderr ? (
                 <div>
-                  <div className="mb-1 text-[10px] uppercase tracking-wider text-rose-400">
+                  <div className="mb-1 text-[10px] uppercase tracking-wider text-[var(--signal-error-text)]">
                     Stderr
                   </div>
-                  <pre className="scroll-soft max-h-40 overflow-auto rounded-[7px] border border-rose-500/20 bg-rose-500/5 p-2.5 leading-relaxed text-rose-300">
+                  <pre className="scroll-soft max-h-40 overflow-auto rounded-[7px] border border-[var(--signal-error-border)] bg-[var(--signal-error-bg)] p-2.5 leading-relaxed text-[var(--signal-error-text)]">
                     {parsed.stderr}
                   </pre>
                 </div>
               ) : null}
 
               {!parsed.stdout && !parsed.stderr && outcome.errorText ? (
-                <p className="text-rose-400">{outcome.errorText}</p>
+                <p className="text-[var(--signal-error-text)]">{outcome.errorText}</p>
               ) : null}
             </div>
           </motion.div>
@@ -703,12 +703,12 @@ function FileOperationCard({
               {item.toolName === 'edit' && (oldString !== null || newString !== null) ? (
                 <div className="grid gap-1.5 font-mono text-[11px]">
                   {oldString ? (
-                    <pre className="scroll-soft max-h-36 overflow-auto rounded-[7px] border border-rose-500/20 bg-rose-500/8 p-2 text-rose-300">
+                    <pre className="scroll-soft max-h-36 overflow-auto rounded-[7px] border border-[var(--signal-error-border)] bg-[var(--signal-error-bg)] p-2 text-[var(--signal-error-text)]">
                       - {oldString}
                     </pre>
                   ) : null}
                   {newString ? (
-                    <pre className="scroll-soft max-h-36 overflow-auto rounded-[7px] border border-emerald-500/20 bg-emerald-500/8 p-2 text-emerald-300">
+                    <pre className="scroll-soft max-h-36 overflow-auto rounded-[7px] border border-[var(--signal-success-border)] bg-[var(--signal-success-bg)] p-2 text-[var(--signal-success-text)]">
                       + {newString}
                     </pre>
                   ) : null}
@@ -721,7 +721,7 @@ function FileOperationCard({
                 </pre>
               ) : null}
               {outcome.errorText ? (
-                <p className="font-mono text-[11px] text-rose-400">{outcome.errorText}</p>
+                <p className="font-mono text-[11px] text-[var(--signal-error-text)]">{outcome.errorText}</p>
               ) : null}
             </div>
           </motion.div>
@@ -850,8 +850,8 @@ function SandboxDocumentCard({
           >
             {copiedContent ? (
               <>
-                <Check size={12} className="text-emerald-400" />
-                <span className="text-emerald-400">Copied</span>
+                <Check size={12} className="text-[var(--signal-success-text)]" />
+                <span className="text-[var(--signal-success-text)]">Copied</span>
               </>
             ) : (
               <>
@@ -1355,7 +1355,7 @@ export function ThinkingCapsule({
             type="button"
             onClick={onStop}
             aria-label="Stop run"
-            className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-[var(--chrome-pill-border)] bg-[var(--chrome-pill-bg)] px-2.5 py-1.5 text-[11.5px] font-medium text-[var(--text-secondary)] backdrop-blur-md transition-colors hover:border-rose-500/40 hover:text-rose-400"
+            className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-[var(--chrome-pill-border)] bg-[var(--chrome-pill-bg)] px-2.5 py-1.5 text-[11.5px] font-medium text-[var(--text-secondary)] backdrop-blur-md transition-colors hover:border-[var(--signal-error-border)] hover:text-[var(--signal-error-text)]"
           >
             <Square size={10} strokeWidth={2} />
             Stop

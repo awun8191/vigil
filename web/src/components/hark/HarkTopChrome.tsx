@@ -118,7 +118,7 @@ export function HarkTopChrome({
                       title={`${activeBackgroundCount} background job${activeBackgroundCount === 1 ? '' : 's'} running`}
                       className="inline-flex items-center gap-1 text-[10.5px] font-medium"
                     >
-                      <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--signal-amber,#d97706)]" />
+                      <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--signal-amber)]" />
                       <span className="tabular-nums opacity-80">{activeBackgroundCount}</span>
                     </span>
                   ) : null}
@@ -150,7 +150,7 @@ export function HarkTopChrome({
             type="button"
             onClick={onProfileClick}
             aria-label="Profile and settings"
-            className="flex h-[42px] w-[42px] items-center justify-center overflow-hidden rounded-full border border-[var(--chrome-control-border)] bg-[#141517] text-[12.5px] font-semibold tracking-[0.02em] text-white shadow-[var(--shadow)] transition-transform duration-200 hover:scale-105 active:scale-95"
+            className="flex h-[42px] w-[42px] items-center justify-center overflow-hidden rounded-full border border-[var(--chrome-control-border)] bg-[var(--avatar-bg)] text-[12.5px] font-semibold tracking-[0.02em] text-[var(--avatar-fg)] shadow-[var(--shadow)] transition-transform duration-200 hover:scale-105 active:scale-95"
           >
             {initials || <UserRound size={16} strokeWidth={1.6} />}
           </button>

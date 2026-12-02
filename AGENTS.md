@@ -22,3 +22,4 @@ Whenever you add, modify, or remove any user-facing capability or agent tool in 
 - **Backend unit tests**: `cd backend && uv run pytest tests/unit/ -q`
 - **Memory & skill tests**: `cd backend && uv run pytest tests/unit/test_skill_manifest.py tests/unit/test_hermes_memory.py tests/unit/test_tools.py -q`
 - **Frontend typecheck & build**: `cd web && npm run build`
+- **Mobile analyze & test**: `cd mobile && flutter analyze && flutter test`

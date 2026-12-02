@@ -270,7 +270,7 @@ export function SettingsPage() {
       return (
         <MobileShell onClose={() => navigate('/agent')}>
           <div className="flex items-center gap-3.5 pb-6 pt-2">
-            <span className="grid h-14 w-14 shrink-0 place-items-center rounded-full bg-[#141517] text-[16px] font-semibold text-white">
+            <span className="grid h-14 w-14 shrink-0 place-items-center rounded-full bg-[var(--avatar-bg)] text-[16px] font-semibold text-[var(--avatar-fg)]">
               {initialsFor(device?.user_display_name) || <UserRound size={22} strokeWidth={1.6} />}
             </span>
             <div className="min-w-0">
@@ -322,7 +322,7 @@ export function SettingsPage() {
         {/* Left Settings Nav Rail sharing the same grouped card system */}
         <aside aria-label="Settings navigation" className="space-y-4">
           <div className="flex items-center gap-3 px-1">
-            <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-[#141517] text-[13px] font-semibold text-white">
+            <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-[var(--avatar-bg)] text-[13px] font-semibold text-[var(--avatar-fg)]">
               {initialsFor(device?.user_display_name) || <UserRound size={17} strokeWidth={1.6} />}
             </span>
             <div className="min-w-0">

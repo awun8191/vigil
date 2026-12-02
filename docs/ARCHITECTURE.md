@@ -203,7 +203,7 @@ vigil-agent/
 │       └── replay/
 ├── connectors/                          # Standalone MCP Connectors (Decoupled from Core)
 │   └── gmail/                           # Gmail MCP server (polling, history sync, search, draft, send)
-├── mobile/                              # Deferred: Flutter companion mobile application
+├── mobile/                              # Flutter companion mobile app (lib/core, lib/shared, lib/modules)
 │   └── README.md
 ├── web/                                 # Deferred: Portfolio hybrid replay demo web application
 │   └── README.md

@@ -155,7 +155,7 @@ export function DesktopHomeView({ onCard, onCardVerb, onCreatePanel, onOpenTasks
     ctxUsed !== null && ctx && ctxUsed >= ctx.compaction_threshold_tokens
       ? 'var(--signal-vermilion)'
       : ctxPct >= 55
-        ? 'var(--signal-amber, #d97706)'
+        ? 'var(--signal-amber)'
         : 'var(--text)';
 
   return (
@@ -337,7 +337,7 @@ export function DesktopHomeView({ onCard, onCardVerb, onCreatePanel, onOpenTasks
                     <span className="mt-2 flex items-center gap-1.5 text-[11.5px] text-[var(--text-muted)]">
                       {runningCount > 0 ? (
                         <>
-                          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--signal-amber,#d97706)]" />
+                          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--signal-amber)]" />
                           <span>{runningCount} running · Inspect</span>
                         </>
                       ) : (
@@ -434,11 +434,11 @@ export function DesktopHomeView({ onCard, onCardVerb, onCreatePanel, onOpenTasks
                           '';
                         const dotBg =
                           itemStatus === 'completed'
-                            ? 'var(--signal-emerald, #16a34a)'
+                            ? 'var(--signal-emerald)'
                             : itemStatus === 'failed'
                               ? 'var(--signal-vermilion)'
                               : itemStatus === 'in_progress' || itemStatus === 'awaiting_approval'
-                                ? 'var(--signal-amber, #d97706)'
+                                ? 'var(--signal-amber)'
                                 : 'var(--text-muted)';
                         return (
                           <li key={String(item.id ?? idx)}>

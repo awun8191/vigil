@@ -266,7 +266,7 @@ function isExpired(expiresAt: string | null): boolean {
 function StatusPill({ status, label }: { status: BrowserPreview['status']; label: string }) {
   if (status === 'error') {
     return (
-      <span className="flex h-7 items-center gap-1.5 rounded-full bg-[#DC2626] px-3 text-[11px] font-semibold text-white">
+      <span className="flex h-7 items-center gap-1.5 rounded-full bg-[var(--signal-vermilion)] px-3 text-[11px] font-semibold text-[var(--on-vermilion)]">
         <AlertCircle size={12} strokeWidth={2} />
         {label}
       </span>
@@ -458,7 +458,7 @@ export function LiveBrowserCard({
               className={`inline-flex h-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-4 text-[13px] font-semibold shadow-sm transition-transform active:scale-95 ${
                 takeControl
                   ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-ink)]'
-                  : 'chrome-pill text-white'
+                  : 'chrome-pill text-[var(--text)]'
               }`}
             >
               {takeControl ? <Hand size={14} /> : <Eye size={14} />}

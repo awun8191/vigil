@@ -179,11 +179,11 @@ function toneTextClass(tone: A2UITone = 'neutral'): string {
     case 'accent':
       return 'text-[var(--text)]';
     case 'positive':
-      return 'text-emerald-400';
+      return 'text-[var(--signal-success-text)]';
     case 'warning':
-      return 'text-[var(--tag-decision-text,#fcd34d)]';
+      return 'text-[var(--tag-decision-text)]';
     case 'danger':
-      return 'text-[var(--tag-urgent-text,#fca5a5)]';
+      return 'text-[var(--tag-urgent-text)]';
     default:
       return 'text-[var(--text)]';
   }
@@ -194,7 +194,7 @@ function toneBadgeClass(tone: A2UITone = 'neutral'): string {
     case 'accent':
       return 'bg-[var(--panel-inset-strong)] text-[var(--text)]';
     case 'positive':
-      return 'bg-emerald-500/12 text-emerald-300';
+      return 'bg-[var(--signal-success-bg)] text-[var(--signal-success-text)]';
     case 'warning':
       return 'bg-[var(--tag-decision-bg)] text-[var(--tag-decision-text)]';
     case 'danger':
@@ -207,11 +207,11 @@ function toneBadgeClass(tone: A2UITone = 'neutral'): string {
 function toneStrokeColor(tone: A2UITone = 'accent'): string {
   switch (tone) {
     case 'positive':
-      return '#34d399';
+      return 'var(--signal-emerald)';
     case 'warning':
-      return 'var(--tag-decision-text, #fbbf24)';
+      return 'var(--tag-decision-text)';
     case 'danger':
-      return 'var(--tag-urgent-text, #f87171)';
+      return 'var(--tag-urgent-text)';
     case 'neutral':
       return 'var(--text-muted)';
     default:

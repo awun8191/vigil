@@ -456,7 +456,7 @@ export function HarkUnifiedApp() {
                   type="button"
                   aria-label="Dismiss error"
                   onClick={() => chat.clearError()}
-                  className="flex h-5 w-5 items-center justify-center rounded-full hover:bg-black/10"
+                  className="flex h-5 w-5 items-center justify-center rounded-full hover:bg-[color-mix(in_srgb,var(--text)_10%,transparent)]"
                 >
                   <X size={13} strokeWidth={1.8} />
                 </button>

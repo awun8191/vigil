@@ -1,8 +1,10 @@
 # Vigil Web Design Specification
 
-> Implementation contract for `web/`. This document is the single source of truth for the Vigil
-> web client. It supersedes `web/design.md`, `docs/superpowers/specs/2026-11-01-web-ui-design.md`,
-> and the earlier draft of this file.
+> **Superseded.** The canonical web design system now lives at `design.md` in the repository
+> root, which is the single source of truth for `web/` and was rebuilt directly from the current
+> code (Hark shell, `tokens.css`, actual routes). Do not implement from this file — its palette,
+> typography, routes, and navigation describe an earlier generation of the UI. Kept only so the
+> specification history stays in place.
 
 Design intent: an ultra-clean, comforting, engaging surface. It rejects DevOps terminal
 aesthetics and generic assistant slop in favour of the atmospheric calm of Google DeepMind, the

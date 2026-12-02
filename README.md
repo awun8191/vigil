@@ -208,7 +208,7 @@ Wire the flag from a background caller when scheduled proactivity is ready.
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Full technical specification: schema, subsystems, roadmap |
 | [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) | Recall, throughput, memory, and sandbox measurements with commands |
 | [`docs/SPEC-REVIEW.md`](docs/SPEC-REVIEW.md) | Architecture defects with an acceptance test for each fix |
-| [`docs/design.md`](docs/design.md) | Web client design system |
+| [`design.md`](design.md) | Web client design system (single source of truth for `web/`) |
 | [`docs/TEST_INFRA.md`](docs/TEST_INFRA.md) | Test layers, fixtures, and services |
 
 ---

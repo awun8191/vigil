@@ -495,7 +495,7 @@ export function TasksWorkspaceView({ onSwitchToChat }: Props) {
                     {failed ? (
                       <AlertCircle size={13} className="shrink-0 text-[var(--signal-vermilion)]" />
                     ) : (
-                      <RefreshCw size={12} className="shrink-0 animate-spin text-[var(--signal-amber,#d97706)]" />
+                      <RefreshCw size={12} className="shrink-0 animate-spin text-[var(--signal-amber)]" />
                     )}
                     <span className="truncate font-medium text-[var(--text)]">{jobTask.title}</span>
                     <span className="shrink-0 text-[11px] text-[var(--text-muted)]">
@@ -824,11 +824,11 @@ export function TasksWorkspaceView({ onSwitchToChat }: Props) {
                           style={{
                             background:
                               task.status === 'completed'
-                                ? 'var(--signal-emerald, #16a34a)'
+                                ? 'var(--signal-emerald)'
                                 : task.status === 'failed'
                                   ? 'var(--signal-vermilion)'
                                   : isRunning
-                                    ? 'var(--signal-amber, #d97706)'
+                                    ? 'var(--signal-amber)'
                                     : 'var(--text-muted)',
                           }}
                         />
@@ -842,7 +842,7 @@ export function TasksWorkspaceView({ onSwitchToChat }: Props) {
                         onClick={() => handleTriggerOrInspectVigil(task)}
                         className={`shrink-0 rounded-full border px-3 py-1 text-[11.5px] font-medium transition-colors ${
                           isRunning
-                            ? 'border-[var(--signal-amber, #d97706)] text-[var(--text)]'
+                            ? 'border-[var(--signal-amber)] text-[var(--text)]'
                             : 'border-[var(--border-strong)] bg-[var(--surface-solid)] text-[var(--text)] hover:bg-[var(--chrome-active-bg)] hover:text-[var(--chrome-active-ink)]'
                         }`}
                       >
