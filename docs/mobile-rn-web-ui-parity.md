@@ -199,7 +199,7 @@ routes, so `Tasks` shares the shell.
 | Web screen | RN screen | Layout rule | Inventory |
 |---|---|---|---|
 | `/pair` | `pair` | Centered card, mono `VIG-` code input, exact form copy | `shell.md` 7 |
-| `/landing` | not in v1 | Marketing only, decide later | `shell.md` 6 |
+| `/landing` | out of scope | Owner decision 2026-12-02: no landing screen in the app | `shell.md` 6 |
 | `/agent` home | `home` | `max-w-[1180px]`, grid `1.28fr / 0.92fr`, gap 24 | `home.md` 1 |
 | `/agent/chat` | `chat` | Column max `760px`, inner `712px`, rail offset `324px` | `chat.md` 1 |
 | `Tasks` tab | `tasks` | Two panes at `1040px` desktop, single pane on phone | `shell.md` 4.1 |
@@ -292,9 +292,42 @@ After each screen: run the RN app on the web target, screenshot the same
 viewport as the web reference, and read both images before calling the screen
 done.
 
-## 8. Open decisions for the owner
+## 8. Decisions recorded
 
-1. Ship the `/landing` marketing screen in the app, or only inside a browser?
-2. Keep the `Tasks` tab in v1, or ship home, chat, and settings first?
-3. Re-read Kite page 00 when the free plan quota resets on Thursday at 00:00
-   UTC and resolve section 6 in favour of the design file if the owner wants.
+From the owner, 2026-12-02:
+
+1. Screens in scope for v1: **Home, Chat, Tasks, Settings**. No landing
+   screen. The `pair` screen stays, because the app needs a bearer token to
+   run at all.
+2. The **logo** is the same launcher mark as the Flutter app in `mobile/`.
+   See section 9.
+3. The React Native app is the primary build target now.
+
+## 9. Logo and app identity
+
+- Source: `mobile/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png`,
+  the Flutter launcher mark: a two-tone blue F on transparency, `#54C5F8`
+  light blue and `#0468D2` dark blue.
+- The generator lives at `/root/.hermes/cache/scratch/make_vigil_icons.py`:
+  upscale the 192px source to 1024, snap every pixel to the two logo colours,
+  then compose each icon file. Vision review confirmed crisp edges and the
+  correct mark geometry.
+- Files written under `mobile-rn/assets/images/`: `icon.png` (white ground,
+  mark at 72%), `android-icon-foreground.png` (mark at 60% inside the mask
+  safe zone), `android-icon-background.png` (white plate),
+  `android-icon-monochrome.png` (white silhouette for themed icons),
+  `favicon.png`, `splash-icon.png`.
+- `app.json`: name `Vigil`, scheme `vigil`, iOS icon set to `icon.png`,
+  adaptive background `#FFFFFF`, splash plate `#E8EEF5` with image width 160.
+- The template `assets/expo.icon/` directory is removed: it held the Expo
+  symbol and nothing referenced it after the icon change.
+- In-app brand stays the serif `vigil agent` wordmark from the website
+  chrome. The launcher mark is for icons only, unless the owner says
+  otherwise.
+
+## 10. Open question: navigation shape
+
+The website keeps the `Home` `Chat` `Tasks` pill group at the top at phone
+width. The Flutter app uses a floating glass bottom navigation bar instead,
+per `mobile/README.md`. This spec follows the website. If the two mobile apps
+must match each other, the bottom bar wins and section 3 changes.
