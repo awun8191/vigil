@@ -166,10 +166,30 @@ class ArtifactsService:
         if not artifact:
             raise NotFoundError(f"Artifact {artifact_id} not found")
 
+        # An R2 reference is the normal case. A bare path is a legacy row or a
+        # run that had no storage configured, and it is only readable when the
+        # file happens to be on this container.
+        from src.integrations.storage import R2ArtifactStore, parse_ref
+
+        ref = parse_ref(artifact.path)
+        if ref is not None:
+            _bucket, key = ref
+            filename = os.path.basename(key) or "artifact.bin"
+            media_type = resolve_media_type(filename)
+            store = R2ArtifactStore(self.settings)
+            return store.stream(key), filename, media_type, artifact.size_bytes
+
         filename = os.path.basename(artifact.path) or "artifact.bin"
         media_type = resolve_media_type(filename)
         file_path = Path(artifact.path)
         is_file = await asyncio.to_thread(file_path.is_file)
+        if not is_file:
+            # A 200 with an empty body is worse than an error: it looks like a
+            # successful download of an empty file.
+            raise NotFoundError(
+                f"Artifact file is not on this server: {artifact.path}. "
+                "Set the R2 credentials so artifacts are stored off-container."
+            )
         size_bytes = (
             await asyncio.to_thread(lambda: file_path.stat().st_size)
             if is_file

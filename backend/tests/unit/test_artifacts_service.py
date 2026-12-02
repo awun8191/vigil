@@ -147,8 +147,16 @@ async def test_stream_reads_the_file_in_64k_chunks(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_stream_of_a_missing_file_yields_one_empty_chunk(tmp_path: Path) -> None:
-    """A row whose file is gone still answers with the recorded size and no bytes."""
+async def test_stream_of_a_missing_file_raises_instead_of_empty_bytes(
+    tmp_path: Path,
+) -> None:
+    """A row whose file is gone must fail.
+
+    It used to answer 200 with zero bytes, which looks like a successful
+    download of an empty file and hides that the bytes are unreachable.
+    """
+    from src.config.exceptions import NotFoundError
+
     service = ArtifactsService(session=None, settings=_settings())
     saved = await service.save_artifact(
         ArtifactCreateDTO(
@@ -160,9 +168,8 @@ async def test_stream_of_a_missing_file_yields_one_empty_chunk(tmp_path: Path) -
         )
     )
 
-    chunks, _, _, size_bytes = await service.get_artifact_stream(saved.id)
-    assert [chunk async for chunk in chunks] == [b""]
-    assert size_bytes == 99
+    with pytest.raises(NotFoundError):
+        await service.get_artifact_stream(saved.id)
 
 
 @pytest.mark.asyncio
@@ -320,6 +327,10 @@ async def test_download_and_stream_missing_file_do_not_set_mismatched_content_le
 
     now = datetime.now(timezone.utc)
     app = FastAPI()
+    # Without these the NotFoundError escapes instead of becoming a 404 body.
+    from src.config.exceptions import register_exception_handlers
+
+    register_exception_handlers(app)
     app.include_router(build_artifacts_router(settings), prefix="/api/v1")
     app.dependency_overrides[get_artifacts_service] = lambda: service
     app.dependency_overrides[get_current_device] = lambda: DeviceDTO(
@@ -337,6 +348,6 @@ async def test_download_and_stream_missing_file_do_not_set_mismatched_content_le
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         for suffix in ("download", "stream"):
             res = await client.get(f"/api/v1/artifacts/{saved.id}/{suffix}")
-            assert res.status_code == 200
-            assert res.content == b""
-            assert "content-length" not in res.headers
+            # A 404 tells the truth: the bytes are not on this server. A 200
+            # with an empty body reads as a successful empty file.
+            assert res.status_code == 404

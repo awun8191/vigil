@@ -294,6 +294,14 @@ class Settings(BaseSettings):
     # Turn this on when a widget source exists.
     WIDGET_REFRESH_ENABLED: bool = False
 
+    # --- Artifact storage (Cloudflare R2) ---
+    # The API and the worker are separate containers, so a file on the worker's
+    # disk cannot be downloaded from the API. Artifacts go to R2 instead.
+    R2_ACCOUNT_ID: str = ""
+    R2_ACCESS_KEY_ID: str = ""
+    R2_SECRET_ACCESS_KEY: str = ""
+    R2_BUCKET: str = "vigil-artifacts"
+
 
 @lru_cache
 def get_settings() -> Settings:

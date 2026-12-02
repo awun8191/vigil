@@ -1184,11 +1184,37 @@ class RunToolExecutor:
             preview = _build_artifact_preview(path)
 
         service = ArtifactsService(session=self.session, settings=self.settings)
+
+        # Upload before the row is written, so the stored reference points at
+        # bytes that are reachable from the API container. A local path here
+        # would produce a download that returns 200 with an empty body.
+        stored_path = str(path)
+        if is_file and size_bytes > 0:
+            from src.integrations.storage import R2ArtifactStore, StorageNotConfigured
+            from src.modules.artifacts.service import resolve_media_type
+
+            store = R2ArtifactStore(self.settings)
+            if store.configured:
+                key = f"runs/{self.run_id}/{path.name}"
+                try:
+                    stored_path = await store.put(
+                        key, path.read_bytes(), resolve_media_type(path.name)
+                    )
+                except StorageNotConfigured:
+                    stored_path = str(path)
+                except Exception as exc:  # noqa: BLE001
+                    # Keep the run alive; the artifact is still recorded locally.
+                    import logging
+
+                    logging.getLogger("vigil.storage").warning(
+                        "artifact upload failed for %s: %s", path.name, exc
+                    )
+
         saved = await service.save_artifact(
             ArtifactCreateDTO(
                 run_id=self.run_id,
                 kind=DELIVERY_ARTIFACT_KINDS.get(tool_name, "document"),
-                path=str(path),
+                path=stored_path,
                 size_bytes=size_bytes,
                 preview=preview,
             )
