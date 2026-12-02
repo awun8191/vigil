@@ -1,11 +1,15 @@
 """Uniform application exception hierarchy and FastAPI JSON error response handlers."""
 from typing import Any
 import uuid
+import logging
+
 from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
+
+logger = logging.getLogger("vigil.validation")
 
 
 class AppException(Exception):
@@ -147,8 +151,28 @@ async def app_exception_handler(request: Request, exc: AppException) -> JSONResp
 
 
 async def validation_exception_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
-    """Handler for FastAPI Pydantic request validation errors."""
+    """Handler for FastAPI Pydantic request validation errors.
+
+    The client often shows only a generic message, so the field is logged here.
+    Without this a 422 says "The request was rejected." and nothing names the
+    reason. Field names and reasons are logged; values are not.
+    """
     request_id = extract_request_id(request)
+    problems = [
+        {
+            "loc": ".".join(str(part) for part in error.get("loc", ())),
+            "type": error.get("type"),
+            "msg": error.get("msg"),
+        }
+        for error in exc.errors()
+    ]
+    logger.warning(
+        "request validation failed method=%s path=%s request_id=%s problems=%s",
+        request.method,
+        request.url.path,
+        request_id,
+        problems,
+    )
     return JSONResponse(
         status_code=422,
         content={
