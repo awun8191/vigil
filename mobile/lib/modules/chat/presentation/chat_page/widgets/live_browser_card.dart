@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
@@ -8,6 +9,7 @@ import '../../../../../core/theme/kite_tokens.dart';
 import '../../../../../shared/widgets/document_modal.dart';
 import '../../../../../shared/widgets/kite_card.dart';
 import '../../../../../shared/widgets/pressable.dart';
+import '../../../data/artifact_cache.dart';
 import '../../../data/models/chat_models.dart';
 import '../../../data/sources/chat_remote_source.dart';
 
@@ -74,7 +76,9 @@ String _hostOf(String url) {
 String _formatActionLabel(String toolName, Map<String, dynamic> args) {
   if (toolName == 'browser_navigate') {
     final url = args['url'] as String?;
-    return (url != null && url.isNotEmpty) ? 'Open ${_hostOf(url)}' : 'Navigate';
+    return (url != null && url.isNotEmpty)
+        ? 'Open ${_hostOf(url)}'
+        : 'Navigate';
   }
   if (toolName == 'browser_click') {
     final sel = args['selector'] as String?;
@@ -203,7 +207,7 @@ List<BrowserPreviewModel> buildBrowserPreviews(
     final artifactId =
         (content['artifact_id'] as String?) ??
         (result['artifact_id'] as String?) ??
-        (path != null ? artifactByPath[path] : null);
+        _matchArtifact(path, artifactByPath);
     if (artifactId != null) preview.screenshotArtifactId = artifactId;
 
     final idx = callId != null
@@ -238,15 +242,35 @@ List<BrowserPreviewModel> buildBrowserPreviews(
       .toList(growable: false);
 }
 
+String _baseName(String path) {
+  final slash = path.replaceAll('\\', '/');
+  final cut = slash.lastIndexOf('/');
+  return cut < 0 ? slash : slash.substring(cut + 1);
+}
+
+/// Match a tool's host path to a registered artifact. The stored path is not
+/// always the same absolute path the tool reported, so a unique file name
+/// still links the screenshot.
+String? _matchArtifact(String? path, Map<String, String> byPath) {
+  if (path == null || path.isEmpty) return null;
+  final direct = byPath[path];
+  if (direct != null) return direct;
+  final name = _baseName(path);
+  if (name.isEmpty) return null;
+  String? found;
+  for (final entry in byPath.entries) {
+    if (_baseName(entry.key) != name) continue;
+    if (found != null) return null;
+    found = entry.value;
+  }
+  return found;
+}
+
 /// Live Browser console card (`web/src/components/chat/LiveBrowserCard.tsx`)
 /// with URL bar, authenticated screenshot frame, action timeline, and
 /// pinch-to-zoom full-screen `DocumentModal`.
 class LiveBrowserCard extends StatefulWidget {
-  const LiveBrowserCard({
-    super.key,
-    required this.preview,
-    this.live = false,
-  });
+  const LiveBrowserCard({super.key, required this.preview, this.live = false});
 
   final BrowserPreviewModel preview;
   final bool live;
@@ -257,8 +281,11 @@ class LiveBrowserCard extends StatefulWidget {
 
 class _LiveBrowserCardState extends State<LiveBrowserCard> {
   String? _selectedStepId;
-  final Map<String, Uint8List> _imageCache = {};
+  BrowserShot? _shot;
+  String? _shotId;
+  String? _attemptedId;
   bool _loadingImage = false;
+  bool _unavailable = false;
 
   String? get _activeArtifactId {
     if (_selectedStepId != null) {
@@ -283,30 +310,99 @@ class _LiveBrowserCardState extends State<LiveBrowserCard> {
     _ensureImage();
   }
 
-  Future<void> _ensureImage() async {
+  Future<void> _ensureImage({bool forceRefresh = false}) async {
     final id = _activeArtifactId;
-    if (id == null ||
-        _imageCache.containsKey(id) ||
-        !sl.isRegistered<ChatRemoteSource>()) {
-      return;
-    }
-    setState(() => _loadingImage = true);
-    try {
-      final raw = await sl<ChatRemoteSource>().downloadArtifactBytes(id);
-      if (mounted && raw.isNotEmpty) {
+    if (id == null) {
+      if (_shot != null || _shotId != null || _unavailable || _loadingImage) {
         setState(() {
-          _imageCache[id] = Uint8List.fromList(raw);
+          _shot = null;
+          _shotId = null;
+          _attemptedId = null;
+          _unavailable = false;
           _loadingImage = false;
         });
       }
+      return;
+    }
+
+    if (!forceRefresh) {
+      final cached = ArtifactCache.peekShot(id);
+      if (cached != null && cached.isReady) {
+        if (_shotId != id || _shot != cached.value || _unavailable || _loadingImage) {
+          setState(() {
+            _shot = cached.value;
+            _shotId = id;
+            _attemptedId = id;
+            _unavailable = false;
+            _loadingImage = false;
+          });
+        }
+        return;
+      }
+      if (cached != null && cached.isUnavailable) {
+        if (_shot != null || _shotId != id || !_unavailable || _loadingImage) {
+          setState(() {
+            _shot = null;
+            _shotId = id;
+            _attemptedId = id;
+            _unavailable = true;
+            _loadingImage = false;
+          });
+        }
+        return;
+      }
+      if (_attemptedId == id) return;
+    }
+
+    if (!sl.isRegistered<ChatRemoteSource>()) return;
+
+    _attemptedId = id;
+    setState(() {
+      if (_shotId != id) _shot = null;
+      _shotId = id;
+      _unavailable = false;
+      _loadingImage = true;
+    });
+
+    final entry = await ArtifactCache.loadShot(
+      id,
+      () async {
+        final raw = await sl<ChatRemoteSource>().downloadArtifactBytes(id);
+        if (raw.isEmpty) return null;
+        final bytes = Uint8List.fromList(raw);
+        final aspect = await _imageAspect(bytes);
+        if (aspect == null) return null;
+        return BrowserShot(bytes, aspect);
+      },
+      forceRefresh: forceRefresh,
+    );
+
+    if (!mounted || _activeArtifactId != id) return;
+    setState(() {
+      _loadingImage = false;
+      _shot = entry.value;
+      _shotId = id;
+      _unavailable = entry.isUnavailable || !entry.isReady;
+    });
+  }
+
+  Future<double?> _imageAspect(Uint8List bytes) async {
+    try {
+      final codec = await ui.instantiateImageCodec(bytes);
+      final frame = await codec.getNextFrame();
+      final width = frame.image.width.toDouble();
+      final height = frame.image.height.toDouble();
+      frame.image.dispose();
+      codec.dispose();
+      if (width <= 0 || height <= 0) return null;
+      return width / height;
     } catch (_) {
-      if (mounted) setState(() => _loadingImage = false);
+      return null;
     }
   }
 
   void _openFullScreen() {
-    final id = _activeArtifactId;
-    final bytes = id != null ? _imageCache[id] : null;
+    final shot = _shot;
     final displayUrl = widget.preview.url.isNotEmpty
         ? widget.preview.url.replaceFirst(RegExp(r'^https?://'), '')
         : 'Browser preview';
@@ -314,27 +410,12 @@ class _LiveBrowserCardState extends State<LiveBrowserCard> {
     DocumentModal.show(
       context,
       title: displayUrl,
-      child: KiteCard(
-        radius: 24,
-        color: context.kite.surfaceSolid,
-        padding: const EdgeInsets.all(8),
-        child: bytes != null
-            ? Center(
-                child: InteractiveViewer(
-                  minScale: 0.8,
-                  maxScale: 4.5,
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(14),
-                    child: Image.memory(bytes, fit: BoxFit.contain),
-                  ),
-                ),
-              )
-            : Center(
-                child: Text(
-                  widget.preview.error ?? 'Waiting for browser screenshot…',
-                  style: context.kiteType.bodyMuted,
-                ),
-              ),
+      child: _FullBrowserView(
+        bytes: shot?.bytes,
+        message:
+            widget.preview.error ??
+            widget.preview.title ??
+            'Waiting for browser screenshot…',
       ),
     );
   }
@@ -347,12 +428,12 @@ class _LiveBrowserCardState extends State<LiveBrowserCard> {
     final displayUrl = preview.url.isNotEmpty
         ? preview.url.replaceFirst(RegExp(r'^https?://'), '')
         : 'about:blank';
-    final activeId = _activeArtifactId;
-    final bytes = activeId != null ? _imageCache[activeId] : null;
+    final shot = _shot;
 
     return KiteCard(
       radius: 24,
       padding: EdgeInsets.zero,
+      clip: true,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -372,7 +453,9 @@ class _LiveBrowserCardState extends State<LiveBrowserCard> {
                     padding: const EdgeInsets.symmetric(horizontal: 12),
                     decoration: BoxDecoration(
                       color: p.panelInsetStrong,
-                      borderRadius: BorderRadius.circular(KiteTokens.radiusFull),
+                      borderRadius: BorderRadius.circular(
+                        KiteTokens.radiusFull,
+                      ),
                     ),
                     child: Row(
                       children: [
@@ -417,108 +500,82 @@ class _LiveBrowserCardState extends State<LiveBrowserCard> {
                   ),
                 ],
                 const SizedBox(width: 8),
-                if (bytes != null)
+                if (shot != null) ...[
                   Pressable(
                     onTap: _openFullScreen,
                     semanticsLabel: 'Full screen browser preview',
                     child: Container(
+                      width: 28,
                       height: 28,
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
                       decoration: BoxDecoration(
                         color: p.btnPrimaryBg,
-                        borderRadius: BorderRadius.circular(
-                          KiteTokens.radiusFull,
-                        ),
+                        shape: BoxShape.circle,
                       ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.open_in_full_rounded,
-                            size: 11,
-                            color: p.btnPrimaryInk,
-                          ),
-                          const SizedBox(width: 4),
-                          Text(
-                            'Expand',
-                            style: t.chip.copyWith(
-                              fontSize: 11,
-                              color: p.btnPrimaryInk,
-                            ),
-                          ),
-                        ],
+                      child: Icon(
+                        Icons.open_in_full_rounded,
+                        size: 13,
+                        color: p.btnPrimaryInk,
                       ),
                     ),
-                  )
-                else
-                  _BrowserStatusPill(
-                    status: preview.status,
-                    label: preview.statusText,
                   ),
+                  const SizedBox(width: 6),
+                ],
+                _BrowserStatusPill(
+                  status: preview.status,
+                  label: preview.statusText,
+                ),
               ],
             ),
           ),
 
-          // Viewport
+          // Viewport. Full card width, top of the page, no side crop.
+          // Taller captures clip at 420px; expand opens the whole shot.
           GestureDetector(
-            onTap: bytes != null ? _openFullScreen : null,
-            child: Container(
-              height: 220,
+            onTap: shot != null
+                ? _openFullScreen
+                : (_unavailable && !_loadingImage
+                      ? () => _ensureImage(forceRefresh: true)
+                      : null),
+            child: ColoredBox(
               color: p.surfaceSolid,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  if (bytes != null)
-                    Image.memory(
-                      bytes,
-                      fit: BoxFit.cover,
-                      alignment: Alignment.topCenter,
-                    )
-                  else
-                    Center(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 24),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              preview.status == 'error'
-                                  ? Icons.error_outline_rounded
-                                  : Icons.public_rounded,
-                              size: 22,
-                              color: preview.status == 'error'
-                                  ? p.signalVermilion
-                                  : p.textMuted,
-                            ),
-                            const SizedBox(height: 8),
-                            Text(
-                              preview.status == 'error'
-                                  ? (preview.error ??
-                                      'The browser could not open this page.')
-                                  : (_loadingImage
-                                      ? 'Loading screenshot…'
-                                      : 'Opening ${_hostOf(preview.url)}…'),
-                              textAlign: TextAlign.center,
-                              style: t.bodySmall,
-                            ),
-                          ],
+              child: shot == null
+                  ? SizedBox(
+                      height: 168,
+                      child: Center(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 24),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                preview.status == 'error'
+                                    ? Icons.error_outline_rounded
+                                    : Icons.public_rounded,
+                                size: 22,
+                                color: preview.status == 'error'
+                                    ? p.signalVermilion
+                                    : p.textMuted,
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                preview.status == 'error'
+                                    ? (preview.error ??
+                                          'The browser could not open this page.')
+                                    : (_loadingImage
+                                          ? 'Loading screenshot…'
+                                          : (_unavailable
+                                                ? 'Screenshot unavailable · Tap to retry'
+                                                : (preview.title ??
+                                                      'Opening ${_hostOf(preview.url)}…'))),
+                                textAlign: TextAlign.center,
+                                style: t.bodySmall,
+                              ),
+                            ],
+                          ),
                         ),
                       ),
-                    ),
-                  if ((preview.status == 'running' || preview.status == 'error') &&
-                      bytes != null)
-                    Positioned(
-                      right: 10,
-                      bottom: 10,
-                      child: _BrowserStatusPill(
-                        status: preview.status,
-                        label: preview.status == 'error'
-                            ? 'Error'
-                            : preview.statusText,
-                      ),
-                    ),
-                ],
-              ),
+                    )
+                  : _PageShot(shot: shot),
             ),
           ),
 
@@ -557,6 +614,92 @@ class _LiveBrowserCardState extends State<LiveBrowserCard> {
             ),
         ],
       ),
+    );
+  }
+}
+
+/// Full card width, top of the page. Tall shots clip; expand shows the rest.
+class _PageShot extends StatelessWidget {
+  const _PageShot({required this.shot});
+
+  final BrowserShot shot;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth.isFinite
+            ? constraints.maxWidth
+            : 320.0;
+        final aspect = shot.aspect <= 0 ? 16 / 10 : shot.aspect;
+        final natural = width / aspect;
+        final height = natural.clamp(140.0, 420.0);
+        return SizedBox(
+          width: width,
+          height: height,
+          child: ClipRect(
+            child: OverflowBox(
+              alignment: Alignment.topCenter,
+              minWidth: width,
+              maxWidth: width,
+              minHeight: natural,
+              maxHeight: natural,
+              child: Image.memory(
+                shot.bytes,
+                width: width,
+                height: natural,
+                fit: BoxFit.fill,
+                filterQuality: FilterQuality.medium,
+                gaplessPlayback: true,
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _FullBrowserView extends StatelessWidget {
+  const _FullBrowserView({required this.bytes, required this.message});
+
+  final Uint8List? bytes;
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    final data = bytes;
+    if (data == null || data.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+          child: Text(
+            message,
+            textAlign: TextAlign.center,
+            style: context.kiteType.bodySmall.copyWith(color: Colors.white),
+          ),
+        ),
+      );
+    }
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth.isFinite
+            ? constraints.maxWidth
+            : 320.0;
+        return InteractiveViewer(
+          constrained: false,
+          alignment: Alignment.topCenter,
+          minScale: 1,
+          maxScale: 4,
+          child: Image.memory(
+            data,
+            width: width,
+            fit: BoxFit.fitWidth,
+            filterQuality: FilterQuality.medium,
+            gaplessPlayback: true,
+          ),
+        );
+      },
     );
   }
 }

@@ -305,6 +305,11 @@ def build_runs_router(settings: Settings) -> APIRouter:
                 )
             )
 
+        if uploaded_items:
+            from src.integrations.workspace_volume import commit_workspace_volume
+
+            await commit_workspace_volume()
+
         return RunUploadResponse(files=uploaded_items)
 
     @router.post(

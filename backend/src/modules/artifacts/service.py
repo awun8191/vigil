@@ -12,6 +12,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config.exceptions import NotFoundError
 from src.config.settings import Settings
+from src.integrations.workspace_volume import (
+    open_workspace_volume_stream,
+    read_workspace_volume_bytes,
+    reload_workspace_volume,
+)
 from src.modules.artifacts.repository import (
     ArtifactCreateDTO,
     ArtifactDTO,
@@ -48,6 +53,29 @@ def resolve_media_type(filename: str) -> str:
     """Resolve the HTTP Content-Type for an artifact filename."""
     ext = Path(filename).suffix.lower()
     return ARTIFACT_MEDIA_TYPES.get(ext, "application/octet-stream")
+
+
+def _extract_document_text(suffix: str, filename: str, data: bytes) -> str:
+    """Extract text from binary document formats or decode plain UTF-8 text."""
+    if suffix in {".pdf", ".docx", ".xlsx", ".pptx", ".zip", ".tar", ".tgz"}:
+        from src.modules.runs.tools.files import (
+            _extract_archive_text,
+            _extract_docx_text,
+            _extract_pdf_text,
+            _extract_pptx_text,
+            _extract_xlsx_text,
+        )
+
+        if suffix == ".pdf":
+            return _extract_pdf_text(data)
+        if suffix == ".docx":
+            return _extract_docx_text(data)
+        if suffix == ".xlsx":
+            return _extract_xlsx_text(data)
+        if suffix == ".pptx":
+            return _extract_pptx_text(data)
+        return _extract_archive_text(filename, data)
+    return data.decode("utf-8", errors="replace")
 
 
 class ArtifactsService:
@@ -184,6 +212,14 @@ class ArtifactsService:
         file_path = Path(artifact.path)
         is_file = await asyncio.to_thread(file_path.is_file)
         if not is_file:
+            if await reload_workspace_volume():
+                is_file = await asyncio.to_thread(file_path.is_file)
+        if not is_file:
+            volume_stream = await open_workspace_volume_stream(
+                file_path, self.settings.WORKSPACE_BASE_PATH
+            )
+            if volume_stream is not None:
+                return volume_stream, filename, media_type, artifact.size_bytes
             # A 200 with an empty body is worse than an error: it looks like a
             # successful download of an empty file.
             raise NotFoundError(
@@ -228,31 +264,33 @@ class ArtifactsService:
             raise NotFoundError(f"Artifact {artifact_id} not found")
 
         file_path = Path(artifact.path)
-        if not await asyncio.to_thread(file_path.is_file):
+        is_file = await asyncio.to_thread(file_path.is_file)
+        if not is_file:
+            if await reload_workspace_volume():
+                is_file = await asyncio.to_thread(file_path.is_file)
+
+        if is_file:
+            def read_local_text() -> str:
+                suffix = file_path.suffix.lower()
+                if suffix in {".pdf", ".docx", ".xlsx", ".pptx", ".zip", ".tar", ".tgz"}:
+                    return _extract_document_text(
+                        suffix, file_path.name, file_path.read_bytes()
+                    )
+                return file_path.read_text(encoding="utf-8", errors="replace")
+
+            text = await asyncio.to_thread(read_local_text)
+            return text[:max_chars]
+
+        volume_bytes = await read_workspace_volume_bytes(
+            file_path, self.settings.WORKSPACE_BASE_PATH
+        )
+        if volume_bytes is None:
             raise NotFoundError(f"Artifact file for {artifact_id} is missing")
 
-        def read_text() -> str:
-            suffix = file_path.suffix.lower()
-            if suffix in {".pdf", ".docx", ".xlsx", ".pptx", ".zip", ".tar", ".tgz"}:
-                from src.modules.runs.tools.files import (
-                    _extract_archive_text,
-                    _extract_docx_text,
-                    _extract_pdf_text,
-                    _extract_pptx_text,
-                    _extract_xlsx_text,
-                )
-
-                data = file_path.read_bytes()
-                if suffix == ".pdf":
-                    return _extract_pdf_text(data)
-                if suffix == ".docx":
-                    return _extract_docx_text(data)
-                if suffix == ".xlsx":
-                    return _extract_xlsx_text(data)
-                if suffix == ".pptx":
-                    return _extract_pptx_text(data)
-                return _extract_archive_text(file_path.name, data)
-            return file_path.read_text(encoding="utf-8", errors="replace")
-
-        text = await asyncio.to_thread(read_text)
+        text = await asyncio.to_thread(
+            _extract_document_text,
+            file_path.suffix.lower(),
+            file_path.name,
+            volume_bytes,
+        )
         return text[:max_chars]

@@ -33,20 +33,27 @@ class _ChatPageState extends State<ChatPage> {
   final _inputController = TextEditingController();
   bool _stickToBottom = true;
   bool _showJump = false;
+  bool _scrollQueued = false;
+  late final ChatBloc _chatBloc;
 
   AppChromeCoordinator? get _coordinator =>
-      sl.isRegistered<AppChromeCoordinator>() ? sl<AppChromeCoordinator>() : null;
+      sl.isRegistered<AppChromeCoordinator>()
+      ? sl<AppChromeCoordinator>()
+      : null;
 
   @override
   void initState() {
     super.initState();
+    _chatBloc = context.read<ChatBloc>();
     _scrollController.addListener(_onScroll);
+    _chatBloc.liveText.addListener(_onLiveText);
     _coordinator?.addListener(_onCoordinatorChanged);
-    context.read<ChatBloc>().add(const ChatStarted());
+    _chatBloc.add(const ChatStarted());
   }
 
   @override
   void dispose() {
+    _chatBloc.liveText.removeListener(_onLiveText);
     _coordinator?.removeListener(_onCoordinatorChanged);
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
@@ -74,7 +81,8 @@ class _ChatPageState extends State<ChatPage> {
   void _onScroll() {
     if (!_scrollController.hasClients) return;
     final pos = _scrollController.position;
-    final gap = pos.maxScrollExtent - pos.pixels;
+    // Reverse list: 0 is the latest message.
+    final gap = pos.pixels - pos.minScrollExtent;
     _stickToBottom = gap < 120;
     final shouldShow = gap > 240;
     if (shouldShow != _showJump) {
@@ -82,19 +90,29 @@ class _ChatPageState extends State<ChatPage> {
     }
   }
 
+  void _onLiveText() {
+    if (!_stickToBottom) return;
+    _scrollToBottom();
+  }
+
   void _scrollToBottom({bool force = false, bool animate = false}) {
     if (!force && !_stickToBottom) return;
+    if (_scrollQueued) return;
+    _scrollQueued = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      _scrollQueued = false;
       if (!mounted || !_scrollController.hasClients) return;
-      final max = _scrollController.position.maxScrollExtent;
+      final pos = _scrollController.position;
+      final target = pos.minScrollExtent;
+      if (!animate && (pos.pixels - target).abs() < 1) return;
       if (animate) {
         _scrollController.animateTo(
-          max,
+          target,
           duration: const Duration(milliseconds: 220),
           curve: kiteSpringCurve,
         );
       } else {
-        _scrollController.jumpTo(max);
+        _scrollController.jumpTo(target);
       }
     });
   }
@@ -114,12 +132,27 @@ class _ChatPageState extends State<ChatPage> {
     final topInset = MediaQuery.paddingOf(context).top + 74;
 
     return BlocConsumer<ChatBloc, ChatState>(
+      listenWhen: (previous, current) =>
+          previous.runtimeType != current.runtimeType,
+      buildWhen: (previous, current) {
+        if (previous is ChatStreaming && current is ChatStreaming) {
+          return previous.toolActivity != current.toolActivity ||
+              previous.paused != current.paused ||
+              previous.liveSteps.length != current.liveSteps.length ||
+              !identical(previous.messages, current.messages) ||
+              previous.runId != current.runId ||
+              previous.pendingApprovals.length !=
+                  current.pendingApprovals.length;
+        }
+        return previous != current;
+      },
       listener: (context, state) {
         if (state is ChatIdle && _coordinator?.pendingChatIntent != null) {
           _consumePendingIntent();
         }
-        if (state is ChatStreaming || state is ChatRunStarting) {
-          _scrollToBottom();
+        if (state is ChatRunStarting) {
+          _stickToBottom = true;
+          _scrollToBottom(force: true);
         }
       },
       builder: (context, state) {
@@ -166,7 +199,8 @@ class _ChatPageState extends State<ChatPage> {
                       : ChatMessageList(
                           controller: _scrollController,
                           messages: state.messages,
-                          streamedText: streamed,
+                          liveText: _chatBloc.liveText,
+                          showLive: starting || streaming || awaiting,
                           toolActivity: state is ChatStreaming
                               ? state.toolActivity
                               : null,
@@ -192,8 +226,7 @@ class _ChatPageState extends State<ChatPage> {
                                   const RunCancelled(),
                                 )
                               : null,
-                          showThinking:
-                              starting || (streaming && streamed.isEmpty),
+                          showThinking: starting,
                           topPadding: topInset,
                           bottomPadding: 20,
                         ),
@@ -253,7 +286,10 @@ class _ChatPageState extends State<ChatPage> {
                         context.read<ChatBloc>().add(ChatRetryRequested()),
                   ),
                 if (state.session != null)
-                  SubagentTray(sessionId: state.session!.sessionId),
+                  SubagentTray(
+                    sessionId: state.session!.sessionId,
+                    runActive: starting || streaming || awaiting,
+                  ),
                 InputPill(
                   controller: _inputController,
                   enabled: !starting && !streaming && !awaiting,
@@ -331,7 +367,11 @@ class _LoadError extends StatelessWidget {
             const SizedBox(height: 12),
             Text("Couldn't reach Vigil", style: t.cardTitle),
             const SizedBox(height: 6),
-            Text(failure.message, textAlign: TextAlign.center, style: t.bodySmall),
+            Text(
+              failure.message,
+              textAlign: TextAlign.center,
+              style: t.bodySmall,
+            ),
             const SizedBox(height: 18),
             KitePrimaryPill(
               label: 'Retry',

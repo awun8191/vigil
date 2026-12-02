@@ -1,6 +1,6 @@
-import 'dart:async';
-
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
 import '../../../../../core/di/injection.dart';
@@ -19,7 +19,9 @@ class ChatMessageList extends StatelessWidget {
     super.key,
     required this.controller,
     required this.messages,
-    required this.streamedText,
+    this.streamedText = '',
+    this.liveText,
+    this.showLive = false,
     required this.showThinking,
     this.toolActivity,
     this.liveSteps = const [],
@@ -36,7 +38,17 @@ class ChatMessageList extends StatelessWidget {
 
   final ScrollController controller;
   final List<MessageDto> messages;
+
+  /// Snapshot used when [liveText] is null (tests and settled bubbles).
   final String streamedText;
+
+  /// In-flight reply. The bubble listens to this so token updates do not
+  /// rebuild the rest of the transcript.
+  final ValueListenable<String>? liveText;
+
+  /// A run is on screen (starting, streaming, or waiting on approval).
+  final bool showLive;
+
   final String? toolActivity;
   final bool showThinking;
   final List<RunStepDto> liveSteps;
@@ -53,14 +65,21 @@ class ChatMessageList extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final hasLive =
-        streamedText.isNotEmpty || showThinking || liveSteps.isNotEmpty;
+        showLive ||
+        streamedText.isNotEmpty ||
+        showThinking ||
+        liveSteps.isNotEmpty;
     final entries = <Object>[];
     if (hasMore && onLoadEarlier != null) {
       entries.add(const _LoadMoreMarker());
     }
     DateTime? lastDay;
     for (final m in messages) {
-      final day = DateTime(m.createdAt.year, m.createdAt.month, m.createdAt.day);
+      final day = DateTime(
+        m.createdAt.year,
+        m.createdAt.month,
+        m.createdAt.day,
+      );
       if (lastDay != day) {
         entries.add(_DayMarker(day));
         lastDay = day;
@@ -69,38 +88,44 @@ class ChatMessageList extends StatelessWidget {
     }
     if (hasLive) entries.add(const _LiveMarker());
 
-    return ListView.builder(
-      controller: controller,
-      padding: EdgeInsets.fromLTRB(16, topPadding, 16, bottomPadding),
-      itemCount: entries.length,
-      itemBuilder: (context, index) {
-        final entry = entries[index];
-        if (entry is _LoadMoreMarker) {
-          return _LoadEarlierButton(
-            loading: loadingMore,
-            onTap: onLoadEarlier!,
-          );
-        }
-        if (entry is _DayMarker) return _DayDivider(day: entry.day);
-        if (entry is MessageDto) {
+    // reverse anchors the latest message to the bottom. Growing the live
+    // reply does not require jumpTo on every token.
+    return SelectionArea(
+      child: ListView.builder(
+        controller: controller,
+        reverse: true,
+        padding: EdgeInsets.fromLTRB(16, topPadding, 16, bottomPadding),
+        itemCount: entries.length,
+        itemBuilder: (context, index) {
+          final entry = entries[entries.length - 1 - index];
+          if (entry is _LoadMoreMarker) {
+            return _LoadEarlierButton(
+              loading: loadingMore,
+              onTap: onLoadEarlier!,
+            );
+          }
+          if (entry is _DayMarker) return _DayDivider(day: entry.day);
+          if (entry is MessageDto) {
+            return RepaintBoundary(
+              key: ValueKey(entry.id),
+              child: _Bubble(message: entry),
+            );
+          }
           return RepaintBoundary(
-            key: ValueKey(entry.id),
-            child: _Bubble(message: entry),
+            child: _LiveBubble(
+              liveText: liveText,
+              streamedText: streamedText,
+              showThinking: showThinking,
+              toolActivity: toolActivity,
+              liveSteps: liveSteps,
+              paused: paused,
+              onPause: onPause,
+              onResume: onResume,
+              onStop: onStop,
+            ),
           );
-        }
-        return RepaintBoundary(
-          child: _LiveBubble(
-            streamedText: streamedText,
-            showThinking: showThinking,
-            toolActivity: toolActivity,
-            liveSteps: liveSteps,
-            paused: paused,
-            onPause: onPause,
-            onResume: onResume,
-            onStop: onStop,
-          ),
-        );
-      },
+        },
+      ),
     );
   }
 }
@@ -213,22 +238,28 @@ class _DayDivider extends StatelessWidget {
 /// Shared session cache for historical run steps & artifacts so scrolling
 /// never re-fetches already-loaded runs.
 class _RunMetadataCache {
-  static final Map<String, ({List<RunStepDto> steps, List<ArtifactDto> artifacts})>
+  static final Map<
+    String,
+    ({List<RunStepDto> steps, List<ArtifactDto> artifacts})
+  >
   _cache = {};
 
   static ({List<RunStepDto> steps, List<ArtifactDto> artifacts})? get(
     String runId,
   ) => _cache[runId];
 
-  static Future<({List<RunStepDto> steps, List<ArtifactDto> artifacts})?>
-  load(String runId) async {
+  static Future<({List<RunStepDto> steps, List<ArtifactDto> artifacts})?> load(
+    String runId,
+  ) async {
     final existing = _cache[runId];
     if (existing != null) return existing;
     if (!sl.isRegistered<ChatRemoteSource>()) return null;
     final remote = sl<ChatRemoteSource>();
     try {
       final results = await Future.wait([
-        remote.getRunSteps(runId).catchError((Object _) => const <RunStepDto>[]),
+        remote
+            .getRunSteps(runId)
+            .catchError((Object _) => const <RunStepDto>[]),
         remote
             .getRunArtifacts(runId)
             .catchError((Object _) => const <ArtifactDto>[]),
@@ -380,14 +411,16 @@ class _BubbleState extends State<_Bubble> {
         ? buildBrowserPreviews(_steps, _artifacts)
         : const <BrowserPreviewModel>[];
 
-    final parsedUser = isUser ? _parseUserContent(widget.message.content) : null;
+    final parsedUser = isUser
+        ? _parseUserContent(widget.message.content)
+        : null;
     final taskSummary = !isUser
         ? _parseTaskRunSummary(widget.message.content)
         : null;
     final copyText = isUser
         ? (parsedUser!.cleanText.isNotEmpty
-            ? parsedUser.cleanText
-            : widget.message.content)
+              ? parsedUser.cleanText
+              : widget.message.content)
         : widget.message.content;
 
     final Widget messageBody;
@@ -455,7 +488,7 @@ class _BubbleState extends State<_Bubble> {
             ],
             if (taskSummary.body.isNotEmpty) ...[
               const SizedBox(height: 8),
-              MarkdownContent(data: taskSummary.body, selectable: true),
+              MarkdownContent(data: taskSummary.body),
             ],
           ],
         ),
@@ -479,12 +512,13 @@ class _BubbleState extends State<_Bubble> {
             bottomRight: isUser ? tight : round,
           ),
         ),
-        child: MarkdownContent(data: content, selectable: true),
+        child: MarkdownContent(data: content),
       );
     }
 
     return _Entrance(
       messageId: widget.message.id,
+      handoffKey: widget.message.isUser ? null : widget.message.runId,
       child: Padding(
         padding: const EdgeInsets.only(bottom: 14),
         child: Column(
@@ -569,8 +603,9 @@ class _BubbleState extends State<_Bubble> {
   }
 }
 
-class _LiveBubble extends StatelessWidget {
+class _LiveBubble extends StatefulWidget {
   const _LiveBubble({
+    required this.liveText,
     required this.streamedText,
     required this.showThinking,
     required this.toolActivity,
@@ -581,6 +616,7 @@ class _LiveBubble extends StatelessWidget {
     this.onStop,
   });
 
+  final ValueListenable<String>? liveText;
   final String streamedText;
   final bool showThinking;
   final String? toolActivity;
@@ -591,17 +627,58 @@ class _LiveBubble extends StatelessWidget {
   final VoidCallback? onStop;
 
   @override
+  State<_LiveBubble> createState() => _LiveBubbleState();
+}
+
+class _LiveBubbleState extends State<_LiveBubble> {
+  late bool _hasText = _currentText.isNotEmpty;
+
+  String get _currentText => widget.liveText?.value ?? widget.streamedText;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.liveText?.addListener(_onText);
+  }
+
+  @override
+  void didUpdateWidget(_LiveBubble oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.liveText != widget.liveText) {
+      oldWidget.liveText?.removeListener(_onText);
+      widget.liveText?.addListener(_onText);
+      _hasText = _currentText.isNotEmpty;
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.liveText?.removeListener(_onText);
+    super.dispose();
+  }
+
+  /// Rebuild only when the reply crosses empty, so the thinking row can hide.
+  /// Token updates stay inside [_StreamingBody].
+  void _onText() {
+    final has = _currentText.isNotEmpty;
+    if (has == _hasText || !mounted) return;
+    setState(() => _hasText = has);
+  }
+
+  @override
   Widget build(BuildContext context) {
     final p = context.kite;
     final maxWidth = MediaQuery.sizeOf(context).width * 0.86;
-    final browserPreviews = buildBrowserPreviews(liveSteps);
+    final browserPreviews = buildBrowserPreviews(widget.liveSteps);
+    final showCapsule =
+        widget.showThinking || !_hasText || widget.liveSteps.isNotEmpty;
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (streamedText.isNotEmpty)
+          if (_hasText)
             Align(
               alignment: Alignment.centerLeft,
               child: Container(
@@ -620,19 +697,21 @@ class _LiveBubble extends StatelessWidget {
                     bottomRight: Radius.circular(22),
                   ),
                 ),
-                child: _ThrottledMarkdown(text: streamedText),
+                child: widget.liveText != null
+                    ? _StreamingBody(text: widget.liveText!)
+                    : MarkdownContent(data: widget.streamedText),
               ),
             ),
-          if (showThinking || streamedText.isEmpty || liveSteps.isNotEmpty) ...[
-            if (streamedText.isNotEmpty) const SizedBox(height: 8),
+          if (showCapsule) ...[
+            if (_hasText) const SizedBox(height: 8),
             ThinkingCapsule(
-              active: showThinking || streamedText.isEmpty,
-              paused: paused,
-              label: toolActivity ?? 'Thinking',
-              steps: liveSteps,
-              onPause: onPause,
-              onResume: onResume,
-              onStop: onStop,
+              active: (widget.showThinking || !_hasText) && !widget.paused,
+              paused: widget.paused,
+              label: widget.toolActivity ?? 'Thinking',
+              steps: widget.liveSteps,
+              onPause: widget.onPause,
+              onResume: widget.onResume,
+              onStop: widget.onStop,
             ),
           ],
           if (browserPreviews.isNotEmpty) ...[
@@ -836,52 +915,156 @@ class _MetaRowState extends State<_MetaRow> {
   }
 }
 
-class _ThrottledMarkdown extends StatefulWidget {
-  const _ThrottledMarkdown({required this.text});
+/// Live reply. Completed blocks render as markdown. The open tail is a
+/// plain [Text] updated at most once per frame, so tokens do not reparse
+/// the whole document.
+class _StreamingBody extends StatefulWidget {
+  const _StreamingBody({required this.text});
 
-  final String text;
+  final ValueListenable<String> text;
 
   @override
-  State<_ThrottledMarkdown> createState() => _ThrottledMarkdownState();
+  State<_StreamingBody> createState() => _StreamingBodyState();
 }
 
-class _ThrottledMarkdownState extends State<_ThrottledMarkdown> {
-  late String _rendered = widget.text;
-  Timer? _timer;
+class _StreamingBodyState extends State<_StreamingBody> {
+  String _committed = '';
+  final ValueNotifier<String> _tail = ValueNotifier<String>('');
+  var _scheduled = false;
 
   @override
-  void didUpdateWidget(_ThrottledMarkdown oldWidget) {
+  void initState() {
+    super.initState();
+    _consume(widget.text.value, rebuild: false);
+    widget.text.addListener(_onText);
+  }
+
+  @override
+  void didUpdateWidget(_StreamingBody oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.text == _rendered) return;
-    if (widget.text.length < _rendered.length || _rendered.isEmpty) {
-      _timer?.cancel();
-      _timer = null;
-      _rendered = widget.text;
-      return;
+    if (oldWidget.text != widget.text) {
+      oldWidget.text.removeListener(_onText);
+      widget.text.addListener(_onText);
+      _consume(widget.text.value, rebuild: false);
     }
-    _timer ??= Timer(const Duration(milliseconds: 36), () {
-      _timer = null;
+  }
+
+  @override
+  void dispose() {
+    widget.text.removeListener(_onText);
+    _tail.dispose();
+    super.dispose();
+  }
+
+  void _onText() {
+    if (_scheduled) return;
+    _scheduled = true;
+    SchedulerBinding.instance.scheduleFrameCallback((_) {
+      _scheduled = false;
       if (!mounted) return;
-      setState(() => _rendered = widget.text);
+      _consume(widget.text.value, rebuild: true);
+    });
+  }
+
+  void _consume(String value, {required bool rebuild}) {
+    final split = splitStreamingMarkdown(value);
+    final committedChanged = split.$1 != _committed;
+    if (committedChanged) _committed = split.$1;
+    if (_tail.value != split.$2) _tail.value = split.$2;
+    if (rebuild && committedChanged) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final style = context.kiteType.body.copyWith(height: 1.6);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (_committed.isNotEmpty)
+          MarkdownContent(data: _committed, textStyle: style),
+        ValueListenableBuilder<String>(
+          valueListenable: _tail,
+          builder: (context, tail, caret) {
+            if (tail.isEmpty) return caret!;
+            return Text.rich(
+              TextSpan(
+                style: style,
+                children: [
+                  TextSpan(text: tail),
+                  WidgetSpan(
+                    alignment: PlaceholderAlignment.middle,
+                    child: caret!,
+                  ),
+                ],
+              ),
+            );
+          },
+          child: const _StreamCaret(),
+        ),
+      ],
+    );
+  }
+}
+
+class _StreamCaret extends StatefulWidget {
+  const _StreamCaret();
+
+  @override
+  State<_StreamCaret> createState() => _StreamCaretState();
+}
+
+class _StreamCaretState extends State<_StreamCaret>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _blink = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 560),
+  );
+  late final Animation<double> _opacity = Tween<double>(
+    begin: 0.25,
+    end: 1,
+  ).animate(_blink);
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || MediaQuery.of(context).disableAnimations) return;
+      _blink.repeat(reverse: true);
     });
   }
 
   @override
   void dispose() {
-    _timer?.cancel();
+    _blink.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return MarkdownContent(data: _rendered, selectable: true);
+    final bar = SizedBox(
+      width: 6,
+      height: 15,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: context.kite.accent,
+          borderRadius: BorderRadius.circular(1),
+        ),
+      ),
+    );
+    if (MediaQuery.of(context).disableAnimations) return bar;
+    return FadeTransition(opacity: _opacity, child: bar);
   }
 }
 
 class _Entrance extends StatefulWidget {
-  const _Entrance({required this.messageId, required this.child});
+  const _Entrance({
+    required this.messageId,
+    required this.child,
+    this.handoffKey,
+  });
 
   final String messageId;
+  final String? handoffKey;
   final Widget child;
 
   static final Set<String> _seenIds = <String>{};
@@ -896,14 +1079,22 @@ class _EntranceState extends State<_Entrance> {
   @override
   void initState() {
     super.initState();
-    if (_Entrance._seenIds.contains(widget.messageId)) {
-      _shouldAnimate = false;
-    } else {
-      _shouldAnimate = true;
+    final handoff = widget.handoffKey == null
+        ? null
+        : 'run:${widget.handoffKey}';
+    final seen =
+        _Entrance._seenIds.contains(widget.messageId) ||
+        (handoff != null && _Entrance._seenIds.contains(handoff));
+    // The local draft replaced the live bubble; fading it (and the server
+    // copy that follows) flashes text that is already on screen.
+    final draft = widget.messageId.startsWith('local-assistant-');
+    _shouldAnimate = !seen && !draft;
+    if (!seen) {
       if (_Entrance._seenIds.length > 250) {
         _Entrance._seenIds.remove(_Entrance._seenIds.first);
       }
       _Entrance._seenIds.add(widget.messageId);
+      if (handoff != null) _Entrance._seenIds.add(handoff);
     }
   }
 

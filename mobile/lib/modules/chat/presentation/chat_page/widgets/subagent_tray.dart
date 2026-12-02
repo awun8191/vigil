@@ -15,9 +15,14 @@ import '../../../data/sources/chat_remote_source.dart';
 /// Floating background subagents pill & inspector drawer above `InputPill`
 /// matching `web/src/components/chat/SubagentTray.tsx`.
 class SubagentTray extends StatefulWidget {
-  const SubagentTray({super.key, required this.sessionId});
+  const SubagentTray({
+    super.key,
+    required this.sessionId,
+    this.runActive = false,
+  });
 
   final String sessionId;
+  final bool runActive;
 
   @override
   State<SubagentTray> createState() => _SubagentTrayState();
@@ -39,8 +44,8 @@ class _SubagentTrayState extends State<SubagentTray> {
   @override
   void initState() {
     super.initState();
+    _syncPolling();
     _fetch();
-    _pollTimer = Timer.periodic(const Duration(seconds: 6), (_) => _fetch());
   }
 
   @override
@@ -48,6 +53,11 @@ class _SubagentTrayState extends State<SubagentTray> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.sessionId != widget.sessionId) {
       _dismissedIds.clear();
+      _subagents = const [];
+      _syncPolling();
+      _fetch();
+    } else if (oldWidget.runActive != widget.runActive) {
+      _syncPolling();
       _fetch();
     }
   }
@@ -59,12 +69,25 @@ class _SubagentTrayState extends State<SubagentTray> {
     super.dispose();
   }
 
+  void _syncPolling() {
+    final shouldPoll = widget.runActive || _subagents.any((s) => s.isActive);
+    if (shouldPoll && _pollTimer == null) {
+      _pollTimer = Timer.periodic(const Duration(seconds: 6), (_) => _fetch());
+    } else if (!shouldPoll && _pollTimer != null) {
+      _pollTimer?.cancel();
+      _pollTimer = null;
+    }
+  }
+
   Future<void> _fetch() async {
     final remote = _remote;
     if (remote == null || widget.sessionId.isEmpty) return;
     try {
       final list = await remote.listSubagents(sessionId: widget.sessionId);
-      if (mounted) setState(() => _subagents = list);
+      if (mounted) {
+        setState(() => _subagents = list);
+        _syncPolling();
+      }
     } catch (_) {
       // Quietly ignore transient network/offline errors.
     }

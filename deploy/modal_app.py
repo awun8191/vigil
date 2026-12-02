@@ -23,6 +23,8 @@ import subprocess
 import modal
 
 APP_NAME = os.environ.get("MODAL_APP_NAME", "vigil")
+WORKSPACE_MOUNT_PATH = "/var/vigil/workspaces"
+WORKSPACE_VOLUME_NAME = os.environ.get("MODAL_WORKSPACE_VOLUME", "vigil-workspaces")
 
 # Directories are relative to this file, so the command works from any cwd.
 _REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -65,7 +67,11 @@ api_image = (
     # Build steps must precede add_local_*. Modal rejects a run step that
     # follows a local file copy.
     .workdir("/app")
-    .env({"PYTHONPATH": "/app", "VIGIL_BUILD": _build_tag()})
+    .env({
+        "PYTHONPATH": "/app",
+        "VIGIL_BUILD": _build_tag(),
+        "MODAL_WORKSPACE_VOLUME": WORKSPACE_VOLUME_NAME,
+    })
     .add_local_dir(os.path.join(_BACKEND, "src"), remote_path="/app/src")
     .add_local_dir(
         os.path.join(_BACKEND, "alembic"), remote_path="/app/alembic"
@@ -79,6 +85,10 @@ api_image = (
 )
 
 app = modal.App(name=APP_NAME)
+workspace_volume = modal.Volume.from_name(
+    WORKSPACE_VOLUME_NAME,
+    create_if_missing=True,
+)
 
 
 def _secret() -> modal.Secret:
@@ -111,6 +121,7 @@ def _llm_secret() -> modal.Secret:
 @app.function(
     image=api_image,
     secrets=[_secret(), _llm_secret()],
+    volumes={WORKSPACE_MOUNT_PATH: workspace_volume},
     # A Vigil run streams for up to five minutes, and the client resumes with
     # Last-Event-ID, so the ceiling is generous. Measured on Modal: a single
     # SSE response stayed open for 601 seconds without drift.
@@ -214,6 +225,7 @@ def mint_pairing_code() -> str:
 @app.function(
     image=api_image,
     secrets=[_secret(), _llm_secret()],
+    volumes={WORKSPACE_MOUNT_PATH: workspace_volume},
     timeout=1800,
     # Ten minutes, or every fifteen minutes when the install is idle, so a
     # quiet system does not pay for wake-ups that find no work. The API also

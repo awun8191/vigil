@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:equatable/equatable.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../core/constants/app_constants.dart';
@@ -38,6 +39,10 @@ class ChatBloc extends Bloc<ChatEvent, ChatState> {
   final ChatRepository _repository;
   final AppLogger _log;
 
+  /// In-flight assistant text. Deltas write here and do not emit [ChatState],
+  /// so the transcript is not rebuilt on every token.
+  final ValueNotifier<String> liveText = ValueNotifier<String>('');
+
   StreamSubscription<RunEvent>? _runSubscription;
   String? _activeRunId;
   int _lastStep = 0;
@@ -47,6 +52,7 @@ class ChatBloc extends Bloc<ChatEvent, ChatState> {
   @override
   Future<void> close() {
     _runSubscription?.cancel();
+    liveText.dispose();
     return super.close();
   }
 
@@ -137,6 +143,9 @@ class ChatBloc extends Bloc<ChatEvent, ChatState> {
         ? text
         : 'Please review the attached file(s).';
 
+    _streamedText.clear();
+    if (liveText.value.isNotEmpty) liveText.value = '';
+
     // Optimistic user bubble.
     final optimistic = MessageDto(
       id: 'local-${DateTime.now().microsecondsSinceEpoch}',
@@ -168,7 +177,8 @@ class ChatBloc extends Bloc<ChatEvent, ChatState> {
         final uploaded = await remote.uploadRunFiles(
           sessionId: session.sessionId,
           files: [
-            for (final f in event.attachments) (filename: f.name, bytes: f.bytes),
+            for (final f in event.attachments)
+              (filename: f.name, bytes: f.bytes),
           ],
         );
         run = await remote.startRun(
@@ -176,9 +186,7 @@ class ChatBloc extends Bloc<ChatEvent, ChatState> {
           sessionId: session.sessionId,
           initialPrompt: promptText,
           scope: scope,
-          attachments: [
-            for (final u in uploaded) u.toRunAttachmentJson(),
-          ],
+          attachments: [for (final u in uploaded) u.toRunAttachmentJson()],
         );
       } else {
         run = await _repository.startRun(
@@ -194,6 +202,18 @@ class ChatBloc extends Bloc<ChatEvent, ChatState> {
       _lastStep = 0;
       _streamedText.clear();
       _liveSteps.clear();
+      if (liveText.value.isNotEmpty) liveText.value = '';
+      emit(
+        ChatStreaming(
+          session: session,
+          messages: baseMessages,
+          runId: run.id,
+          streamedText: '',
+          contextUsage: current.contextUsage,
+          pendingApprovals: current.pendingApprovals,
+          hasMore: current.hasMore,
+        ),
+      );
       _listenToRun(run.id, emit);
     } on Failure catch (f) {
       _activeRunId = null;
@@ -250,20 +270,14 @@ class ChatBloc extends Bloc<ChatEvent, ChatState> {
 
     switch (e.type) {
       case RunEventType.messageDelta:
-        _streamedText.write(e.deltaText);
-        final base = current is ChatStreaming ? current : null;
-        emit(
-          ChatStreaming(
-            session: session,
-            messages: messages,
-            runId: e.runId,
-            streamedText: _streamedText.toString(),
-            toolActivity: base?.toolActivity,
-            liveSteps: List.unmodifiable(_liveSteps),
-            contextUsage: current.contextUsage,
-            pendingApprovals: current.pendingApprovals,
-          ),
-        );
+        final delta = e.deltaText;
+        if (delta.isEmpty) break;
+        _streamedText.write(delta);
+        final text = _streamedText.toString();
+        // Notify the live bubble only. Emitting here rebuilt every visible
+        // message and reparsed its markdown on each token.
+        if (liveText.value != text) liveText.value = text;
+        break;
 
       case RunEventType.thought:
         _liveSteps.add(RunStepDto.fromEvent(e));
@@ -373,12 +387,25 @@ class ChatBloc extends Bloc<ChatEvent, ChatState> {
     Emitter<ChatState> emit, {
     required bool failed,
   }) {
+    final runId = _activeRunId;
+    final draft = _streamedText.toString();
     _activeRunId = null;
     _runSubscription?.cancel();
     _runSubscription = null;
+    _streamedText.clear();
+    _liveSteps.clear();
 
     final session = current.session;
     if (session == null) return;
+
+    // Keep the reply on screen while history reloads. Clearing the live bubble
+    // first left a blank gap at the end of every run.
+    final messages = _withDraftReply(
+      current.messages,
+      sessionId: session.sessionId,
+      runId: runId,
+      text: draft,
+    );
 
     // Reload persisted history so the assistant message (stored server-side)
     // replaces the local optimistic/streamed view with canonical content.
@@ -422,7 +449,7 @@ class ChatBloc extends Bloc<ChatEvent, ChatState> {
             message: 'The run failed. Check the details and retry.',
           ),
           session: session,
-          messages: current.messages,
+          messages: messages,
           contextUsage: current.contextUsage,
           pendingApprovals: current.pendingApprovals,
         ),
@@ -431,12 +458,38 @@ class ChatBloc extends Bloc<ChatEvent, ChatState> {
       emit(
         ChatIdle(
           session: session,
-          messages: current.messages,
+          messages: messages,
           contextUsage: current.contextUsage,
           pendingApprovals: current.pendingApprovals,
+          hasMore: current.hasMore,
         ),
       );
     }
+  }
+
+  List<MessageDto> _withDraftReply(
+    List<MessageDto> messages, {
+    required String sessionId,
+    required String? runId,
+    required String text,
+  }) {
+    if (text.isEmpty) return messages;
+    if (messages.isNotEmpty &&
+        !messages.last.isUser &&
+        messages.last.content == text) {
+      return messages;
+    }
+    return [
+      ...messages,
+      MessageDto(
+        id: 'local-assistant-${runId ?? 'run'}',
+        sessionId: sessionId,
+        role: 'assistant',
+        content: text,
+        createdAt: DateTime.now(),
+        runId: runId,
+      ),
+    ];
   }
 
   void _onStreamEnded(StreamEnded event, Emitter<ChatState> emit) {

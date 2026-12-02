@@ -1508,6 +1508,7 @@ class RunsService:
                 await self.journal.set_workspace_ref(run.id, str(workspace_dir))
             workspace_dir.mkdir(parents=True, exist_ok=True)
             artifacts_svc = ArtifactsService(session=self.session, settings=self.settings)
+            any_committed = False
 
             for raw in attachment_list:
                 raw_name = (
@@ -1537,9 +1538,24 @@ class RunsService:
                 dest_path = (workspace_dir.resolve() / safe_name).resolve()
                 if raw_host_path:
                     src_path = Path(str(raw_host_path))
+                    if not src_path.is_file():
+                        from src.integrations.workspace_volume import (
+                            read_workspace_volume_bytes,
+                            reload_workspace_volume,
+                        )
+
+                        await reload_workspace_volume()
+                        if not src_path.is_file():
+                            vol_data = await read_workspace_volume_bytes(
+                                src_path, self.settings.WORKSPACE_BASE_PATH
+                            )
+                            if vol_data is not None:
+                                dest_path.write_bytes(vol_data)
+                                any_committed = True
                     if src_path.is_file() and src_path.resolve() != dest_path:
                         try:
                             dest_path.write_bytes(src_path.read_bytes())
+                            any_committed = True
                         except OSError:
                             dest_path = src_path.resolve()
                     elif src_path.is_file():
@@ -1559,6 +1575,11 @@ class RunsService:
                     )
                 except Exception:  # noqa: BLE001
                     pass
+
+            if any_committed:
+                from src.integrations.workspace_volume import commit_workspace_volume
+
+                await commit_workspace_volume()
 
         effective_prompt = self._format_prompt_with_attachments(
             initial_prompt, attachment_list

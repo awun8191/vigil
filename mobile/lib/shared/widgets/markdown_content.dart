@@ -4,6 +4,31 @@ import 'package:markdown/markdown.dart' show ExtensionSet;
 
 import '../../core/theme/kite_theme.dart';
 
+/// Splits a growing assistant reply into a markdown-stable prefix and a
+/// plain-text tail. The prefix ends on a blank line outside an open fence so
+/// the markdown parser runs when a block finishes, not on every token.
+(String committed, String tail) splitStreamingMarkdown(String text) {
+  var fence = 0;
+  var lastBlank = -1;
+  final n = text.length;
+  for (var i = 0; i < n - 1; i++) {
+    final unit = text.codeUnitAt(i);
+    if (unit == 96 &&
+        text.codeUnitAt(i + 1) == 96 &&
+        i + 2 < n &&
+        text.codeUnitAt(i + 2) == 96) {
+      fence++;
+      i += 2;
+      continue;
+    }
+    if (fence.isEven && unit == 10 && text.codeUnitAt(i + 1) == 10) {
+      lastBlank = i;
+    }
+  }
+  if (lastBlank < 0) return ('', text);
+  return (text.substring(0, lastBlank), text.substring(lastBlank + 2));
+}
+
 /// GFM markdown body used for assistant messages and artifact previews.
 ///
 /// Caches [MarkdownStyleSheet] per brightness/base-style and precompiles the

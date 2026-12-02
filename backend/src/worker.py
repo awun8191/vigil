@@ -132,7 +132,13 @@ def _payload_run_id(job: JobDTO) -> UUID:
 
 async def _drive_run(job: JobDTO, context: JobContext, run_id: UUID) -> None:
     """Drive one run through the loop with the real tools of that run."""
+    from src.integrations.workspace_volume import (
+        commit_workspace_volume,
+        reload_workspace_volume,
+    )
     from src.modules.runs.state import AWAITING_RUN_STATUSES
+
+    await reload_workspace_volume()
 
     executor = build_tool_executor(
         context.session,
@@ -162,6 +168,7 @@ async def _drive_run(job: JobDTO, context: JobContext, run_id: UUID) -> None:
             run_result is not None and run_result.status in AWAITING_RUN_STATUSES
         )
         await executor.close(close_browser=not keep_browser)
+        await commit_workspace_volume()
 
 
 async def _run_background_tool(

@@ -135,13 +135,19 @@ void main() {
         isA<ChatRunStarting>()
             .having((s) => s.pendingPrompt, 'prompt', 'hello')
             .having((s) => s.messages.last.content, 'optimistic', 'hello'),
-        isA<ChatStreaming>().having((s) => s.streamedText, 'delta', 'Hel'),
-        isA<ChatStreaming>().having((s) => s.streamedText, 'delta', 'Hello'),
-        isA<ChatIdle>(),
+        // One streaming state for the run. Token deltas update liveText and
+        // do not emit again.
+        isA<ChatStreaming>().having((s) => s.streamedText, 'delta', ''),
+        isA<ChatIdle>()
+            .having((s) => s.messages.last.role, 'role', 'assistant')
+            .having((s) => s.messages.last.content, 'draft', 'Hello'),
         // History reload replaces the optimistic view with persisted messages
         // (empty in this fixture).
         isA<ChatIdle>().having((s) => s.messages, 'reloaded', isEmpty),
       ],
+      verify: (bloc) {
+        expect(bloc.liveText.value, 'Hello');
+      },
     );
 
     blocTest<ChatBloc, ChatState>(
@@ -172,6 +178,7 @@ void main() {
       skip: 2,
       expect: () => [
         isA<ChatRunStarting>(),
+        isA<ChatStreaming>(),
         isA<ChatAwaitingApproval>()
             .having((s) => s.approval.id, 'approval', 'a1')
             .having((s) => s.approval.toolName, 'tool', 'gmail_send'),

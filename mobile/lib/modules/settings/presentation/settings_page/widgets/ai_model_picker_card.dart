@@ -180,11 +180,15 @@ class _AiModelPickerCardState extends State<AiModelPickerCard> {
                               ),
                             ),
                             if (activeProvider != null) ...[
-                              Text(
-                                ' · ${activeProvider.displayName}',
-                                style: t.meta.copyWith(
-                                  fontSize: 11.5,
-                                  color: p.textMuted,
+                              Flexible(
+                                child: Text(
+                                  ' · ${activeProvider.displayName}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: t.meta.copyWith(
+                                    fontSize: 11.5,
+                                    color: p.textMuted,
+                                  ),
                                 ),
                               ),
                             ],

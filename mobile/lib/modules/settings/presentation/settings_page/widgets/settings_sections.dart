@@ -1008,7 +1008,10 @@ class _SecuritySandboxSectionState extends State<SecuritySandboxSection> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         Text(
                           'Sandbox internet access',
@@ -1017,7 +1020,6 @@ class _SecuritySandboxSectionState extends State<SecuritySandboxSection> {
                             fontWeight: FontWeight.w600,
                           ),
                         ),
-                        const SizedBox(width: 8),
                         Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 8,

@@ -1219,6 +1219,10 @@ class RunToolExecutor:
                 preview=preview,
             )
         )
+        if is_file:
+            from src.integrations.workspace_volume import commit_workspace_volume
+
+            await commit_workspace_volume()
         if isinstance(result.content, dict):
             result.content.setdefault("preview", preview)
             result.content.setdefault("artifact_id", str(saved.id))

@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -10,6 +11,7 @@ import '../../../../../shared/widgets/document_modal.dart';
 import '../../../../../shared/widgets/kite_card.dart';
 import '../../../../../shared/widgets/markdown_content.dart';
 import '../../../../../shared/widgets/pressable.dart';
+import '../../../data/artifact_cache.dart';
 import '../../../data/models/chat_models.dart';
 import '../../../data/sources/chat_remote_source.dart';
 
@@ -170,6 +172,17 @@ List<DeliverableItem> buildDeliverables(
   return items;
 }
 
+/// Artifact rows store a short snippet. This reads the file so the card and
+/// the preview can show the document, caching hits and missing/404 responses.
+Future<String?> readDeliverableText(String artifactId) async {
+  if (!sl.isRegistered<ChatRemoteSource>()) return null;
+  final entry = await ArtifactCache.loadText(artifactId, () async {
+    final txt = await sl<ChatRemoteSource>().readArtifactText(artifactId);
+    return txt.isEmpty ? null : txt;
+  });
+  return entry.isReady ? entry.value : null;
+}
+
 String _formatBytes(int bytes) {
   if (bytes <= 0) return '';
   if (bytes < 1024) return '$bytes B';
@@ -179,8 +192,7 @@ String _formatBytes(int bytes) {
 
 IconData _iconForFormat(DeliverableFormat format) => switch (format) {
   DeliverableFormat.image => Icons.image_outlined,
-  DeliverableFormat.xlsx ||
-  DeliverableFormat.csv => Icons.table_chart_outlined,
+  DeliverableFormat.xlsx || DeliverableFormat.csv => Icons.table_chart_outlined,
   DeliverableFormat.html => Icons.code_rounded,
   DeliverableFormat.pdf ||
   DeliverableFormat.docx ||
@@ -202,13 +214,38 @@ class ArtifactCard extends StatefulWidget {
 class _ArtifactCardState extends State<ArtifactCard> {
   Uint8List? _bytes;
   String? _fullText;
+  String? _attemptedBytesId;
+  String? _attemptedTextId;
   bool _loading = false;
   int _activeSheet = 0;
+  ValueNotifier<Uint8List?>? _openImageNotifier;
+  ValueNotifier<String>? _openTextNotifier;
+
+  bool get _canReadText =>
+      widget.item.artifactId != null &&
+      widget.item.format != DeliverableFormat.image;
 
   @override
   void initState() {
     super.initState();
-    _bytes = widget.item.localBytes;
+    _syncFromItem();
+    if (_bytes == null &&
+        widget.item.artifactId != null &&
+        widget.item.format == DeliverableFormat.image) {
+      _loadBytes();
+    }
+    _loadTextIfNeeded();
+  }
+
+  @override
+  void didUpdateWidget(ArtifactCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.item.artifactId == widget.item.artifactId &&
+        oldWidget.item.localBytes == widget.item.localBytes) {
+      return;
+    }
+    _syncFromItem();
+    _loadTextIfNeeded();
     if (_bytes == null &&
         widget.item.artifactId != null &&
         widget.item.format == DeliverableFormat.image) {
@@ -216,40 +253,72 @@ class _ArtifactCardState extends State<ArtifactCard> {
     }
   }
 
+  void _syncFromItem() {
+    final id = widget.item.artifactId;
+    final cachedBytes = id != null ? ArtifactCache.peekBytes(id) : null;
+    final cachedText = id != null ? ArtifactCache.peekText(id) : null;
+    _bytes = widget.item.localBytes ?? cachedBytes?.value;
+    _fullText = cachedText?.value;
+    _attemptedBytesId = cachedBytes != null && cachedBytes.isUnavailable
+        ? id
+        : null;
+    _attemptedTextId = cachedText != null && cachedText.isUnavailable
+        ? id
+        : null;
+  }
+
   Future<void> _loadBytes() async {
     final id = widget.item.artifactId;
     if (id == null || !sl.isRegistered<ChatRemoteSource>()) return;
-    setState(() => _loading = true);
-    try {
-      final raw = await sl<ChatRemoteSource>().downloadArtifactBytes(id);
+    final cached = ArtifactCache.peekBytes(id);
+    if (cached != null && cached.isReady) {
       if (mounted) {
         setState(() {
-          _bytes = Uint8List.fromList(raw);
+          _bytes = cached.value;
           _loading = false;
         });
+        _openImageNotifier?.value = cached.value;
       }
-    } catch (_) {
-      if (mounted) setState(() => _loading = false);
+      return;
     }
+    if ((cached != null && cached.isUnavailable) || _attemptedBytesId == id) {
+      return;
+    }
+    _attemptedBytesId = id;
+    setState(() => _loading = true);
+    final entry = await ArtifactCache.loadBytes(id, () async {
+      final raw = await sl<ChatRemoteSource>().downloadArtifactBytes(id);
+      return raw.isEmpty ? null : Uint8List.fromList(raw);
+    });
+    if (!mounted || widget.item.artifactId != id) return;
+    setState(() {
+      if (entry.isReady) _bytes = entry.value;
+      _loading = false;
+    });
+    if (entry.isReady) _openImageNotifier?.value = entry.value;
   }
 
   Future<void> _loadTextIfNeeded() async {
-    if (_fullText != null ||
-        widget.item.artifactId == null ||
-        !sl.isRegistered<ChatRemoteSource>()) {
+    final id = widget.item.artifactId;
+    if (_fullText != null || id == null || !_canReadText) return;
+    final cached = ArtifactCache.peekText(id);
+    if (cached != null && cached.isReady) {
+      if (mounted) {
+        setState(() => _fullText = cached.value);
+        if (cached.value != null && cached.value!.isNotEmpty) {
+          _openTextNotifier?.value = cached.value!;
+        }
+      }
       return;
     }
-    if (widget.item.format == DeliverableFormat.image ||
-        widget.item.format == DeliverableFormat.pdf) {
+    if ((cached != null && cached.isUnavailable) || _attemptedTextId == id) {
       return;
     }
-    try {
-      final txt = await sl<ChatRemoteSource>().readArtifactText(
-        widget.item.artifactId!,
-      );
-      if (mounted && txt.isNotEmpty) setState(() => _fullText = txt);
-    } catch (_) {
-      // Keep inline preview fallback.
+    _attemptedTextId = id;
+    final txt = await readDeliverableText(id);
+    if (mounted && widget.item.artifactId == id && txt != null && txt.isNotEmpty) {
+      setState(() => _fullText = txt);
+      _openTextNotifier?.value = txt;
     }
   }
 
@@ -261,26 +330,38 @@ class _ArtifactCardState extends State<ArtifactCard> {
       _loadBytes();
     }
 
-    final textPayload = _fullText ?? widget.item.preview ?? '';
+    final text = ValueNotifier<String>(_fullText ?? widget.item.preview ?? '');
+    final imageBytes = ValueNotifier<Uint8List?>(_bytes);
+    _openTextNotifier = text;
+    _openImageNotifier = imageBytes;
     DocumentModal.show(
       context,
       title: widget.item.name,
-      action: textPayload.isNotEmpty
-          ? DocumentModalActionPill(
-              label: 'Copy',
-              icon: Icons.copy_rounded,
-              onTap: () {
-                Clipboard.setData(ClipboardData(text: textPayload));
-                Navigator.of(context).pop();
-              },
-            )
-          : null,
+      action: ValueListenableBuilder<String>(
+        valueListenable: text,
+        builder: (context, value, _) {
+          if (value.isEmpty) return const SizedBox(width: 44, height: 44);
+          return DocumentModalActionPill(
+            label: 'Copy',
+            icon: Icons.copy_rounded,
+            onTap: () {
+              Clipboard.setData(ClipboardData(text: value));
+              Navigator.of(context).pop();
+            },
+          );
+        },
+      ),
       child: _ModalViewerBody(
         item: widget.item,
-        bytes: _bytes,
-        text: textPayload,
+        bytes: imageBytes,
+        text: text,
       ),
-    );
+    ).whenComplete(() {
+      if (identical(_openTextNotifier, text)) _openTextNotifier = null;
+      if (identical(_openImageNotifier, imageBytes)) _openImageNotifier = null;
+      text.dispose();
+      imageBytes.dispose();
+    });
   }
 
   @override
@@ -351,11 +432,7 @@ class _ArtifactCardState extends State<ArtifactCard> {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(
-                      Icons.open_in_full_rounded,
-                      size: 12,
-                      color: p.text,
-                    ),
+                    Icon(Icons.open_in_full_rounded, size: 12, color: p.text),
                     const SizedBox(width: 4),
                     Text(
                       'Preview',
@@ -397,30 +474,25 @@ class _ArtifactCardState extends State<ArtifactCard> {
               onSelectSheet: (idx) => setState(() => _activeSheet = idx),
               maxRows: 8,
             ),
-          ] else if ((_fullText ?? item.preview)?.trim().isNotEmpty ?? false) ...[
+          ] else if ((_fullText ?? item.preview)?.trim().isNotEmpty ??
+              false) ...[
             const SizedBox(height: 10),
             Container(
               width: double.infinity,
-              constraints: const BoxConstraints(maxHeight: 140),
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
                 color: p.panelInsetStrong,
                 borderRadius: BorderRadius.circular(12),
               ),
-              child: SingleChildScrollView(
-                physics: const NeverScrollableScrollPhysics(),
-                child: item.format == DeliverableFormat.markdown
-                    ? MarkdownContent(
-                        data: _fullText ?? item.preview!,
-                        selectable: false,
-                      )
-                    : Text(
-                        _fullText ?? item.preview!,
-                        maxLines: 6,
-                        overflow: TextOverflow.ellipsis,
-                        style: t.mono.copyWith(fontSize: 11.5),
-                      ),
-              ),
+              child: item.format == DeliverableFormat.markdown
+                  ? MarkdownContent(
+                      data: _fullText ?? item.preview!,
+                      selectable: false,
+                    )
+                  : Text(
+                      _fullText ?? item.preview!,
+                      style: t.mono.copyWith(fontSize: 11.5, height: 1.45),
+                    ),
             ),
           ],
         ],
@@ -437,8 +509,8 @@ class _ModalViewerBody extends StatefulWidget {
   });
 
   final DeliverableItem item;
-  final Uint8List? bytes;
-  final String text;
+  final ValueListenable<Uint8List?> bytes;
+  final ValueNotifier<String> text;
 
   @override
   State<_ModalViewerBody> createState() => _ModalViewerBodyState();
@@ -448,64 +520,99 @@ class _ModalViewerBodyState extends State<_ModalViewerBody> {
   int _activeSheet = 0;
 
   @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final id = widget.item.artifactId;
+    if (id == null || widget.item.format == DeliverableFormat.image) return;
+    if (ArtifactCache.peekText(id) != null) return;
+    final txt = await readDeliverableText(id);
+    if (!mounted || txt == null || txt.isEmpty) return;
+    widget.text.value = txt;
+  }
+
+  @override
   Widget build(BuildContext context) {
     final p = context.kite;
     final t = context.kiteType;
 
     if (widget.item.format == DeliverableFormat.image) {
-      if (widget.bytes != null) {
-        return Center(
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(22),
-            child: InteractiveViewer(
-              minScale: 0.8,
-              maxScale: 4.0,
-              child: Image.memory(widget.bytes!, fit: BoxFit.contain),
+      return ValueListenableBuilder<Uint8List?>(
+        valueListenable: widget.bytes,
+        builder: (context, bytes, _) {
+          if (bytes != null && bytes.isNotEmpty) {
+            return Center(
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(22),
+                child: InteractiveViewer(
+                  minScale: 0.8,
+                  maxScale: 4.0,
+                  child: Image.memory(bytes, fit: BoxFit.contain),
+                ),
+              ),
+            );
+          }
+          return Center(
+            child: Text(
+              'Image preview unavailable.',
+              style: t.body.copyWith(color: Colors.white70),
             ),
-          ),
-        );
-      }
-      return Center(
-        child: Text(
-          'Image preview unavailable.',
-          style: t.body.copyWith(color: Colors.white70),
-        ),
+          );
+        },
       );
     }
 
-    final sheets =
-        (widget.item.format == DeliverableFormat.csv ||
-            widget.item.format == DeliverableFormat.xlsx)
-        ? _parseSheets(widget.text, widget.item.format == DeliverableFormat.xlsx)
-        : const <_ParsedSheet>[];
+    return ValueListenableBuilder<String>(
+      valueListenable: widget.text,
+      builder: (context, text, _) {
+        final sheets =
+            (widget.item.format == DeliverableFormat.csv ||
+                widget.item.format == DeliverableFormat.xlsx)
+            ? _parseSheets(text, widget.item.format == DeliverableFormat.xlsx)
+            : const <_ParsedSheet>[];
 
-    return KiteCard(
-      radius: 24,
-      color: p.surfaceSolid,
-      padding: const EdgeInsets.all(16),
-      child: sheets.isNotEmpty
-          ? _SheetPreview(
-              sheets: sheets,
-              activeIndex: _activeSheet,
-              onSelectSheet: (i) => setState(() => _activeSheet = i),
-              maxRows: 300,
-              expanded: true,
-            )
-          : SingleChildScrollView(
-              child: widget.item.format == DeliverableFormat.markdown
-                  ? MarkdownContent(
-                      data: widget.text.isNotEmpty
-                          ? widget.text
-                          : '*Document ready.*',
-                      selectable: true,
-                    )
-                  : SelectableText(
-                      widget.text.isNotEmpty
-                          ? widget.text
-                          : 'Document ready (${widget.item.path}).',
-                      style: t.mono.copyWith(fontSize: 12.5, color: p.text),
-                    ),
-            ),
+        final body = sheets.isNotEmpty
+            ? _SheetPreview(
+                sheets: sheets,
+                activeIndex: _activeSheet,
+                onSelectSheet: (i) => setState(() => _activeSheet = i),
+                maxRows: null,
+                expanded: true,
+              )
+            : widget.item.format == DeliverableFormat.markdown
+            ? MarkdownContent(
+                data: text.isNotEmpty ? text : '*Document ready.*',
+                selectable: true,
+              )
+            : SelectableText(
+                text.isNotEmpty
+                    ? text
+                    : 'Document ready (${widget.item.path}).',
+                style: t.mono.copyWith(fontSize: 12.5, color: p.text),
+              );
+
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            final card = KiteCard(
+              radius: 24,
+              color: p.surfaceSolid,
+              padding: const EdgeInsets.all(16),
+              child: body,
+            );
+            if (!constraints.maxHeight.isFinite) return card;
+            if (sheets.isNotEmpty) {
+              return SizedBox(height: constraints.maxHeight, child: card);
+            }
+            return SizedBox(
+              height: constraints.maxHeight,
+              child: SingleChildScrollView(child: card),
+            );
+          },
+        );
+      },
     );
   }
 }
@@ -537,6 +644,10 @@ class PendingAttachmentChip extends StatelessWidget {
       if (fmt != DeliverableFormat.image) {
         decoded = utf8.decode(bytes, allowMalformed: true);
       }
+      final text = ValueNotifier<String>(decoded);
+      final imageBytes = ValueNotifier<Uint8List?>(
+        fmt == DeliverableFormat.image ? raw : null,
+      );
       DocumentModal.show(
         context,
         title: name,
@@ -550,10 +661,13 @@ class PendingAttachmentChip extends StatelessWidget {
             format: fmt,
             localBytes: fmt == DeliverableFormat.image ? raw : null,
           ),
-          bytes: fmt == DeliverableFormat.image ? raw : null,
-          text: decoded,
+          bytes: imageBytes,
+          text: text,
         ),
-      );
+      ).whenComplete(() {
+        text.dispose();
+        imageBytes.dispose();
+      });
     }
 
     return KiteCard(
@@ -669,7 +783,7 @@ class _SheetPreview extends StatelessWidget {
   final List<_ParsedSheet> sheets;
   final int activeIndex;
   final ValueChanged<int> onSelectSheet;
-  final int maxRows;
+  final int? maxRows;
   final bool expanded;
 
   @override
@@ -679,7 +793,10 @@ class _SheetPreview extends StatelessWidget {
     final sheet = sheets[activeIndex.clamp(0, sheets.length - 1)];
     final headers = sheet.rows.isNotEmpty ? sheet.rows.first : const <String>[];
     final body = sheet.rows.length > 1
-        ? sheet.rows.skip(1).take(maxRows).toList(growable: false)
+        ? sheet.rows
+              .skip(1)
+              .take(maxRows ?? sheet.rows.length)
+              .toList(growable: false)
         : const <List<String>>[];
 
     final table = SingleChildScrollView(
