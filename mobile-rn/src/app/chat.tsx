@@ -2,8 +2,10 @@
  * Chat screen at phone width (390): full-width message column, assistant
  * bubbles left, user bubbles right (~65%), thinking capsule, inline approval
  * card, streaming row, jump-to-bottom button, and the composer pinned above
- * the bottom safe area. Live feed via `useChatFeed` (contract endpoints);
- * fixtures only survive as the shape-mismatch fallback inside the hook.
+ * the bottom safe area. Live feed via `useChatFeed` (contract endpoints):
+ * history rows render as bubbles, an empty history renders `EmptyState`,
+ * initial load shows the capsule loading state, and failures surface the
+ * error banner with retry.
  */
 import { useEffect, useRef, useState } from 'react';
 import type { ComponentRef } from 'react';
@@ -91,14 +93,14 @@ export default function ChatScreen() {
           { paddingTop: 112, paddingBottom: 176 },
         ]}
       >
-        {showEmpty || messages === null ? (
-          messages === null && feed.loading ? null : (
-            <EmptyState
-              colors={colors}
-              greeting={timeOfDayGreeting(now.getHours())}
-              dateLine={dateLine}
-            />
-          )
+        {messages === null && feed.loading ? (
+          <ThinkingCapsule steps={[]} colors={colors} summary="Thinking..." />
+        ) : showEmpty || messages === null ? (
+          <EmptyState
+            colors={colors}
+            greeting={timeOfDayGreeting(now.getHours())}
+            dateLine={dateLine}
+          />
         ) : (
           messages.map((message, index) => {
             const showDay =

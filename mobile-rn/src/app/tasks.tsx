@@ -5,8 +5,9 @@
  *
  * Live data from the backend (docs/mobile-rn-auth-and-endpoints.md §4,
  * Tasks group): rows come from the today probes enriched with the full
- * task lists, suggestions from the recommendations endpoint. Any slice
- * whose response mismatches the contract is held on its fixtures.
+ * task lists, suggestions from the recommendations endpoint. Empty arrays
+ * render the documented empty-state copy; errors surface through the
+ * error card or the banner with retry — never fixture rows.
  */
 import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -39,9 +40,6 @@ import {
   type ValidatedToday,
 } from '@/components/tasks/tasksApi';
 import {
-  FIXTURE_SUGGESTIONS,
-  FIXTURE_USER_TASKS,
-  FIXTURE_VIGIL_TASKS,
   isVigilLive,
   useReduceMotion,
   type TaskSuggestion,
@@ -49,7 +47,6 @@ import {
   type VigilTask,
 } from '@/components/tasks/taskUtils';
 import { ApiError } from '@/lib/api';
-import { useSessionStore } from '@/store/session';
 
 type Pane = 'user' | 'vigil';
 type UserFilter = 'open' | 'all' | 'completed';
@@ -104,7 +101,6 @@ export default function TasksScreen() {
   const reduceMotion = useReduceMotion();
   const router = useRouter();
   const queryClient = useQueryClient();
-  const authed = useSessionStore((s) => s.status === 'authed');
 
   const [pane, setPane] = useState<Pane>('user');
   const [userFilter, setUserFilter] = useState<UserFilter>('open');
@@ -123,16 +119,19 @@ export default function TasksScreen() {
   const [expandedVigilId, setExpandedVigilId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
+  // The auth gate owns access: these queries run unconditionally so a
+  // disabled query can never masquerade as a pending one (v5 keeps
+  // disabled queries in pending status with no data, which would pin the
+  // skeleton on screen). A 401 expires the session and unmounts this
+  // screen; other failures surface through the error card / banner.
   const userListQuery = useQuery({
     queryKey: ['tasks', 'list', 'user'],
     queryFn: () => fetchTaskList('user'),
-    enabled: authed,
     refetchInterval: 30_000,
   });
   const vigilListQuery = useQuery({
     queryKey: ['tasks', 'list', 'vigil'],
     queryFn: () => fetchTaskList('vigil'),
-    enabled: authed,
     refetchInterval: (query) => {
       const items = query.state.data;
       if (!items) return 30_000;
@@ -144,27 +143,21 @@ export default function TasksScreen() {
   const todayQuery = useQuery({
     queryKey: ['tasks', 'today'],
     queryFn: fetchToday,
-    enabled: authed,
     refetchInterval: 30_000,
   });
   const recsQuery = useQuery({
     queryKey: ['tasks', 'recommendations', 'pending'],
     queryFn: fetchRecommendations,
-    enabled: authed,
   });
 
   const today: ValidatedToday | null = todayQuery.data ?? null;
-  // Any slice whose response mismatches the contract throws in its fetcher
-  // and is held here on its fixtures (never reshaped server data).
-  const userTasks: UserTask[] =
-    userListQuery.data === undefined ? FIXTURE_USER_TASKS : buildUserRows(today, userListQuery.data);
-  const vigilTasks: VigilTask[] =
-    vigilListQuery.data === undefined
-      ? FIXTURE_VIGIL_TASKS
-      : buildVigilRows(today, vigilListQuery.data);
+  // Live rows only: the today probes are the primary source and the full
+  // lists enrich them. Empty arrays render the documented empty-state
+  // copy below; errors surface through the error card / banner.
+  const userTasks: UserTask[] = buildUserRows(today, userListQuery.data ?? []);
+  const vigilTasks: VigilTask[] = buildVigilRows(today, vigilListQuery.data ?? []);
   const suggestions: TaskSuggestion[] = useMemo(() => {
-    if (recsQuery.data === undefined) return FIXTURE_SUGGESTIONS;
-    return recsQuery.data.map(toSuggestion);
+    return (recsQuery.data ?? []).map(toSuggestion);
   }, [recsQuery.data]);
 
   const invalidateTasks = () => {
@@ -340,7 +333,10 @@ export default function TasksScreen() {
   });
 
   const mainQueries = [userListQuery, vigilListQuery, recsQuery];
-  const loadingInitial = mainQueries.some((query) => query.isPending && query.data === undefined);
+  // Skeletons only while a query is genuinely fetching (isLoading =
+  // pending + fetching). Disabled/error queries never match, so the
+  // skeleton can never pin the screen after the server answered.
+  const loadingInitial = mainQueries.some((query) => query.isLoading);
   if (loadingInitial) {
     return (
       <ScrollView style={styles.scroll} contentContainerStyle={styles.container}>

@@ -11,7 +11,8 @@
  *
  * Runs on plain `apiRequest` so the foundation client (`src/lib/api.ts`,
  * token + 401→auth gate) stays untouched. 401s expire the session via the
- * registered handler; only transport/other errors surface as the banner.
+ * registered handler; transport/other errors surface as the banner with
+ * retry, and an empty history renders the documented empty state.
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -20,7 +21,7 @@ import { ApiError, apiRequest, getBaseUrl } from '@/lib/api';
 import { streamSse } from '@/lib/sse';
 import { useSessionStore } from '@/store/session';
 
-import { FIXTURE_MESSAGES, type ChatMessage } from './fixtures';
+import type { ChatMessage } from './fixtures';
 import {
   applyRunFrame,
   createInitialRunState,
@@ -123,8 +124,54 @@ export interface ChatFeed {
   error: string | null;
   send: (text: string) => void;
   retry: () => void;
+  /** Re-run the bootstrap (primary → history → approvals → live run). */
+  reload: () => void;
   clearError: () => void;
   decideApproval: (approvalId: string, decision: 'approved' | 'rejected') => void;
+}
+
+/**
+ * Live shape corrections (measured against the deployment):
+ * - `GET /chat/primary` returns the session object directly
+ *   (`{session_id, ...}`); some deployments wrap it in a
+ *   `{session|data|primary}` envelope — unwrap it, never reshape rows.
+ * - `GET /chat/sessions/{id}/messages` returns a bare
+ *   `ChatMessageResponse[]`; accept `{items|messages}` envelopes too.
+ * - `POST .../messages` echoes one row; accept a single-row envelope
+ *   (`{message|item|data}`) or a one-element array as well.
+ */
+function unwrapSession(value: unknown): unknown {
+  if (isChatSession(value)) return value;
+  if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+    const record = value as Record<string, unknown>;
+    for (const key of ['session', 'data', 'primary']) {
+      if (isChatSession(record[key])) return record[key];
+    }
+  }
+  return value;
+}
+
+function extractMessageRows(value: unknown): unknown[] | null {
+  if (Array.isArray(value)) return value;
+  if (value !== null && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    for (const key of ['items', 'messages']) {
+      if (Array.isArray(record[key])) return record[key] as unknown[];
+    }
+  }
+  return null;
+}
+
+function extractSingleMessage(value: unknown): unknown {
+  if (isApiChatMessage(value)) return value;
+  if (Array.isArray(value) && value.length > 0) return value[0];
+  if (value !== null && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    for (const key of ['message', 'item', 'data']) {
+      if (isApiChatMessage(record[key])) return record[key];
+    }
+  }
+  return value;
 }
 
 export function useChatFeed(): ChatFeed {
@@ -132,11 +179,13 @@ export function useChatFeed(): ChatFeed {
   const [messages, setMessages] = useState<ChatMessage[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
+  const [bootstrapKey, setBootstrapKey] = useState(0);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const [runState, setRunState] = useState<ChatRunState | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const sessionIdRef = useRef<string | null>(null);
+  const messagesRef = useRef<ChatMessage[] | null>(null);
   const activeRunIdRef = useRef<string | null>(null);
   const runStateRef = useRef<ChatRunState | null>(null);
   const streamAbortRef = useRef<AbortController | null>(null);
@@ -151,6 +200,10 @@ export function useChatFeed(): ChatFeed {
       streamAbortRef.current?.abort();
     };
   }, []);
+
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
 
   const setRunStateBoth = useCallback((next: ChatRunState | null) => {
     runStateRef.current = next;
@@ -170,18 +223,22 @@ export function useChatFeed(): ChatFeed {
   const loadMessages = useCallback(
     async (target: string) => {
       try {
-        const rows = await apiRequest<unknown>(
+        const raw = await apiRequest<unknown>(
           `/chat/sessions/${target}/messages`,
           { query: { limit: 100 } },
         );
         if (!mountedRef.current) return;
-        if (Array.isArray(rows) && rows.every(isApiChatMessage)) {
+        const rows = extractMessageRows(raw);
+        if (rows !== null && rows.every(isApiChatMessage)) {
           setMessages(toUiMessages(rows));
         } else {
-          // Shape mismatch: hold the list on fixtures (reported upstream).
-          setMessages(FIXTURE_MESSAGES);
+          // Shape mismatch on a 200: surface it through the banner and
+          // render the documented empty state, never fixture rows.
+          setMessages([]);
+          setError('The conversation history had an unexpected format. Retry to reload.');
         }
       } catch (cause) {
+        if (mountedRef.current) setMessages([]);
         failWith(cause);
       }
     },
@@ -307,37 +364,38 @@ export function useChatFeed(): ChatFeed {
     [openStream, setRunStateBoth],
   );
 
-  const ensureSession = useCallback(async (): Promise<string | null> => {
+  const ensureSession = useCallback(async (): Promise<string> => {
     if (sessionIdRef.current) return sessionIdRef.current;
     try {
-      const primary = await apiRequest<unknown>('/chat/primary');
+      const primary = unwrapSession(await apiRequest<unknown>('/chat/primary'));
       if (isChatSession(primary)) {
         sessionIdRef.current = primary.session_id;
         if (mountedRef.current) setSessionId(primary.session_id);
         return primary.session_id;
       }
-      // Shape mismatch: hold the thread on fixtures (reported upstream).
-      return null;
+      throw new Error('The primary conversation had an unexpected format.');
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 404) {
         try {
-          const created = await apiRequest<unknown>('/chat/sessions', {
-            method: 'POST',
-            body: { title: null },
-          });
+          const created = unwrapSession(
+            await apiRequest<unknown>('/chat/sessions', {
+              method: 'POST',
+              body: { title: null },
+            }),
+          );
           if (isChatSession(created)) {
             sessionIdRef.current = created.session_id;
             if (mountedRef.current) setSessionId(created.session_id);
             return created.session_id;
           }
-          return null;
+          throw new Error('Could not start a conversation.');
         } catch (inner) {
           failWith(inner);
-          return null;
+          throw inner;
         }
       }
       failWith(cause);
-      return null;
+      throw cause;
     }
   }, [failWith]);
 
@@ -345,19 +403,26 @@ export function useChatFeed(): ChatFeed {
   useEffect(() => {
     let cancelled = false;
     void (async () => {
-      const target = await ensureSession();
-      if (cancelled || !mountedRef.current) return;
-      if (!target) {
-        setMessages(FIXTURE_MESSAGES);
-        setLoading(false);
+      let target: string;
+      try {
+        target = await ensureSession();
+      } catch {
+        // failWith already surfaced the banner (401s expire the session via
+        // the registered auth handler); render the empty state, not nothing.
+        if (!cancelled && mountedRef.current) {
+          setMessages([]);
+          setLoading(false);
+        }
         return;
       }
+      if (cancelled || !mountedRef.current) return;
       await loadMessages(target);
       if (cancelled || !mountedRef.current) return;
       // Seed the inline approval queue for this thread's live run.
       try {
-        const pending = await apiRequest<unknown>('/approvals');
-        if (Array.isArray(pending) && mountedRef.current) {
+        const raw = await apiRequest<unknown>('/approvals');
+        const pending = Array.isArray(raw) ? raw : extractMessageRows(raw);
+        if (pending !== null && mountedRef.current) {
           const live = pending.filter(isApproval);
           if (live.length > 0) {
             setRunStateBoth({
@@ -399,7 +464,7 @@ export function useChatFeed(): ChatFeed {
     return () => {
       cancelled = true;
     };
-  }, [ensureSession, loadMessages, resumeRun, setRunStateBoth]);
+  }, [bootstrapKey, ensureSession, loadMessages, resumeRun, setRunStateBoth]);
 
   const send = useCallback(
     (text: string) => {
@@ -426,9 +491,11 @@ export function useChatFeed(): ChatFeed {
         });
         try {
           // Contract send endpoint: persists the user turn, echo returns.
-          const echo = await apiRequest<unknown>(
-            `/chat/sessions/${target}/messages`,
-            { method: 'POST', body: { content } },
+          const echo = extractSingleMessage(
+            await apiRequest<unknown>(
+              `/chat/sessions/${target}/messages`,
+              { method: 'POST', body: { content } },
+            ),
           );
           if (mountedRef.current) {
             if (isApiChatMessage(echo)) {
@@ -506,11 +573,30 @@ export function useChatFeed(): ChatFeed {
     [appendMessage, ensureSession, failWith, openStream, sending, setRunStateBoth],
   );
 
+  const reload = useCallback(() => {
+    if (activeRunIdRef.current) return;
+    sessionIdRef.current = null;
+    finalizedRef.current = null;
+    lastPromptRef.current = null;
+    setError(null);
+    setMessages(null);
+    setLoading(true);
+    setRunStateBoth(null);
+    setBootstrapKey((key) => key + 1);
+  }, [setRunStateBoth]);
+
   const retry = useCallback(() => {
     if (sending || activeRunIdRef.current) return;
+    // Nothing loaded yet (or nothing ever sent): the banner Retry reloads
+    // the thread instead of re-sending a prompt that was never sent.
+    if (messagesRef.current === null) {
+      reload();
+      return;
+    }
     const last = lastPromptRef.current;
     if (last) send(last);
-  }, [send, sending]);
+    else reload();
+  }, [reload, send, sending]);
 
   const clearError = useCallback(() => setError(null), []);
 
@@ -578,6 +664,7 @@ export function useChatFeed(): ChatFeed {
     error,
     send,
     retry,
+    reload,
     clearError,
     decideApproval,
   };

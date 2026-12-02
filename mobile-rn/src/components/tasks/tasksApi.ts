@@ -6,10 +6,11 @@
  * (failure envelope `{code, message}`, config guard for `POST /runs`).
  *
  * Transport goes through `apiRequest` from the foundation, so the bearer
- * token and the 401 → session-store expiry flow stay untouched. Every
- * validator below is strict: when a response shape mismatches the contract
- * the fetcher throws (the screen holds that slice on fixtures and surfaces
- * the message through the existing error card) instead of reshaping data.
+ * token and the 401 → session-store expiry flow stay untouched. Validators
+ * below are strict about row identity (string id/title) but tolerant about
+ * envelopes and probe-only extras, so live responses feed the UI instead
+ * of failing the whole slice. Errors throw; the screen renders the error
+ * card or banner with retry — never reshaped data, never fixture rows.
  */
 
 import { apiRequest } from '@/lib/api';
@@ -38,8 +39,8 @@ export interface WireRecommendation {
   user_id: string;
   assignee: 'user' | 'vigil';
   title: string;
-  rationale: string;
-  evidence_quote: string;
+  rationale: string | null;
+  evidence_quote: string | null;
   source_kind: string;
   proposed_instruction: string | null;
   proposed_recurrence_rule: string | null;
@@ -144,7 +145,7 @@ function asWireTask(value: unknown, scope: string): WireTask {
   };
 }
 
-function asProbeItem(value: unknown, scope: string, knownStatus: boolean): WireProbeItem {
+function asProbeItem(value: unknown, scope: string): WireProbeItem {
   if (!isRecord(value)) throw new Error(`${scope}: probe item is not an object`);
   const id = asString(value.id);
   const title = asString(value.title);
@@ -152,9 +153,8 @@ function asProbeItem(value: unknown, scope: string, knownStatus: boolean): WireP
   if (!id || !title || !status) {
     throw new Error(`${scope}: probe item needs string id/title/status`);
   }
-  if (knownStatus && !KNOWN_VIGIL_STATUSES.has(status)) {
-    throw new Error(`${scope}: unknown vigil status ${JSON.stringify(status)}`);
-  }
+  // Probe-only statuses (e.g. blockers `stale`) pass through untouched;
+  // the UI maps unknown vigil statuses defensively via toVigilStatus.
   return {
     id,
     title,
@@ -168,7 +168,7 @@ function asProbeItem(value: unknown, scope: string, knownStatus: boolean): WireP
   };
 }
 
-function asProbe(value: unknown, scope: string, knownStatus: boolean): WireProbe {
+function asProbe(value: unknown, scope: string): WireProbe {
   if (!isRecord(value)) throw new Error(`${scope}: probe is not an object`);
   const status = value.status;
   if (status !== 'ok' && status !== 'unconfigured' && status !== 'error') {
@@ -178,7 +178,7 @@ function asProbe(value: unknown, scope: string, knownStatus: boolean): WireProbe
   if (!Array.isArray(rawItems)) throw new Error(`${scope}: probe items is not an array`);
   return {
     status,
-    items: rawItems.map((item, index) => asProbeItem(item, `${scope}.items[${index}]`, knownStatus)),
+    items: rawItems.map((item, index) => asProbeItem(item, `${scope}.items[${index}]`)),
   };
 }
 
@@ -186,10 +186,12 @@ function asWireRecommendation(value: unknown, scope: string): WireRecommendation
   if (!isRecord(value)) throw new Error(`${scope}: recommendation is not an object`);
   const id = asString(value.id);
   const title = asString(value.title);
-  const rationale = asString(value.rationale);
-  const evidenceQuote = asString(value.evidence_quote);
-  if (!id || !title || !rationale || !evidenceQuote) {
-    throw new Error(`${scope}: recommendation needs string id/title/rationale/evidence_quote`);
+  // rationale / evidence_quote are nullable on the wire; the UI type
+  // already carries TaskSuggestion.rationale/evidence as nullable.
+  const rationale = asNullableString(value.rationale);
+  const evidenceQuote = asNullableString(value.evidence_quote);
+  if (!id || !title) {
+    throw new Error(`${scope}: recommendation needs string id/title`);
   }
   const assignee = value.assignee;
   if (assignee !== 'user' && assignee !== 'vigil') {
@@ -355,15 +357,33 @@ export function buildVigilRows(today: ValidatedToday | null, list: WireTask[]): 
 
 /* ------------------------- fetchers ------------------------- */
 
+/**
+ * Live shape correction: `GET /tasks` and `GET /tasks/recommendations`
+ * return bare arrays, but sibling endpoints (`/cards`, `/widgets`) wrap
+ * rows in `{items, ...}` — accept either, never reshape the rows.
+ */
+function extractWireArray(raw: unknown, scope: string): unknown[] {
+  if (Array.isArray(raw)) return raw;
+  if (isRecord(raw)) {
+    for (const key of ['items', 'tasks', 'recommendations']) {
+      if (Array.isArray(raw[key])) return raw[key] as unknown[];
+    }
+  }
+  const detail = `${scope}: expected an array`;
+  devWarn(detail);
+  throw new Error(detail);
+}
+
 export async function fetchTaskList(assignee: 'user' | 'vigil'): Promise<WireTask[]> {
   const raw = await apiRequest<unknown>('/tasks', { query: { assignee, limit: 100 } });
-  if (!Array.isArray(raw)) {
-    const detail = `tasks/list (assignee=${assignee}): expected an array`;
-    devWarn(detail);
-    throw new Error(detail);
+  let rows: unknown[];
+  try {
+    rows = extractWireArray(raw, `tasks/list (assignee=${assignee})`);
+  } catch (error) {
+    throw error instanceof Error ? error : new Error(String(error));
   }
   try {
-    return raw.map((item, index) => asWireTask(item, `tasks/list[${index}]`));
+    return rows.map((item, index) => asWireTask(item, `tasks/list[${index}]`));
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     devWarn(detail);
@@ -375,10 +395,16 @@ export async function fetchToday(): Promise<ValidatedToday> {
   const raw = await apiRequest<unknown>('/tasks/today');
   try {
     if (!isRecord(raw)) throw new Error('tasks/today: expected an object');
+    // `blockers` is absent on some deployments; default it instead of
+    // failing the whole workspace (the UI renders no blockers pane).
+    const blockersRaw = raw.blockers;
     return {
-      for_you: asProbe(raw.for_you, 'tasks/today.for_you', false),
-      for_vigil: asProbe(raw.for_vigil, 'tasks/today.for_vigil', true),
-      blockers: asProbe(raw.blockers, 'tasks/today.blockers', false),
+      for_you: asProbe(raw.for_you, 'tasks/today.for_you'),
+      for_vigil: asProbe(raw.for_vigil, 'tasks/today.for_vigil'),
+      blockers:
+        blockersRaw === undefined || blockersRaw === null
+          ? { status: 'unconfigured' as const, items: [] }
+          : asProbe(blockersRaw, 'tasks/today.blockers'),
     };
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
@@ -391,13 +417,14 @@ export async function fetchRecommendations(): Promise<WireRecommendation[]> {
   const raw = await apiRequest<unknown>('/tasks/recommendations', {
     query: { status: 'pending', limit: 20 },
   });
-  if (!Array.isArray(raw)) {
-    const detail = 'tasks/recommendations: expected an array';
-    devWarn(detail);
-    throw new Error(detail);
+  let rows: unknown[];
+  try {
+    rows = extractWireArray(raw, 'tasks/recommendations');
+  } catch (error) {
+    throw error instanceof Error ? error : new Error(String(error));
   }
   try {
-    return raw.map((item, index) => asWireRecommendation(item, `tasks/recommendations[${index}]`));
+    return rows.map((item, index) => asWireRecommendation(item, `tasks/recommendations[${index}]`));
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     devWarn(detail);
