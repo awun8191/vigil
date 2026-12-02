@@ -1,5 +1,5 @@
-import { useEffect } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
 import { Slot } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import {
@@ -13,14 +13,51 @@ import {
   Newsreader_500Medium,
 } from '@expo-google-fonts/newsreader';
 import { useFonts } from 'expo-font';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 import { BackgroundCanvas } from '@/components/BackgroundCanvas';
 import { TopChrome } from '@/components/TopChrome';
+import { setAuthFailureHandler } from '@/lib/api';
+import { registerSessionTokenProvider, useSessionStore } from '@/store/session';
 import { useTheme } from '@/theme/tokens';
+import { PairScreen } from './pair';
 
 SplashScreen.preventAutoHideAsync();
 
+function AuthGate({ children }: { children: React.ReactNode }) {
+  const status = useSessionStore((s) => s.status);
+  const boot = useSessionStore((s) => s.boot);
+  const expireSession = useSessionStore((s) => s.expireSession);
+  const { colors } = useTheme();
+
+  useEffect(() => {
+    registerSessionTokenProvider();
+    setAuthFailureHandler(() => {
+      void expireSession();
+    });
+    void boot();
+  }, [boot, expireSession]);
+
+  if (status === 'loading') {
+    return (
+      <View style={styles.center}>
+        <Text style={[styles.connecting, { color: colors['text-muted'] }]}>Connecting...</Text>
+      </View>
+    );
+  }
+  if (status === 'unauthed') {
+    return <PairScreen />;
+  }
+  return <>{children}</>;
+}
+
 export default function RootLayout() {
+  const [queryClient] = useState(
+    () =>
+      new QueryClient({
+        defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false } },
+      }),
+  );
   const [loaded] = useFonts({
     Inter_400Regular,
     Inter_500Medium,
@@ -43,16 +80,29 @@ export default function RootLayout() {
   }
 
   return (
-    <View style={styles.root}>
-      <BackgroundCanvas colors={colors} />
-      <Slot />
-      <TopChrome />
-    </View>
+    <QueryClientProvider client={queryClient}>
+      <AuthGate>
+        <View style={styles.root}>
+          <BackgroundCanvas colors={colors} />
+          <Slot />
+          <TopChrome />
+        </View>
+      </AuthGate>
+    </QueryClientProvider>
   );
 }
 
 const styles = StyleSheet.create({
   root: {
     flex: 1,
+  },
+  center: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  connecting: {
+    fontSize: 14,
+    fontWeight: '500',
   },
 });

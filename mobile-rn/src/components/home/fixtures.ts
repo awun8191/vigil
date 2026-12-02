@@ -123,3 +123,54 @@ export function dateKicker(now: Date, deviceName: string | null): string {
     .toUpperCase();
   return deviceName ? `${date} · ${deviceName.toUpperCase()}` : date;
 }
+
+export interface LiveHomePatch {
+  proactivity?: ProactivityFixture | null;
+  clearProactivity?: boolean;
+  userDisplayName?: string;
+  deviceName?: string;
+  stats?: StatFixture[];
+  indexedChunks?: string;
+  usage?: typeof HOME_FIXTURES.usage;
+  provider?: typeof HOME_FIXTURES.provider;
+  configs?: ConfigRowFixture[];
+}
+
+let liveTick = 0;
+const liveListeners = new Set<() => void>();
+
+export function subscribeLiveHome(listener: () => void): () => void {
+  liveListeners.add(listener);
+  return () => {
+    liveListeners.delete(listener);
+  };
+}
+
+export function getLiveHomeTick(): number {
+  return liveTick;
+}
+
+/**
+ * Write validated live values into the fixture object the groups render.
+ * HELD sections are simply absent from the patch and keep fixture values.
+ * Notifies subscribers so screens re-render once live values land.
+ */
+export function applyLiveHome(patch: LiveHomePatch): void {
+  if (patch.proactivity !== undefined || patch.clearProactivity) {
+    HOME_FIXTURES.proactivity = (patch.proactivity ?? null) as ProactivityFixture;
+  }
+  if (patch.userDisplayName !== undefined) HOME_FIXTURES.userDisplayName = patch.userDisplayName;
+  if (patch.deviceName !== undefined) HOME_FIXTURES.deviceName = patch.deviceName;
+  if (patch.stats !== undefined) HOME_FIXTURES.stats = patch.stats;
+  if (patch.indexedChunks !== undefined) {
+    const value = patch.indexedChunks;
+    HOME_FIXTURES.memory.tiles = HOME_FIXTURES.memory.tiles.map((tile) =>
+      tile.kicker === 'Indexed Chunks' ? { ...tile, value } : tile,
+    );
+  }
+  if (patch.usage !== undefined) HOME_FIXTURES.usage = patch.usage;
+  if (patch.provider !== undefined) HOME_FIXTURES.provider = patch.provider;
+  if (patch.configs !== undefined) HOME_FIXTURES.configs = patch.configs;
+  liveTick += 1;
+  liveListeners.forEach((listener) => listener());
+}
