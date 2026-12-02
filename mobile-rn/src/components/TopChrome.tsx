@@ -9,6 +9,8 @@ import { usePathname, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AVATAR_INITIALS, useTheme } from '@/theme/tokens';
+import { initialsForDisplayName } from '@/lib/auth';
+import { useSessionStore } from '@/store/session';
 
 const TABS = [
   { label: 'Home', href: '/home' },
@@ -60,6 +62,9 @@ export function TopChrome() {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const [reduceMotion, setReduceMotion] = useState(false);
+  // Live session identity (auth/me or pair response); 'PU' only when nothing stored.
+  const userDisplayName = useSessionStore((s) => s.userDisplayName);
+  const avatarInitials = userDisplayName ? initialsForDisplayName(userDisplayName) : AVATAR_INITIALS;
 
   useEffect(() => {
     AccessibilityInfo.isReduceMotionEnabled().then(setReduceMotion);
@@ -158,7 +163,7 @@ export function TopChrome() {
           ]}
         >
           <Text style={[styles.avatarText, { color: colors['avatar-fg'] }]}>
-            {AVATAR_INITIALS}
+            {avatarInitials}
           </Text>
         </Pressable>
       </View>

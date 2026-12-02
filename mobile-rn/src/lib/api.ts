@@ -107,6 +107,21 @@ export interface AuthMeResponse {
   last_seen_at: string;
 }
 
+/** Supabase email session pair (contract §1: login / refresh / signup). */
+export interface SessionResponse {
+  access_token: string;
+  /** Coerced to "" when Supabase omits it — treat empty as re-login, not rotation. */
+  refresh_token: string;
+  expires_in: number;
+  token_type: string;
+  user: { id: string | null; email: string | null };
+}
+
+export interface SignupResponse {
+  confirmation_required: boolean;
+  session: SessionResponse | null;
+}
+
 export interface CardAction {
   id: string;
   label: string;
@@ -297,6 +312,27 @@ export function revokeDevice(deviceId: string): Promise<{ device_id: string; rev
   return apiRequest('/auth/revoke', {
     method: 'POST',
     body: { device_id: deviceId },
+  });
+}
+
+export function loginWithEmail(email: string, password: string): Promise<SessionResponse> {
+  return apiRequest<SessionResponse>('/auth/login', {
+    method: 'POST',
+    body: { email, password },
+  });
+}
+
+export function signupWithEmail(email: string, password: string): Promise<SignupResponse> {
+  return apiRequest<SignupResponse>('/auth/signup', {
+    method: 'POST',
+    body: { email, password },
+  });
+}
+
+export function refreshSession(refreshToken: string): Promise<SessionResponse> {
+  return apiRequest<SessionResponse>('/auth/refresh', {
+    method: 'POST',
+    body: { refresh_token: refreshToken },
   });
 }
 

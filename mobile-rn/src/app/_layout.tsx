@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { Slot } from 'expo-router';
+import { usePathname, Slot } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import {
   Inter_400Regular,
@@ -21,6 +21,7 @@ import { setAuthFailureHandler } from '@/lib/api';
 import { registerSessionTokenProvider, useSessionStore } from '@/store/session';
 import { useTheme } from '@/theme/tokens';
 import { PairScreen } from './pair';
+import { SignInScreen } from './signin';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -28,6 +29,7 @@ function AuthGate({ children }: { children: React.ReactNode }) {
   const status = useSessionStore((s) => s.status);
   const boot = useSessionStore((s) => s.boot);
   const expireSession = useSessionStore((s) => s.expireSession);
+  const pathname = usePathname();
   const { colors } = useTheme();
 
   useEffect(() => {
@@ -46,7 +48,12 @@ function AuthGate({ children }: { children: React.ReactNode }) {
     );
   }
   if (status === 'unauthed') {
-    return <PairScreen />;
+    // Sign-in is the entry; the VIG- code pair screen stays reachable so the
+    // wave-1 device flow keeps working exactly as proved live.
+    if (pathname === '/pair') {
+      return <PairScreen />;
+    }
+    return <SignInScreen />;
   }
   return <>{children}</>;
 }
