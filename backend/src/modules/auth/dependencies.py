@@ -8,7 +8,7 @@ from src.config.exceptions import UnauthorizedError
 from src.config.settings import Settings, get_settings
 from src.dependencies import get_db_session
 from src.modules.auth.repository import DeviceDTO, UserDTO
-from src.modules.auth.service import AuthService
+from src.modules.auth.service import AuthService, DEVICE_TOKEN_PREFIX
 from src.modules.auth.supabase import SupabaseAuthVerifier
 
 
@@ -33,6 +33,12 @@ async def get_current_device(
         token = authorization.removeprefix("Bearer ").strip()
         if not token:
             raise UnauthorizedError("Missing bearer token", code="MISSING_TOKEN")
+        if token.startswith(DEVICE_TOKEN_PREFIX):
+            # A token minted by the pairing flow. A Supabase JWT never carries
+            # this prefix, so the two token kinds are unambiguous. The mobile
+            # client pairs this way, and it must work in either mode.
+            device, _user = await service.authenticate_token(authorization)
+            return device
         identity = await SupabaseAuthVerifier(settings).verify(token)
         device, _user = await service.resolve_supabase_user(identity)
         return device

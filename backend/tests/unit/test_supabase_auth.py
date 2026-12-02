@@ -361,3 +361,55 @@ async def test_startup_pairing_code_carries_8_bytes_of_entropy() -> None:
     assert code.startswith("VIG-")
     assert len(code) == 20
     int(code.removeprefix("VIG-"), 16)
+
+
+# --- A device token must work in either auth mode ------------------------------
+
+@pytest.mark.asyncio
+async def test_device_token_is_not_sent_to_supabase(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A vgt_ token takes the device path, even when AUTH_MODE is supabase.
+
+    The mobile client pairs for a device token. Sending that token to Supabase
+    would answer 401 and lock the app out of every route.
+    """
+    from src.modules.auth import dependencies as deps
+    from src.modules.auth.supabase import SupabaseAuthVerifier
+
+    calls = {"n": 0}
+
+    async def must_not_be_called(self, token: str):  # noqa: ANN001, ARG001
+        calls["n"] += 1
+        raise AssertionError("a device token must not reach the Supabase verifier")
+
+    monkeypatch.setattr(SupabaseAuthVerifier, "verify", must_not_be_called)
+
+    with pytest.raises(UnauthorizedError):
+        await deps.get_current_device(
+            authorization="Bearer vgt_unknown",
+            settings=_supabase_settings(),
+            session=None,
+        )
+    assert calls["n"] == 0
+
+
+@pytest.mark.asyncio
+async def test_supabase_jwt_still_reaches_the_verifier(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A token without the device prefix is verified against Supabase."""
+    from src.modules.auth import dependencies as deps
+    from src.modules.auth.supabase import SupabaseAuthVerifier
+
+    calls = {"n": 0}
+
+    async def counted(self, token: str):  # noqa: ANN001, ARG001
+        calls["n"] += 1
+        raise UnauthorizedError("Invalid or expired Supabase token", code="INVALID_TOKEN")
+
+    monkeypatch.setattr(SupabaseAuthVerifier, "verify", counted)
+
+    with pytest.raises(UnauthorizedError):
+        await deps.get_current_device(
+            authorization="Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig",
+            settings=_supabase_settings(),
+            session=None,
+        )
+    assert calls["n"] == 1

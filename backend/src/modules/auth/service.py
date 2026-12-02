@@ -29,6 +29,10 @@ from src.schemas.identity import DeviceModel, UserModel
 
 logger = logging.getLogger("vigil.auth")
 
+# Device tokens minted by the pairing flow carry this prefix. It lets the auth
+# dependency tell a device token from a Supabase JWT without guessing.
+DEVICE_TOKEN_PREFIX = "vgt_"
+
 
 class AuthService:
     """
@@ -182,7 +186,7 @@ class AuthService:
         if paired_user == DEFAULT_USER_ID:
             await self._store.get_or_create_default_user()
 
-        raw_token = f"vgt_{secrets.token_urlsafe(32)}"
+        raw_token = f"{DEVICE_TOKEN_PREFIX}{secrets.token_urlsafe(32)}"
         token_hash_val = hash_token(raw_token)
 
         device = await self.create_device(
