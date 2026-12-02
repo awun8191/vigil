@@ -1427,23 +1427,27 @@ async def _worker_slot(
                         )
 
                 # 2b. Enqueue one refresh job per due widget row + due For Vigil tasks.
+                # Scheduled tasks are checked on every wake, because a slow
+                # cadence must not delay a task the user set a time for.
                 if should_sweep_widgets:
                     from src.modules.jobs.heartbeat_tick import (
                         EXPECTED_SOURCES,
                         record_heartbeat,
                     )
 
-                    widget_jobs = await sweep_due_widget_refreshes(
-                        session=session, settings=settings
-                    )
                     vigil_task_jobs = await sweep_due_vigil_tasks(
                         session=session, settings=settings
                     )
-                    await record_heartbeat(
-                        session,
-                        "widget-sweeper",
-                        EXPECTED_SOURCES["widget-sweeper"],
-                    )
+                    widget_jobs = 0
+                    if settings.WIDGET_REFRESH_ENABLED:
+                        widget_jobs = await sweep_due_widget_refreshes(
+                            session=session, settings=settings
+                        )
+                        await record_heartbeat(
+                            session,
+                            "widget-sweeper",
+                            EXPECTED_SOURCES["widget-sweeper"],
+                        )
                     if widget_jobs:
                         logger.info(
                             "Enqueued widget refresh jobs", count=widget_jobs

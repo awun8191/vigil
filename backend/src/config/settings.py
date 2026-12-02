@@ -288,7 +288,11 @@ class Settings(BaseSettings):
     GOOGLE_CLIENT_ID: str = ""
     GOOGLE_CLIENT_SECRET: str = ""
     GOOGLE_REDIRECT_URI: str = "http://localhost:8000/api/v1/connectors/google/callback"
-    CONNECTOR_POLL_INTERVAL_SECONDS: int = 120
+    CONNECTOR_POLL_INTERVAL_SECONDS: int = 900
+    # Widget refresh sweeps. Off by default: nothing currently produces widget
+    # rows, so a sweep every minute only spends database work on an empty scan.
+    # Turn this on when a widget source exists.
+    WIDGET_REFRESH_ENABLED: bool = False
 
 
 @lru_cache
