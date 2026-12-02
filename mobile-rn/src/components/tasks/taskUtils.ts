@@ -15,6 +15,7 @@ import type { ThemeName, ThemeTokens } from '@/theme/tokens';
 
 export type Urgency = 'critical' | 'high' | 'medium' | 'low';
 export type VigilStatus =
+  | 'pending'
   | 'in_progress'
   | 'awaiting_approval'
   | 'paused'

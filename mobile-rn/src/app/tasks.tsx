@@ -2,17 +2,42 @@
  * Tasks workspace — port of docs/mobile-rn-ui-inventory/shell.md §4.1.
  * Phone width (390): the desktop two-pane grid stacks; the documented
  * For You / For Vigil segmented switcher shows a single active pane.
- * No network layer and no API calls: typed fixtures marked TODO(api).
+ *
+ * Live data from the backend (docs/mobile-rn-auth-and-endpoints.md §4,
+ * Tasks group): rows come from the today probes enriched with the full
+ * task lists, suggestions from the recommendations endpoint. Any slice
+ * whose response mismatches the contract is held on its fixtures.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { AlertCircle, Plus, RefreshCw } from 'lucide-react-native';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useRouter } from 'expo-router';
 
 import { Entrance, Kicker } from '@/components/ScreenScaffold';
 import { useTheme } from '@/theme/tokens';
 import { RecommendationRow } from '@/components/tasks/RecommendationRow';
 import { TasksError, TasksSkeleton } from '@/components/tasks/TaskStates';
 import { UserTaskRow, VigilTaskRow } from '@/components/tasks/TaskRows';
+import {
+  acceptRecommendation,
+  buildUserRows,
+  buildVigilRows,
+  cancelRun,
+  createTask,
+  deleteTask,
+  dismissRecommendation,
+  fetchRecommendations,
+  fetchTaskList,
+  fetchToday,
+  runRecommendations,
+  runTaskNow,
+  sendTaskToChat,
+  serverMessage,
+  toSuggestion,
+  updateTask,
+  type ValidatedToday,
+} from '@/components/tasks/tasksApi';
 import {
   FIXTURE_SUGGESTIONS,
   FIXTURE_USER_TASKS,
@@ -21,14 +46,14 @@ import {
   useReduceMotion,
   type TaskSuggestion,
   type UserTask,
-  type VigilStatus,
   type VigilTask,
 } from '@/components/tasks/taskUtils';
+import { ApiError } from '@/lib/api';
+import { useSessionStore } from '@/store/session';
 
 type Pane = 'user' | 'vigil';
 type UserFilter = 'open' | 'all' | 'completed';
 type VigilFilter = 'all' | 'active' | 'paused' | 'completed';
-type LoadState = 'loading' | 'ready' | 'error';
 type Policy = 'require_approval' | 'pre_approved' | 'none';
 
 function FilterRow<T extends string>({
@@ -77,15 +102,13 @@ function FilterRow<T extends string>({
 export default function TasksScreen() {
   const { colors } = useTheme();
   const reduceMotion = useReduceMotion();
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const authed = useSessionStore((s) => s.status === 'authed');
 
-  // TODO(api): replace local fixture state with the react-query tasks endpoints.
-  const [status, setStatus] = useState<LoadState>('loading');
   const [pane, setPane] = useState<Pane>('user');
   const [userFilter, setUserFilter] = useState<UserFilter>('open');
   const [vigilFilter, setVigilFilter] = useState<VigilFilter>('all');
-  const [userTasks, setUserTasks] = useState<UserTask[]>(FIXTURE_USER_TASKS);
-  const [vigilTasks, setVigilTasks] = useState<VigilTask[]>(FIXTURE_VIGIL_TASKS);
-  const [suggestions, setSuggestions] = useState<TaskSuggestion[]>(FIXTURE_SUGGESTIONS);
 
   const [showUserForm, setShowUserForm] = useState(false);
   const [userTitle, setUserTitle] = useState('');
@@ -98,28 +121,210 @@ export default function TasksScreen() {
 
   const [expandedUserId, setExpandedUserId] = useState<string | null>(null);
   const [expandedVigilId, setExpandedVigilId] = useState<string | null>(null);
-  const [triggeringId, setTriggeringId] = useState<string | null>(null);
-  const [addingChatId, setAddingChatId] = useState<string | null>(null);
-  const [checking, setChecking] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
-  useEffect(() => {
-    const timer = setTimeout(() => setStatus('ready'), 450);
-    return () => clearTimeout(timer);
-  }, []);
+  const userListQuery = useQuery({
+    queryKey: ['tasks', 'list', 'user'],
+    queryFn: () => fetchTaskList('user'),
+    enabled: authed,
+    refetchInterval: 30_000,
+  });
+  const vigilListQuery = useQuery({
+    queryKey: ['tasks', 'list', 'vigil'],
+    queryFn: () => fetchTaskList('vigil'),
+    enabled: authed,
+    refetchInterval: (query) => {
+      const items = query.state.data;
+      if (!items) return 30_000;
+      return items.some((task) => task.status === 'in_progress' || task.status === 'awaiting_approval')
+        ? 2_000
+        : 30_000;
+    },
+  });
+  const todayQuery = useQuery({
+    queryKey: ['tasks', 'today'],
+    queryFn: fetchToday,
+    enabled: authed,
+    refetchInterval: 30_000,
+  });
+  const recsQuery = useQuery({
+    queryKey: ['tasks', 'recommendations', 'pending'],
+    queryFn: fetchRecommendations,
+    enabled: authed,
+  });
+
+  const today: ValidatedToday | null = todayQuery.data ?? null;
+  // Any slice whose response mismatches the contract throws in its fetcher
+  // and is held here on its fixtures (never reshaped server data).
+  const userTasks: UserTask[] =
+    userListQuery.data === undefined ? FIXTURE_USER_TASKS : buildUserRows(today, userListQuery.data);
+  const vigilTasks: VigilTask[] =
+    vigilListQuery.data === undefined
+      ? FIXTURE_VIGIL_TASKS
+      : buildVigilRows(today, vigilListQuery.data);
+  const suggestions: TaskSuggestion[] = useMemo(() => {
+    if (recsQuery.data === undefined) return FIXTURE_SUGGESTIONS;
+    return recsQuery.data.map(toSuggestion);
+  }, [recsQuery.data]);
+
+  const invalidateTasks = () => {
+    void queryClient.invalidateQueries({ queryKey: ['tasks'] });
+  };
+  const refetchAll = () => {
+    void userListQuery.refetch();
+    void vigilListQuery.refetch();
+    void todayQuery.refetch();
+    void recsQuery.refetch();
+  };
+  const fail = (fallback: string) => (error: unknown) =>
+    setActionError(serverMessage(error, fallback));
+
+  const createUserTask = useMutation({
+    mutationFn: () =>
+      createTask({
+        title: userTitle.trim(),
+        assignee: 'user',
+        notes: userNotes.trim() ? userNotes.trim() : null,
+      }),
+    onSuccess: () => {
+      setUserTitle('');
+      setUserNotes('');
+      setShowUserForm(false);
+      invalidateTasks();
+    },
+    onError: fail('Could not create the task.'),
+  });
+
+  const createVigilTask = useMutation({
+    mutationFn: () =>
+      createTask({
+        title: vigilTitle.trim(),
+        assignee: 'vigil',
+        instruction: vigilInstruction.trim() ? vigilInstruction.trim() : vigilTitle.trim(),
+        recurrence_rule: vigilCron.trim() ? vigilCron.trim() : null,
+        approval_policy: vigilPolicy,
+      }),
+    onSuccess: () => {
+      setVigilTitle('');
+      setVigilInstruction('');
+      setVigilCron('');
+      setVigilPolicy('require_approval');
+      setShowVigilForm(false);
+      invalidateTasks();
+    },
+    onError: fail('Could not schedule the job.'),
+  });
+
+  const toggleUserTask = useMutation({
+    mutationFn: (task: UserTask) =>
+      updateTask(task.id, { status: task.completed ? 'pending' : 'completed' }),
+    onSuccess: invalidateTasks,
+    onError: fail('Could not update the task.'),
+  });
+
+  const removeUserTask = useMutation({
+    mutationFn: (taskId: string) => deleteTask(taskId),
+    onSuccess: (_data, taskId) => {
+      setExpandedUserId((current) => (current === taskId ? null : current));
+      invalidateTasks();
+    },
+    onError: fail('Could not remove the task.'),
+  });
+
+  const deleteVigilTask = useMutation({
+    mutationFn: (taskId: string) => deleteTask(taskId),
+    onSuccess: (_data, taskId) => {
+      setExpandedVigilId((current) => (current === taskId ? null : current));
+      invalidateTasks();
+    },
+    onError: fail('Could not delete the job.'),
+  });
+
+  const pauseVigilTask = useMutation({
+    mutationFn: (task: VigilTask) =>
+      updateTask(task.id, { status: task.status === 'paused' ? 'pending' : 'paused' }),
+    onSuccess: invalidateTasks,
+    onError: fail('Could not pause or resume the job.'),
+  });
+
+  const stopVigilTask = useMutation({
+    mutationFn: async (task: VigilTask) => {
+      if (task.last_run_id) {
+        try {
+          await cancelRun(task.last_run_id);
+        } catch (error) {
+          // A missing run record must not block stopping the job itself.
+          if (!(error instanceof ApiError && error.status === 404)) throw error;
+        }
+      }
+      return updateTask(task.id, { status: 'failed' });
+    },
+    onSuccess: invalidateTasks,
+    onError: fail('Could not stop the job.'),
+  });
+
+  const runVigilTask = useMutation({
+    mutationFn: (task: VigilTask) => runTaskNow(task.id),
+    onSuccess: (_data, task) => {
+      setExpandedVigilId(task.id);
+      invalidateTasks();
+    },
+    onError: fail('Could not start the background job.'),
+  });
+
+  const sendToChat = useMutation({
+    mutationFn: (task: VigilTask) => sendTaskToChat(task.id),
+    onSuccess: (result, task) => {
+      invalidateTasks();
+      // Website parity (TaskCard reply/notch): navigate to chat with the
+      // seed payload; the summary is already in the session server-side.
+      router.push({
+        pathname: '/chat',
+        params: {
+          seed: `Tell me about: ${task.title}`,
+          taskId: task.id,
+          sessionId: result.session_id,
+        },
+      });
+    },
+    onError: fail('Could not add this job to chat.'),
+  });
+
+  const acceptSuggestion = useMutation({
+    mutationFn: ({ suggestion, assignee }: { suggestion: TaskSuggestion; assignee: 'user' | 'vigil' }) =>
+      acceptRecommendation(suggestion.id, assignee),
+    onSuccess: invalidateTasks,
+    onError: fail('Could not route the suggestion.'),
+  });
+
+  const dismissSuggestion = useMutation({
+    mutationFn: (suggestion: TaskSuggestion) => dismissRecommendation(suggestion.id),
+    onSuccess: invalidateTasks,
+    onError: fail('Could not dismiss the suggestion.'),
+  });
+
+  const checkSuggestions = useMutation({
+    mutationFn: () => runRecommendations(),
+    onSettled: invalidateTasks,
+    onError: fail('Could not check for suggestions.'),
+  });
+
+  const triggeringId = runVigilTask.isPending ? (runVigilTask.variables?.id ?? null) : null;
+  const addingChatId = sendToChat.isPending ? (sendToChat.variables?.id ?? null) : null;
+  const stoppingId = stopVigilTask.isPending ? (stopVigilTask.variables?.id ?? null) : null;
+  const checking = checkSuggestions.isPending;
 
   const openCount = userTasks.filter((task) => !task.completed).length;
   const doneCount = userTasks.length - openCount;
-  const activeVigilCount = vigilTasks.filter((task) => isVigilLive(task.status)).length;
+  const activeVigilCount = vigilTasks.filter(
+    (task) => task.status === 'pending' || isVigilLive(task.status),
+  ).length;
   const pausedVigilCount = vigilTasks.filter(
     (task) => task.status === 'paused' || task.status === 'failed',
   ).length;
   const doneVigilCount = vigilTasks.filter((task) => task.status === 'completed').length;
-  const liveJobs = useMemo(
-    () =>
-      vigilTasks.filter(
-        (task) => task.status === 'in_progress' || task.status === 'awaiting_approval' || task.status === 'failed',
-      ),
-    [vigilTasks],
+  const liveJobs = vigilTasks.filter(
+    (task) => task.status === 'in_progress' || task.status === 'awaiting_approval' || task.status === 'failed',
   );
 
   const visibleUserTasks = userTasks.filter((task) => {
@@ -128,75 +333,15 @@ export default function TasksScreen() {
     return true;
   });
   const visibleVigilTasks = vigilTasks.filter((task) => {
-    if (vigilFilter === 'active') return isVigilLive(task.status);
+    if (vigilFilter === 'active') return task.status === 'pending' || isVigilLive(task.status);
     if (vigilFilter === 'paused') return task.status === 'paused' || task.status === 'failed';
     if (vigilFilter === 'completed') return task.status === 'completed';
     return true;
   });
 
-  const saveUserTask = () => {
-    const title = userTitle.trim();
-    if (!title) return;
-    const notes = userNotes.trim();
-    setUserTasks((prev) => [
-      ...prev,
-      { id: `local-${Date.now()}`, title, notes: notes || null, due_at: null, completed: false, urgency: 'medium' },
-    ]);
-    setUserTitle('');
-    setUserNotes('');
-    setShowUserForm(false);
-  };
-
-  const saveVigilTask = () => {
-    const title = vigilTitle.trim();
-    if (!title) return;
-    const instruction = vigilInstruction.trim();
-    const cron = vigilCron.trim();
-    setVigilTasks((prev) => [
-      ...prev,
-      {
-        id: `local-${Date.now()}`,
-        title,
-        instruction: instruction || title,
-        status: 'paused' as VigilStatus,
-        recurrence_rule: cron || null,
-        approval_policy: vigilPolicy,
-        next_run_at: null,
-        scheduled_at: new Date().toISOString(),
-        last_run_id: null,
-        output: null,
-        failure: null,
-        urgency: 'medium',
-      },
-    ]);
-    setVigilTitle('');
-    setVigilInstruction('');
-    setVigilCron('');
-    setVigilPolicy('require_approval');
-    setShowVigilForm(false);
-  };
-
-  const runVigilTask = (task: VigilTask) => {
-    setTriggeringId(task.id);
-    setTimeout(() => {
-      setVigilTasks((prev) =>
-        prev.map((entry) =>
-          entry.id === task.id
-            ? { ...entry, status: 'in_progress' as VigilStatus, last_run_id: `local-${Date.now()}` }
-            : entry,
-        ),
-      );
-      setTriggeringId(null);
-    }, 1000);
-  };
-
-  const checkSuggestions = () => {
-    if (checking) return;
-    setChecking(true);
-    setTimeout(() => setChecking(false), 1200);
-  };
-
-  if (status === 'loading') {
+  const mainQueries = [userListQuery, vigilListQuery, recsQuery];
+  const loadingInitial = mainQueries.some((query) => query.isPending && query.data === undefined);
+  if (loadingInitial) {
     return (
       <ScrollView style={styles.scroll} contentContainerStyle={styles.container}>
         <Entrance>
@@ -210,7 +355,8 @@ export default function TasksScreen() {
     );
   }
 
-  if (status === 'error') {
+  if (mainQueries.every((query) => query.isError)) {
+    const firstError = mainQueries.map((query) => query.error).find((error) => error !== null);
     return (
       <ScrollView style={styles.scroll} contentContainerStyle={styles.container}>
         <Entrance>
@@ -219,10 +365,32 @@ export default function TasksScreen() {
             Tasks
           </Text>
         </Entrance>
-        <TasksError onRetry={() => setStatus('loading')} />
+        <TasksError
+          message={serverMessage(firstError, 'Background execution failed. Click Run now to retry.')}
+          onRetry={() => {
+            setActionError(null);
+            refetchAll();
+          }}
+        />
       </ScrollView>
     );
   }
+
+  const sliceError =
+    [userListQuery.error, vigilListQuery.error, recsQuery.error, todayQuery.error].find(
+      (error) => error !== null && error !== undefined,
+    ) ?? null;
+  const bannerError = actionError ?? (sliceError ? serverMessage(sliceError, '') : null);
+
+  const saveUserTask = () => {
+    if (!userTitle.trim() || createUserTask.isPending) return;
+    createUserTask.mutate();
+  };
+
+  const saveVigilTask = () => {
+    if (!vigilTitle.trim() || createVigilTask.isPending) return;
+    createVigilTask.mutate();
+  };
 
   return (
     <ScrollView style={styles.scroll} contentContainerStyle={styles.container}>
@@ -232,6 +400,16 @@ export default function TasksScreen() {
           Tasks
         </Text>
       </Entrance>
+
+      {bannerError ? (
+        <TasksError
+          message={bannerError}
+          onRetry={() => {
+            setActionError(null);
+            refetchAll();
+          }}
+        />
+      ) : null}
 
       {liveJobs.length > 0 ? (
         <View style={[styles.jobs, { borderColor: colors.border, backgroundColor: colors['panel-inset-strong'] }]}>
@@ -277,13 +455,11 @@ export default function TasksScreen() {
                     style={[styles.jobButton, { borderColor: colors['signal-vermilion'] }]}
                     accessibilityRole="button"
                     accessibilityLabel={`Stop ${job.title}`}
-                    onPress={() =>
-                      setVigilTasks((prev) =>
-                        prev.map((entry) => (entry.id === job.id ? { ...entry, status: 'idle' as VigilStatus } : entry)),
-                      )
-                    }
+                    onPress={() => stopVigilTask.mutate(job)}
                   >
-                    <Text style={[styles.jobButtonText, { color: colors['signal-vermilion'] }]}>Stop</Text>
+                    <Text style={[styles.jobButtonText, { color: colors['signal-vermilion'] }]}>
+                      {stoppingId === job.id ? 'Stopping...' : 'Stop'}
+                    </Text>
                   </Pressable>
                 ) : null}
               </View>
@@ -376,7 +552,9 @@ export default function TasksScreen() {
                 disabled={!userTitle.trim()}
                 onPress={saveUserTask}
               >
-                <Text style={[styles.saveText, { color: colors['chrome-active-ink'] }]}>Save</Text>
+                <Text style={[styles.saveText, { color: colors['chrome-active-ink'] }]}>
+                  {createUserTask.isPending ? 'Saving...' : 'Save'}
+                </Text>
               </Pressable>
             </View>
           ) : null}
@@ -393,15 +571,11 @@ export default function TasksScreen() {
                   index={index}
                   reduceMotion={reduceMotion}
                   expanded={expandedUserId === task.id}
-                  onToggleDone={(entry) =>
-                    setUserTasks((prev) =>
-                      prev.map((item) => (item.id === entry.id ? { ...item, completed: !item.completed } : item)),
-                    )
-                  }
+                  onToggleDone={(entry) => toggleUserTask.mutate(entry)}
                   onToggleExpand={(entry) =>
                     setExpandedUserId((current) => (current === entry.id ? null : entry.id))
                   }
-                  onRemove={(entry) => setUserTasks((prev) => prev.filter((item) => item.id !== entry.id))}
+                  onRemove={(entry) => removeUserTask.mutate(entry.id)}
                 />
               ))}
             </View>
@@ -504,7 +678,9 @@ export default function TasksScreen() {
                 disabled={!vigilTitle.trim()}
                 onPress={saveVigilTask}
               >
-                <Text style={[styles.saveText, { color: colors['chrome-active-ink'] }]}>Save</Text>
+                <Text style={[styles.saveText, { color: colors['chrome-active-ink'] }]}>
+                  {createVigilTask.isPending ? 'Saving...' : 'Save'}
+                </Text>
               </Pressable>
             </View>
           ) : null}
@@ -526,26 +702,11 @@ export default function TasksScreen() {
                   onToggleExpand={(entry) =>
                     setExpandedVigilId((current) => (current === entry.id ? null : entry.id))
                   }
-                  onRunNow={runVigilTask}
-                  onPauseToggle={(entry) =>
-                    setVigilTasks((prev) =>
-                      prev.map((item) =>
-                        item.id === entry.id
-                          ? { ...item, status: (item.status === 'paused' ? 'in_progress' : 'paused') as VigilStatus }
-                          : item,
-                      ),
-                    )
-                  }
-                  onStop={(entry) =>
-                    setVigilTasks((prev) =>
-                      prev.map((item) => (item.id === entry.id ? { ...item, status: 'idle' as VigilStatus } : item)),
-                    )
-                  }
-                  onDelete={(entry) => setVigilTasks((prev) => prev.filter((item) => item.id !== entry.id))}
-                  onAddToChat={(entry) => {
-                    setAddingChatId(entry.id);
-                    setTimeout(() => setAddingChatId(null), 800);
-                  }}
+                  onRunNow={(entry) => runVigilTask.mutate(entry)}
+                  onPauseToggle={(entry) => pauseVigilTask.mutate(entry)}
+                  onStop={(entry) => stopVigilTask.mutate(entry)}
+                  onDelete={(entry) => deleteVigilTask.mutate(entry.id)}
+                  onAddToChat={(entry) => sendToChat.mutate(entry)}
                   onSteer={() => {}}
                 />
               ))}
@@ -565,7 +726,7 @@ export default function TasksScreen() {
           <Pressable
             style={[styles.headerButton, { borderColor: colors.border }]}
             accessibilityRole="button"
-            onPress={checkSuggestions}
+            onPress={() => checkSuggestions.mutate()}
           >
             <RefreshCw size={11} color={colors['text-secondary']} strokeWidth={1.75} />
             <Text style={[styles.headerButtonText, { color: colors['text-secondary'] }]}>
@@ -585,41 +746,13 @@ export default function TasksScreen() {
                 suggestion={suggestion}
                 index={index}
                 reduceMotion={reduceMotion}
-                onAssignYou={(entry) => {
-                  setUserTasks((prev) => [
-                    ...prev,
-                    {
-                      id: `local-${Date.now()}`,
-                      title: entry.title,
-                      notes: entry.rationale,
-                      due_at: null,
-                      completed: false,
-                      urgency: 'medium',
-                    },
-                  ]);
-                  setSuggestions((prev) => prev.filter((item) => item.id !== entry.id));
-                }}
-                onAssignVigil={(entry) => {
-                  setVigilTasks((prev) => [
-                    ...prev,
-                    {
-                      id: `local-${Date.now()}`,
-                      title: entry.title,
-                      instruction: entry.rationale ?? entry.title,
-                      status: 'paused' as VigilStatus,
-                      recurrence_rule: null,
-                      approval_policy: 'require_approval',
-                      next_run_at: null,
-                      scheduled_at: new Date().toISOString(),
-                      last_run_id: null,
-                      output: null,
-                      failure: null,
-                      urgency: 'medium',
-                    },
-                  ]);
-                  setSuggestions((prev) => prev.filter((item) => item.id !== entry.id));
-                }}
-                onDismiss={(entry) => setSuggestions((prev) => prev.filter((item) => item.id !== entry.id))}
+                onAssignYou={(entry) =>
+                  acceptSuggestion.mutate({ suggestion: entry, assignee: 'user' })
+                }
+                onAssignVigil={(entry) =>
+                  acceptSuggestion.mutate({ suggestion: entry, assignee: 'vigil' })
+                }
+                onDismiss={(entry) => dismissSuggestion.mutate(entry)}
               />
             ))}
           </View>
