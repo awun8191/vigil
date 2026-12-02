@@ -43,7 +43,11 @@ def build_health_router(settings: Settings) -> APIRouter:
     ) -> HealthStatusResponse:
         status_dto = await service.get_system_status()
         return HealthStatusResponse(
-            status="ok" if status_dto.database_connected else "degraded",
+            status=(
+                status_dto.status
+                if status_dto.status in ("ok", "degraded", "unhealthy")
+                else "degraded"
+            ),
             version=status_dto.version,
             database="connected" if status_dto.database_connected else "error",
             timestamp=status_dto.timestamp,

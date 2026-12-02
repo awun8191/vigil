@@ -229,11 +229,10 @@ class LLMClient:
         max_tokens: int | None = None,
     ) -> LLMResponseDTO:
         """Execute non-streaming completion."""
-        # The fallback is for a missing key and for the test suite. A developer
-        # who sets a real key in a development .env must reach the provider.
         api_key, base_url, model, effort, provider = self._resolve_tier_target(tier)
-        if not api_key or self.settings.APP_ENV == "test":
+        if self.settings.APP_ENV == "test":
             return self._fallback_complete(messages, tools, tier)
+        self._require_key(tier, api_key)
 
         payload: dict[str, Any] = {
             "model": model,
@@ -315,13 +314,14 @@ class LLMClient:
         chunk when the provider sends ``stream_options.include_usage``.
         """
         api_key, base_url, model, effort, provider = self._resolve_tier_target(tier)
-        if not api_key or self.settings.APP_ENV == "test":
+        if self.settings.APP_ENV == "test":
             resp = self._fallback_complete(messages, tools, tier)
             text = resp.content or ""
             for word in text.split(" "):
                 yield LLMStreamChunkDTO(delta_content=f"{word} ", tool_call_chunks=None, done=False, finish_reason=None, usage=None)
             yield LLMStreamChunkDTO(delta_content="", tool_call_chunks=None, done=True, finish_reason="stop", usage=None)
             return
+        self._require_key(tier, api_key)
 
         payload: dict[str, Any] = {
             "model": model,
@@ -557,6 +557,29 @@ class LLMClient:
 
     async def is_healthy(self) -> bool:
         return True
+
+    def _require_key(self, tier: str, api_key: str) -> None:
+        """Stop with a clear message when a tier has no API key.
+
+        Answering "Acknowledged: ..." when the key is absent hides a broken
+        install: the app looks alive and says nothing useful. Fail instead, and
+        name the setting, the tier, and where to put the key.
+        """
+        if api_key:
+            return
+        prefix = "FAST_LLM" if tier == "fast" else "REASONING_LLM"
+        model = (
+            self.settings.FAST_LLM_MODEL
+            if tier == "fast"
+            else self.settings.REASONING_LLM_MODEL
+        )
+        raise LLMProviderError(
+            f"The model provider key is not configured: {prefix}_API_KEY is "
+            f"empty, so the '{tier}' tier cannot call {model or 'a model'}. "
+            f"Set {prefix}_API_KEY (and {prefix}_BASE_URL, {prefix}_MODEL) "
+            f"in the environment or in the Modal secret named vigil-llm.",
+            code="LLM_KEY_MISSING",
+        )
 
     def _fallback_complete(
         self,

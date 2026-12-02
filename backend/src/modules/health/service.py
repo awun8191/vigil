@@ -40,13 +40,35 @@ class HealthService:
         Evaluate full system readiness probe, checking database and configuration.
         """
         db_ok = await self.check_database()
-        status_val = "ok" if db_ok else "unhealthy"
+        # A run cannot answer without a model key, and the silent stub that
+        # answered "Acknowledged: ..." hid exactly that. Report it here so an
+        # operator sees the install is incomplete without reading the logs.
+        has_key = bool(
+            getattr(self.settings, "REASONING_LLM_API_KEY", "")
+            or getattr(self.settings, "FAST_LLM_API_KEY", "")
+        )
+        # The suite runs on a deterministic stub by design, so a missing key is
+        # not a fault there. Every other environment needs a real key.
+        is_test = getattr(self.settings, "APP_ENV", "") == "test"
+        llm_ready = has_key or is_test
+        status_val = "ok" if db_ok and llm_ready else "degraded"
+        details: dict[str, object] = {
+            "database": "connected" if db_ok else "error",
+            "llm": "configured" if has_key else ("stub" if is_test else "key_missing"),
+            "llm_model": getattr(self.settings, "REASONING_LLM_MODEL", "") or None,
+        }
+        if not llm_ready:
+            details["llm_error"] = (
+                "The model provider key is not configured: REASONING_LLM_API_KEY "
+                "and FAST_LLM_API_KEY are both empty. Runs will fail with "
+                "LLM_KEY_MISSING until one is set."
+            )
         return HealthCheckDTO(
             status=status_val,
             version="0.1.0",
             timestamp=datetime.now(timezone.utc),
             database_connected=db_ok,
-            details={"database": "connected" if db_ok else "error"},
+            details=details,
         )
 
     async def check_liveness(self) -> HealthStatusResponse:

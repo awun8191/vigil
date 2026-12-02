@@ -84,9 +84,19 @@ def _secret() -> modal.Secret:
     return modal.Secret.from_name("vigil-env-pooler")
 
 
+def _llm_secret() -> modal.Secret:
+    """Model provider credentials, separate from the database settings.
+
+    Kept apart so a provider key can rotate without rebuilding the whole
+    settings secret. Without these the client falls back to the offline stub,
+    which answers every prompt with "Acknowledged: ...".
+    """
+    return modal.Secret.from_name("vigil-llm")
+
+
 @app.function(
     image=api_image,
-    secrets=[_secret()],
+    secrets=[_secret(), _llm_secret()],
     # A Vigil run streams for up to five minutes, and the client resumes with
     # Last-Event-ID, so the ceiling is generous. Measured on Modal: a single
     # SSE response stayed open for 601 seconds without drift.
@@ -102,7 +112,7 @@ def vigil_api():
     return fastapi_app
 
 
-@app.function(image=api_image, secrets=[_secret()], timeout=120)
+@app.function(image=api_image, secrets=[_secret(), _llm_secret()], timeout=120)
 def env_report() -> str:
     """Report what the deployed container actually resolves. Prints no secret."""
     import os
@@ -121,11 +131,46 @@ def env_report() -> str:
         f"CONTEXT_STORE={getattr(settings, 'CONTEXT_STORE', '?')}",
         f"SANDBOX_BACKEND={getattr(settings, 'SANDBOX_BACKEND', '?')}",
         f"engine_uses_statement_cache_zero={'statement_cache_size' if 'pooler.supabase.com' in settings.DATABASE_URL else 'n/a'}",
+        # Whether a model can answer at all. Names and lengths only, never a key.
+        f"REASONING_LLM_API_KEY={'set(%d)' % len(settings.REASONING_LLM_API_KEY) if settings.REASONING_LLM_API_KEY else '<MISSING>'}",
+        f"REASONING_LLM_BASE_URL={settings.REASONING_LLM_BASE_URL}",
+        f"REASONING_LLM_MODEL={settings.REASONING_LLM_MODEL}",
+        f"FAST_LLM_API_KEY={'set(%d)' % len(settings.FAST_LLM_API_KEY) if settings.FAST_LLM_API_KEY else '<MISSING>'}",
+        f"FAST_LLM_MODEL={settings.FAST_LLM_MODEL}",
+        f"secret.vigil-llm_resolves={
+            'yes' if any(k.startswith('REASONING_LLM') or k.startswith('FAST_LLM') for k in os.environ) else 'no'
+        }",
     ]
     return "\n".join(lines)
 
 
-@app.function(image=api_image, secrets=[_secret()], timeout=120)
+@app.function(image=api_image, secrets=[_secret(), _llm_secret()], timeout=120)
+def prove_missing_key_error() -> str:
+    """Run the client with no key and return the error it raises.
+
+    Proves what an operator sees on an install that has no model credentials,
+    without touching the live configuration.
+    """
+    import asyncio
+
+    from src.config.settings import Settings
+    from src.integrations.llm.client import LLMClient, LLMProviderError
+
+    settings = Settings(
+        REASONING_LLM_API_KEY="",
+        FAST_LLM_API_KEY="",
+        APP_ENV="production",
+    )
+    try:
+        asyncio.run(LLMClient(settings=settings).complete(
+            [{"role": "user", "content": "hi"}]
+        ))
+    except LLMProviderError as error:
+        return f"code={error.code}\n{error}"
+    return "NO ERROR RAISED: the client still answers without a key"
+
+
+@app.function(image=api_image, secrets=[_secret(), _llm_secret()], timeout=120)
 def mint_pairing_code() -> str:
     """Mint a one-time pairing code for a device, like the boot banner does.
 
@@ -151,7 +196,7 @@ def mint_pairing_code() -> str:
 
 @app.function(
     image=api_image,
-    secrets=[_secret()],
+    secrets=[_secret(), _llm_secret()],
     timeout=300,
     # One wake per minute is the safety net. A client never waits for it: the
     # API pokes this function right after it enqueues a job.

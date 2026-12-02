@@ -114,7 +114,11 @@ async def test_health_service_logic() -> None:
                     return 1
             return Res()
 
-    service = HealthService(session=DummySession(), settings=Settings())
+    # Health now also reports model readiness, so give it a key: this test
+    # covers the database probe, and a keyless install is degraded by design.
+    service = HealthService(
+        session=DummySession(), settings=Settings(REASONING_LLM_API_KEY="test-key")
+    )
     assert await service.check_database() is True
     status_dto = await service.get_system_status()
     assert status_dto.status == "ok"
