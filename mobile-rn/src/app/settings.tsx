@@ -25,8 +25,7 @@ import {
 } from '@/components/settings/SectionNav';
 import type { SettingsSectionId } from '@/components/settings/SectionNav';
 import {
-  PlaceholderSection,
-  SystemPreferencesBody,
+  SECTION_BODIES,
   sectionMeta,
 } from '@/components/settings/sections';
 
@@ -161,11 +160,10 @@ export default function SettingsScreen() {
                   </Text>
                 </View>
                 <View style={styles.sectionBody}>
-                  {id === 'appearance' ? (
-                    <SystemPreferencesBody />
-                  ) : (
-                    <PlaceholderSection meta={sectionMeta(id)} />
-                  )}
+                  {(() => {
+                    const Body = SECTION_BODIES[id];
+                    return <Body />;
+                  })()}
                 </View>
               </Entrance>
             </View>
