@@ -8,7 +8,7 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, 
 
 import { HomeCard } from '@/components/home/surfaces';
 import { ApiError } from '@/lib/api';
-import { defaultDeviceName, formatPairingCode } from '@/lib/auth';
+import { defaultDeviceName, normalizePairingCode } from '@/lib/auth';
 import { useSessionStore } from '@/store/session';
 import { useTheme } from '@/theme/tokens';
 
@@ -29,7 +29,7 @@ export function PairScreen() {
     setSubmitting(true);
     setError(null);
     try {
-      await pair(formatPairingCode(code), deviceName.trim());
+      await pair(normalizePairingCode(code), deviceName.trim());
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         setError('That code was not recognised. It expires 10 minutes after boot.');
@@ -69,7 +69,7 @@ export function PairScreen() {
             <Text style={[styles.codeLabel, { color: colors['text-muted'] }]}>Pairing Code</Text>
             <TextInput
               value={code}
-              onChangeText={(next) => setCode(formatPairingCode(next))}
+              onChangeText={(next) => setCode(next.toUpperCase())}
               placeholder="VIG-0000000000000000"
               placeholderTextColor={colors['text-muted']}
               autoCapitalize="characters"

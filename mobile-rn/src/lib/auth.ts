@@ -197,6 +197,18 @@ export function defaultDeviceName(): string {
  * `lib/format.ts#formatPairingCode`: uppercase, strip `[^A-Z0-9]`, drop a
  * leading `VIG`, clip to 16 chars, re-prefix `VIG-`.
  */
+/**
+ * Normalise a pairing code at submit time instead of on every keystroke.
+ * Reformatting while the VIG- prefix itself is being typed duplicates the
+ * prefix and pushes real characters past the 16 character body limit.
+ */
+export function normalizePairingCode(raw: string): string {
+  const cleaned = raw.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  let body = cleaned;
+  while (body.startsWith('VIG')) body = body.slice(3);
+  return `VIG-${body.slice(0, 16)}`;
+}
+
 export function formatPairingCode(raw: string): string {
   const cleaned = raw.toUpperCase().replace(/[^A-Z0-9]/g, '');
   const withoutPrefix = cleaned.startsWith('VIG') ? cleaned.slice(3) : cleaned;
