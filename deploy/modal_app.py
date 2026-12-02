@@ -34,7 +34,7 @@ api_image = (
     # Build steps must precede add_local_*. Modal rejects a run step that
     # follows a local file copy.
     .workdir("/app")
-    .env({"PYTHONPATH": "/app"})
+    .env({"PYTHONPATH": "/app", "VIGIL_BUILD": "2026-12-02-pairing-db"})
     .add_local_dir(os.path.join(_BACKEND, "src"), remote_path="/app/src")
     .add_local_dir(
         os.path.join(_BACKEND, "alembic"), remote_path="/app/alembic"
