@@ -64,6 +64,28 @@ def parse_last_event_id(raw_value: str | None, fallback: int = 0) -> int:
     return value
 
 
+#: Event types a client renders as content. Everything else is internal
+#: play-by-play: thoughts, individual tool calls and their results, and token
+#: deltas. A measured turn wrote 37 steps, of which only these carried content
+#: the screen shows. Recording keeps every step for history; the live stream
+#: sends only these, so a phone receives about three frames per turn.
+STREAMED_EVENT_TYPES: frozenset[str] = frozenset(
+    {
+        "run_completed",      # final text, rendered output, attachments
+        "run_result",         # explicit result frame, when the loop emits one
+        "approval_required",  # a question the agent needs answered
+        "run_failed",         # an error the user must see
+        "run_paused",         # the run stopped and the stream may end
+        "thought",            # single progress marker, replaces step detail
+    }
+)
+
+
+def should_stream(event_type: str) -> bool:
+    """Return True when a recorded step belongs on the live stream."""
+    return event_type in STREAMED_EVENT_TYPES
+
+
 def format_sse_event(step: RunStepDTO) -> str:
     """
     Encode one run step as an SSE frame.
@@ -139,7 +161,11 @@ async def stream_run_events(
             for step in steps:
                 if step.step_number <= cursor:
                     continue
+                # Advance the cursor for every step, streamed or not, so a
+                # dropped frame never replays on reconnect.
                 cursor = step.step_number
+                if not should_stream(step.event_type):
+                    continue
                 written += 1
                 yield format_sse_event(step)
                 last_write_at = loop.time()
@@ -262,6 +288,10 @@ async def stream_session_subagent_events(
                 emitted_pairs.append((row, event_name, docs))
             await _release_read_tx()
             for row, event_name, docs in emitted_pairs:
+                # Only a finished subagent is a result the user renders.
+                # "subagent.updated" is progress detail and is not streamed.
+                if event_name != "subagent.completed":
+                    continue
                 yield format_subagent_sse_event(row, event_name=event_name, documents=docs)
                 last_write_at = loop.time()
 
