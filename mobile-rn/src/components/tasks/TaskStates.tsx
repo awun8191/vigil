@@ -36,7 +36,7 @@ export function TasksSkeleton({ reduceMotion }: { reduceMotion: boolean }) {
   );
 }
 
-export function TasksError({ onRetry }: { onRetry: () => void }) {
+export function TasksError({ onRetry, message }: { onRetry: () => void; message?: string }) {
   const { colors } = useTheme();
   return (
     <View
@@ -45,7 +45,7 @@ export function TasksError({ onRetry }: { onRetry: () => void }) {
     >
       <AlertCircle size={15} color={colors['signal-vermilion']} strokeWidth={1.75} />
       <Text style={[styles.errorText, { color: colors['signal-vermilion'] }]}>
-        Background execution failed. Click Run now to retry.
+        {message ?? 'Background execution failed. Click Run now to retry.'}
       </Text>
       <Pressable
         style={[styles.retry, { backgroundColor: colors['chrome-active-bg'] }]}
