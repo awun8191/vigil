@@ -258,6 +258,12 @@ export async function apiRequest<T>(
     body?: unknown;
     query?: Record<string, string | number | boolean | undefined>;
     signal?: AbortSignal;
+    /**
+     * Abort the request after this many ms. A timeout surfaces as a plain
+     * `Error` (never `ApiError`) so callers treat it as transient — it must
+     * never clear a stored session or fire the auth-failure handler.
+     */
+    timeoutMs?: number;
   } = {},
 ): Promise<T> {
   const method = init.method ?? 'GET';
@@ -266,17 +272,38 @@ export async function apiRequest<T>(
   const token = tokenProvider?.() ?? null;
   if (token) headers['Authorization'] = `Bearer ${token}`;
 
+  const timeoutMs = init.timeoutMs;
+  let signal: AbortSignal | undefined = init.signal;
+  let timedOut = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  if (timeoutMs !== undefined && timeoutMs > 0) {
+    const controller = new AbortController();
+    const parent = init.signal;
+    if (parent) {
+      if (parent.aborted) controller.abort();
+      else parent.addEventListener('abort', () => controller.abort());
+    }
+    signal = controller.signal;
+    timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
+  }
+
   let response: Response;
   try {
     response = await fetch(buildUrl(path, init.query), {
       method,
       headers,
       body: init.body === undefined ? undefined : JSON.stringify(init.body),
-      ...(init.signal ? { signal: init.signal } : {}),
+      ...(signal ? { signal } : {}),
     });
   } catch (error) {
+    if (timer !== null) clearTimeout(timer);
+    if (timedOut) throw new Error(`Request timed out after ${timeoutMs}ms`);
     throw new Error(error instanceof Error ? error.message : 'Network request failed');
   }
+  if (timer !== null) clearTimeout(timer);
 
   if (response.status === 204) return undefined as T;
   const text = await response.text();
@@ -287,7 +314,7 @@ export async function apiRequest<T>(
       payload && typeof payload === 'object'
         ? (payload as { code?: unknown; message?: unknown; request_id?: unknown })
         : null;
-    if (response.status === 401) {
+    if (response.status === 401 || response.status === 403) {
       notifyAuthFailure();
     }
     throw new ApiError(response.status, envelope);
@@ -304,8 +331,8 @@ export function pairDevice(pairingCode: string, deviceName: string): Promise<Pai
   });
 }
 
-export function fetchMe(): Promise<AuthMeResponse> {
-  return apiRequest<AuthMeResponse>('/auth/me');
+export function fetchMe(timeoutMs?: number): Promise<AuthMeResponse> {
+  return apiRequest<AuthMeResponse>('/auth/me', { timeoutMs });
 }
 
 export function revokeDevice(deviceId: string): Promise<{ device_id: string; revoked: boolean }> {

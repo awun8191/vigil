@@ -39,6 +39,28 @@ export type SessionStatus = 'loading' | 'unauthed' | 'authed';
 /** Refresh this far ahead of `expires_in` (website has no parity reference; contract §5). */
 export const REFRESH_SKEW_MS = 60_000;
 
+/**
+ * Boot revalidation policy for a stored device session: it stays until the
+ * server DEFINITIVELY rejects it. Only HTTP 401/403 clears the session;
+ * network errors, timeouts, 5xx, or a slow /auth/me keep the stored session
+ * and land back on the app with last-known identity. Modal cold starts
+ * measured ~10s, so each attempt gets a 15s timeout with one short-backoff
+ * retry inside a ~20s total budget — Connecting... never gates longer.
+ */
+const ME_TIMEOUT_MS = 15_000;
+const ME_RETRY_DELAY_MS = 1_500;
+const BOOT_REVALIDATION_BUDGET_MS = 20_000;
+const MIN_RETRY_TIMEOUT_MS = 2_000;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Only a definitive server rejection (401/403) may clear a stored session. */
+function isDefinitiveRejection(error: unknown): boolean {
+  return error instanceof ApiError && (error.status === 401 || error.status === 403);
+}
+
 interface SessionState {
   status: SessionStatus;
   kind: StoredSessionKind | null;
@@ -131,8 +153,8 @@ export const useSessionStore = create<SessionState>()((set, get) => {
     }, delay);
   }
 
-  async function applyMe(): Promise<void> {
-    const me = await fetchMe();
+  async function applyMe(timeoutMs?: number): Promise<void> {
+    const me = await fetchMe(timeoutMs);
     set({ deviceId: me.device_id, deviceName: me.device_name, userDisplayName: me.user_display_name });
     const { kind } = get();
     if (kind === 'user') {
@@ -146,6 +168,36 @@ export const useSessionStore = create<SessionState>()((set, get) => {
         userId: me.user_id,
         email: stored?.email ?? null,
       });
+    }
+  }
+
+  /**
+   * GET /auth/me with a 15s per-attempt timeout and one short-backoff retry
+   * inside a ~20s budget. Returns 'expired' only on HTTP 401/403; any other
+   * failure (timeout, network error, 5xx, slow cold start) returns 'soft' so
+   * the stored session survives with last-known identity.
+   */
+  async function revalidateIdentity(): Promise<'ok' | 'soft' | 'expired'> {
+    const startedAt = Date.now();
+    try {
+      await applyMe(Math.min(ME_TIMEOUT_MS, BOOT_REVALIDATION_BUDGET_MS));
+      return 'ok';
+    } catch (error) {
+      if (isDefinitiveRejection(error)) return 'expired';
+    }
+    const elapsed = Date.now() - startedAt;
+    const retryTimeout = Math.min(
+      ME_TIMEOUT_MS,
+      BOOT_REVALIDATION_BUDGET_MS - elapsed - ME_RETRY_DELAY_MS,
+    );
+    if (retryTimeout < MIN_RETRY_TIMEOUT_MS) return 'soft';
+    await sleep(ME_RETRY_DELAY_MS);
+    try {
+      await applyMe(retryTimeout);
+      return 'ok';
+    } catch (error) {
+      if (isDefinitiveRejection(error)) return 'expired';
+      return 'soft';
     }
   }
 
@@ -215,19 +267,21 @@ export const useSessionStore = create<SessionState>()((set, get) => {
           scheduleRefresh();
         }
       }
-      try {
-        await applyMe();
-        set({ status: 'authed' });
-        if (get().kind === 'user') scheduleRefresh();
-      } catch (error) {
-        if (error instanceof ApiError && error.status === 401) {
-          await expireLocked();
-          return;
-        }
-        // Fail-soft for restarts/offline: stay authed with stored ids.
-        set({ status: 'authed', userDisplayName: null });
-        if (get().kind === 'user') scheduleRefresh();
+      // Revalidate identity with timeout + one retry: only a definitive
+      // 401/403 clears the session; anything else keeps the stored session
+      // and renders the app with last-known identity — never sign-in.
+      const verdict = await revalidateIdentity();
+      if (verdict === 'expired') {
+        await expireLocked();
+        return;
       }
+      if (verdict === 'soft') {
+        // Fail-soft for restarts/offline/slow backends: stay authed with stored ids.
+        set({ status: 'authed', userDisplayName: null });
+      } else {
+        set({ status: 'authed' });
+      }
+      if (get().kind === 'user') scheduleRefresh();
     },
 
     pair: async (pairingCode: string, deviceName: string) => {
