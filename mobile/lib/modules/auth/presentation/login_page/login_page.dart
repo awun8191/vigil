@@ -6,7 +6,6 @@ import '../../../../core/network/token_store.dart';
 import '../../../../core/theme/kite_theme.dart';
 import '../../../../core/theme/kite_tokens.dart';
 import '../../bloc/auth_bloc.dart';
-import '../../bloc/auth_event.dart';
 import '../../data/session_auth.dart';
 
 /// Email and password sign-in.
