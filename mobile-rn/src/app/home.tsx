@@ -1,39 +1,38 @@
 /**
  * Home screen: greeting, mobile view switcher, panels / usage groups.
  * Copy and card markup from docs/mobile-rn-ui-inventory/home.md; live data
- * from the backend with the fixture path held behind per-section HELD flags
- * when a response shape mismatches (mismatches are reported, never reshaped
- * server-side).
- *
- * Panels/Usage groups read the mutable HOME_FIXTURES object directly, so
- * live values are written into it after validation; the fixture file keeps
- * the initial mock fallback untouched.
+ * arrives through src/lib/api.ts and flows down as typed props. Fixtures in
+ * ./fixtures.ts are read-only fallbacks used only when a query fails or a
+ * response shape mismatches (mismatches are console-reported, never reshaped).
  */
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import { ScrollView, StyleSheet, View } from 'react-native';
+import { useMemo, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 
 import { GreetingRow } from '@/components/home/GreetingRow';
 import { PanelsGroup } from '@/components/home/PanelsGroup';
-import { UsageGroup } from '@/components/home/UsageGroup';
+import { UsageGroup, type ProviderSummary, type UsageSummary } from '@/components/home/UsageGroup';
 import { ViewSwitcher } from '@/components/home/ViewSwitcher';
 import {
   HOME_FIXTURES,
-  applyLiveHome,
   dateKicker,
   firstNameOf,
-  getLiveHomeTick,
-  subscribeLiveHome,
   timeOfDayGreeting,
+  type ConfigRowFixture,
   type HomeView,
+  type PanelFixture,
+  type ProactivityFixture,
+  type StatFixture,
 } from '@/components/home/fixtures';
 import { SectionEntrance } from '@/components/home/motion';
+import { HomeCard } from '@/components/home/surfaces';
 import {
+  apiRequest,
   getContextUsage,
   getLimits,
-  getModelCatalog,
   getSettings,
   getToday,
+  isAuthError,
   listCards,
   listMcpServers,
   listMemoryChunks,
@@ -41,8 +40,32 @@ import {
   type TodayBucket,
 } from '@/lib/api';
 import { useSessionStore } from '@/store/session';
+import { useTheme } from '@/theme/tokens';
 
-const HELD_PANELS = true; // widgets data_payload is free-form: no detail contract.
+/** GET /widgets row: title lives on the row; data_payload is free-form. */
+interface WidgetRow {
+  id: string;
+  title: string;
+  widget_type: string;
+  data_payload: unknown;
+  version?: number;
+  updated_at?: string;
+}
+
+/** GET /settings/models with the full provider fields from the contract. */
+interface ModelCatalogRichProvider {
+  slug: string;
+  display_name?: string;
+  has_key?: boolean;
+  supports_public_access?: boolean;
+  default_model_id?: string | null;
+}
+
+interface ModelCatalogRich {
+  active_provider: string;
+  active_model_id?: string | null;
+  providers: ModelCatalogRichProvider[];
+}
 
 const URGENCY_RANK: Record<Card['urgency'], number> = {
   critical: 0,
@@ -95,6 +118,107 @@ function isBucket(value: unknown): value is TodayBucket {
   );
 }
 
+function isWidgetRow(value: unknown): value is WidgetRow {
+  if (typeof value !== 'object' || value === null) return false;
+  const v = value as Record<string, unknown>;
+  return (
+    typeof v.id === 'string' &&
+    typeof v.title === 'string' &&
+    typeof v.widget_type === 'string' &&
+    typeof v.data_payload === 'object' &&
+    v.data_payload !== null
+  );
+}
+
+const PANEL_TITLE_KEYS = ['title', 'name', 'label', 'heading', 'headline', 'subject'];
+const PANEL_DETAIL_KEYS = [
+  'detail',
+  'summary',
+  'description',
+  'value',
+  'text',
+  'content',
+  'subtitle',
+  'caption',
+  'message',
+  'preview',
+];
+
+function firstDisplayString(payload: unknown, keys: string[]): string | null {
+  if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) return null;
+  const record = payload as Record<string, unknown>;
+  for (const key of keys) {
+    const v = record[key];
+    if (typeof v === 'string' && v.trim()) return v.trim();
+    if (typeof v === 'number' && Number.isFinite(v)) return String(v);
+  }
+  return null;
+}
+
+/**
+ * Summarize an a2ui_surface payload (the only DB-allowed widget_type; see
+ * web/src/components/widgets/registry.tsx): prefer a display string from the
+ * root component's props, else the first display string in any component or
+ * the data_model, else a component count.
+ */
+function summarizeA2UI(payload: unknown): string | null {
+  if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) return null;
+  const record = payload as Record<string, unknown>;
+  const components = record.components;
+  if (!Array.isArray(components) || components.length === 0) return null;
+  const nodes = components.filter(
+    (c): c is Record<string, unknown> => typeof c === 'object' && c !== null,
+  );
+  if (nodes.length === 0) return null;
+  const rootId = typeof record.root === 'string' ? record.root : null;
+  const ordered = rootId
+    ? [...nodes].sort((a, b) => (a.id === rootId ? -1 : b.id === rootId ? 1 : 0))
+    : nodes;
+  for (const node of ordered) {
+    if (typeof node.props !== 'object' || node.props === null || Array.isArray(node.props)) {
+      continue;
+    }
+    const hit = firstDisplayString(node.props, [
+      'text',
+      'value',
+      'label',
+      'title',
+      'content',
+      'message',
+      'heading',
+      'description',
+    ]);
+    if (hit) return hit;
+  }
+  if (typeof record.data_model === 'object' && record.data_model !== null) {
+    const hit = firstDisplayString(record.data_model, [...PANEL_TITLE_KEYS, ...PANEL_DETAIL_KEYS]);
+    if (hit) return hit;
+  }
+  return `${nodes.length} item${nodes.length === 1 ? '' : 's'}`;
+}
+
+/**
+ * Defensive tile detail for a free-form data_payload: try the most plausible
+ * plain-object keys, then legacy worker list shapes (data_table rows,
+ * status_feed entries, task_list items), then the A2UI surface summary.
+ */
+function widgetDetail(widgetType: string, payload: unknown): string {
+  const direct = firstDisplayString(payload, [...PANEL_TITLE_KEYS, ...PANEL_DETAIL_KEYS]);
+  if (direct) return direct;
+  if (typeof payload === 'object' && payload !== null && !Array.isArray(payload)) {
+    const record = payload as Record<string, unknown>;
+    for (const [key, unit] of [
+      ['rows', 'rows'],
+      ['entries', 'entries'],
+      ['items', 'items'],
+    ] as const) {
+      const list = record[key];
+      if (Array.isArray(list)) return `${list.length} ${unit}`;
+    }
+  }
+  return summarizeA2UI(payload) ?? widgetType.replace(/_/g, ' ');
+}
+
 function formatTokenCount(t: number | null | undefined): string {
   if (t === null || t === undefined || Number.isNaN(t)) return '-';
   if (t >= 1000) return `${(t / 1000).toFixed(1)}k`;
@@ -105,6 +229,33 @@ function formatTtlCompact(s: number): string {
   if (s >= 3600 && s % 3600 === 0) return `${s / 3600}h`;
   if (s >= 60) return `${Math.round(s / 60)}m`;
   return `${s}s`;
+}
+
+function errorMessage(error: unknown): string | null {
+  if (error === null || error === undefined) return null;
+  if (isAuthError(error)) return null; // 401 flows through the session store.
+  return error instanceof Error ? error.message : 'Request failed';
+}
+
+function HomeErrorCard({ message, onRetry }: { message: string; onRetry: () => void }) {
+  const { colors } = useTheme();
+  return (
+    <View style={styles.errorWrap}>
+      <HomeCard>
+        <Text style={[styles.errorText, { color: colors['text-muted'] }]}>
+          Couldn&apos;t reach Vigil. {message}
+        </Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Retry loading Home"
+          onPress={onRetry}
+          style={[styles.errorRetry, { backgroundColor: colors['chrome-active-bg'] }]}
+        >
+          <Text style={[styles.errorRetryText, { color: colors['chrome-active-ink'] }]}>Retry</Text>
+        </Pressable>
+      </HomeCard>
+    </View>
+  );
 }
 
 export default function HomeScreen() {
@@ -118,16 +269,25 @@ export default function HomeScreen() {
     queryFn: () => listCards(50, 0),
     enabled: authed,
   });
+  const widgetsQuery = useQuery({
+    queryKey: ['widgets'],
+    queryFn: () => apiRequest<WidgetRow[]>('/widgets'),
+    enabled: authed,
+  });
   const todayQuery = useQuery({
     queryKey: ['tasks', 'today'],
     queryFn: getToday,
     enabled: authed,
   });
   const settingsQuery = useQuery({ queryKey: ['settings'], queryFn: getSettings, enabled: authed });
-  const limitsQuery = useQuery({ queryKey: ['settings', 'limits'], queryFn: getLimits, enabled: authed });
+  const limitsQuery = useQuery({
+    queryKey: ['settings', 'limits'],
+    queryFn: getLimits,
+    enabled: authed,
+  });
   const catalogQuery = useQuery({
     queryKey: ['settings', 'models'],
-    queryFn: getModelCatalog,
+    queryFn: () => apiRequest<ModelCatalogRich>('/settings/models'),
     enabled: authed,
   });
   const mcpQuery = useQuery({
@@ -149,20 +309,18 @@ export default function HomeScreen() {
   const live = useMemo(() => {
     const mismatches: string[] = [];
     const out: {
-      proactivity: { summary: string; verb: string } | null;
-      userDisplayName: string | null;
-      deviceName: string | null;
-      statsHeld: boolean;
-      stats: { label: 'For You' | 'For Vigil' | 'Blockers'; value: string; caption: string }[];
+      proactivity: ProactivityFixture | null;
+      panels: PanelFixture[];
+      panelsHeld: boolean;
+      stats: StatFixture[];
       indexedChunks: string | null;
-      usage: typeof HOME_FIXTURES.usage | null;
-      provider: typeof HOME_FIXTURES.provider | null;
-      configs: typeof HOME_FIXTURES.configs | null;
+      usage: UsageSummary | null;
+      provider: ProviderSummary | null;
+      configs: ConfigRowFixture[] | null;
     } = {
-      proactivity: null,
-      userDisplayName: null,
-      deviceName: null,
-      statsHeld: true,
+      proactivity: HOME_FIXTURES.proactivity,
+      panels: HOME_FIXTURES.panels,
+      panelsHeld: true,
       stats: HOME_FIXTURES.stats,
       indexedChunks: null,
       usage: null,
@@ -170,11 +328,7 @@ export default function HomeScreen() {
       configs: null,
     };
 
-    // Identity comes validated from GET /auth/me at boot.
-    if (userDisplayName) out.userDisplayName = userDisplayName;
-    if (deviceName) out.deviceName = deviceName;
-
-    // Cards → proactivity pill.
+    // Cards → proactivity pill (null only when the server reports zero items).
     if (cardsQuery.data) {
       if (!Array.isArray(cardsQuery.data.items)) {
         mismatches.push('cards: items is not an array');
@@ -183,6 +337,22 @@ export default function HomeScreen() {
         if (top) out.proactivity = { summary: top.title, verb: topVerb(top) };
         else if (cardsQuery.data.items.length === 0) out.proactivity = null;
         else mismatches.push('cards: item shape mismatch (expected id/title/status/urgency/actions)');
+      }
+    }
+
+    // Widgets → panels tiles via the defensive data_payload parser.
+    if (widgetsQuery.data !== undefined) {
+      if (!Array.isArray(widgetsQuery.data)) {
+        mismatches.push('widgets: expected an array');
+      } else if (!widgetsQuery.data.every(isWidgetRow)) {
+        mismatches.push('widgets: item shape mismatch (expected id/title/widget_type/data_payload)');
+      } else {
+        out.panels = widgetsQuery.data.map((w) => ({
+          id: w.id,
+          title: w.title,
+          detail: widgetDetail(w.widget_type, w.data_payload),
+        }));
+        out.panelsHeld = false;
       }
     }
 
@@ -216,7 +386,6 @@ export default function HomeScreen() {
             caption: t.blockers.items.length > 0 ? 'Needs attention · Inspect' : 'All clear',
           },
         ];
-        out.statsHeld = false;
       } else {
         mismatches.push('tasks/today: bucket shape mismatch (expected for_you/for_vigil/blockers.items)');
       }
@@ -252,7 +421,13 @@ export default function HomeScreen() {
         const providers = catalogQuery.data?.providers;
         const activeSlug = catalogQuery.data?.active_provider;
         const activeProv = Array.isArray(providers) ? providers.find((p) => p.slug === activeSlug) : undefined;
-        const modelValue = s.preferred_model_id || s.preferred_model_tier || 'balanced';
+        const hasKey = activeProv ? Boolean(activeProv.has_key || activeProv.supports_public_access) : null;
+        const modelValue =
+          catalogQuery.data?.active_model_id ||
+          s.preferred_model_id ||
+          contextQuery.data?.model ||
+          s.preferred_model_tier ||
+          'balanced';
         const mcp = mcpQuery.data;
         const mcpCount = Array.isArray(mcp) ? mcp.filter((srv) => srv.enabled).length : null;
         if (mcp !== undefined && !Array.isArray(mcp)) {
@@ -265,7 +440,9 @@ export default function HomeScreen() {
           {
             label: 'Reasoning Model',
             value: modelValue,
-            dot: activeProv && (activeProv.has_key || activeProv.supports_public_access) ? 'emerald' : undefined,
+            // Web home.md §2.7: emerald when the provider has a key (or public
+            // access), amber when the provider resolves but has no key.
+            dot: hasKey === null ? undefined : hasKey ? 'emerald' : 'amber',
             navigable: true,
           },
           { label: 'Loop Limits', value: `${maxSteps} main · ${subMaxSteps} sub`, navigable: true },
@@ -336,6 +513,7 @@ export default function HomeScreen() {
     return { ...out, mismatches };
   }, [
     cardsQuery.data,
+    widgetsQuery.data,
     todayQuery.data,
     settingsQuery.data,
     limitsQuery.data,
@@ -343,38 +521,49 @@ export default function HomeScreen() {
     mcpQuery.data,
     chunksQuery.data,
     contextQuery.data,
-    userDisplayName,
-    deviceName,
   ]);
 
-  // Re-render when validated live values land in the fixtures.
-  useSyncExternalStore(subscribeLiveHome, getLiveHomeTick);
+  const panelsError = errorMessage(widgetsQuery.error);
+  const panelsStatus = panelsError ? 'error' : widgetsQuery.data === undefined ? 'loading' : 'ready';
 
-  // Push validated live values into the fixture object the groups render.
-  // HELD sections keep their fixture values.
-  const cardsEmpty = cardsQuery.data?.items?.length === 0;
-  useEffect(() => {
-    applyLiveHome({
-      ...(live.proactivity !== null || cardsEmpty
-        ? { proactivity: live.proactivity, clearProactivity: cardsEmpty && live.proactivity === null }
-        : null),
-      ...(live.userDisplayName ? { userDisplayName: live.userDisplayName } : null),
-      ...(live.deviceName ? { deviceName: live.deviceName } : null),
-      ...(!live.statsHeld ? { stats: live.stats } : null),
-      ...(live.indexedChunks !== null ? { indexedChunks: live.indexedChunks } : null),
-      ...(live.usage ? { usage: live.usage } : null),
-      ...(live.provider ? { provider: live.provider } : null),
-      ...(live.configs ? { configs: live.configs } : null),
-    });
-    void HELD_PANELS;
-    void live.mismatches;
-  }, [live, cardsEmpty]);
+  // First non-401 failure outside the panels section (panels has its own
+  // inline error state per home.md §2.1). 401s expire via the session store.
+  const topError =
+    errorMessage(cardsQuery.error) ??
+    errorMessage(todayQuery.error) ??
+    errorMessage(settingsQuery.error) ??
+    errorMessage(limitsQuery.error) ??
+    errorMessage(catalogQuery.error) ??
+    errorMessage(mcpQuery.error) ??
+    errorMessage(chunksQuery.error) ??
+    errorMessage(contextQuery.error);
+
+  const retryAll = () => {
+    void cardsQuery.refetch();
+    void widgetsQuery.refetch();
+    void todayQuery.refetch();
+    void settingsQuery.refetch();
+    void limitsQuery.refetch();
+    void catalogQuery.refetch();
+    void mcpQuery.refetch();
+    void chunksQuery.refetch();
+    void contextQuery.refetch();
+  };
 
   const now = new Date();
-  const firstName = firstNameOf(HOME_FIXTURES.userDisplayName);
+  const effectiveName = userDisplayName ?? HOME_FIXTURES.userDisplayName;
+  const effectiveDevice = deviceName ?? HOME_FIXTURES.deviceName;
+  const firstName = firstNameOf(effectiveName);
   const greeting = firstName
     ? `${timeOfDayGreeting(now.getHours())}, ${firstName}`
     : timeOfDayGreeting(now.getHours());
+
+  const memoryTiles =
+    live.indexedChunks === null
+      ? HOME_FIXTURES.memory.tiles
+      : HOME_FIXTURES.memory.tiles.map((tile) =>
+          tile.kicker === 'Indexed Chunks' ? { ...tile, value: live.indexedChunks as string } : tile,
+        );
 
   return (
     <ScrollView
@@ -384,9 +573,9 @@ export default function HomeScreen() {
     >
       <SectionEntrance delay={40}>
         <GreetingRow
-          kicker={dateKicker(now, HOME_FIXTURES.deviceName)}
+          kicker={dateKicker(now, effectiveDevice)}
           greeting={greeting}
-          proactivity={HOME_FIXTURES.proactivity}
+          proactivity={live.proactivity}
         />
       </SectionEntrance>
       {/* Mobile view switcher on its own row (home.md §1.5), above the
@@ -394,13 +583,26 @@ export default function HomeScreen() {
       <View style={styles.switcherRow}>
         <ViewSwitcher value={view} onChange={setView} />
       </View>
+      {topError ? <HomeErrorCard message={topError} onRetry={retryAll} /> : null}
       {view === 'panels' ? (
         <SectionEntrance delay={40}>
-          <PanelsGroup />
+          <PanelsGroup
+            panels={live.panels}
+            panelsStatus={panelsStatus}
+            panelsError={panelsError}
+            onRetryPanels={() => void widgetsQuery.refetch()}
+            stats={live.stats}
+            memoryMeta={HOME_FIXTURES.memory.meta}
+            memoryTiles={memoryTiles}
+          />
         </SectionEntrance>
       ) : (
         <SectionEntrance delay={80}>
-          <UsageGroup />
+          <UsageGroup
+            usage={live.usage ?? HOME_FIXTURES.usage}
+            provider={live.provider ?? HOME_FIXTURES.provider}
+            configs={live.configs ?? HOME_FIXTURES.configs}
+          />
         </SectionEntrance>
       )}
     </ScrollView>
@@ -421,5 +623,25 @@ const styles = StyleSheet.create({
     // greeting pill above and the section kicker row below.
     marginBottom: 16,
     zIndex: 10,
+  },
+  errorWrap: {
+    marginBottom: 16,
+  },
+  errorText: {
+    fontSize: 13,
+    lineHeight: 19,
+  },
+  errorRetry: {
+    height: 36,
+    marginTop: 12,
+    alignSelf: 'flex-start',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 999,
+    paddingHorizontal: 20,
+  },
+  errorRetryText: {
+    fontSize: 13,
+    fontWeight: '600',
   },
 });
