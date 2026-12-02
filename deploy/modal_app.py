@@ -18,6 +18,7 @@ Deploy:   modal deploy deploy/modal_app.py
 Logs:     modal app logs vigil
 """
 import os
+import subprocess
 
 import modal
 
@@ -27,6 +28,22 @@ APP_NAME = os.environ.get("MODAL_APP_NAME", "vigil")
 _REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _BACKEND = os.path.join(_REPO, "backend")
 
+def _build_tag() -> str:
+    """Tag the image with the commit, so every commit yields a new revision.
+
+    Without this a deploy can report success while warm containers keep serving
+    an older module, which made a shipped route answer 404.
+    """
+    try:
+        out = subprocess.run(
+            ["git", "-C", _REPO, "rev-parse", "--short", "HEAD"],
+            capture_output=True, text=True, timeout=5,
+        )
+        return out.stdout.strip() or "unknown"
+    except Exception:
+        return "unknown"
+
+
 api_image = (
     modal.Image.debian_slim(python_version="3.12")
     .apt_install("curl", "libpq5")
@@ -34,7 +51,7 @@ api_image = (
     # Build steps must precede add_local_*. Modal rejects a run step that
     # follows a local file copy.
     .workdir("/app")
-    .env({"PYTHONPATH": "/app", "VIGIL_BUILD": "2026-12-02-pairing-db"})
+    .env({"PYTHONPATH": "/app", "VIGIL_BUILD": _build_tag()})
     .add_local_dir(os.path.join(_BACKEND, "src"), remote_path="/app/src")
     .add_local_dir(
         os.path.join(_BACKEND, "alembic"), remote_path="/app/alembic"
