@@ -1,7 +1,8 @@
-// TODO(api): replace every fixture in this file with live queries
-// (identity/device, proactivity cards, panels, today buckets, memory,
-// spending, provider context, configs). Values below mirror
-// docs/mobile-rn-ui-inventory/home.md so layout can be built with no network.
+// Explicit fallback values for the Home screen when a live query fails or a
+// response shape mismatches (held fixtures are reported, never reshaped).
+// Values mirror docs/mobile-rn-ui-inventory/home.md so layout can build with
+// no network. This module never mutates at runtime: home.tsx reads these as
+// read-only fallbacks and passes live data down as typed props.
 
 export type HomeView = 'panels' | 'usage';
 
@@ -22,6 +23,12 @@ export interface StatFixture {
   caption: string;
 }
 
+export interface MemoryTileFixture {
+  kicker: string;
+  value: string;
+  caption: string;
+}
+
 export interface ProviderTileFixture {
   kicker: string;
   value: string;
@@ -31,27 +38,27 @@ export interface ProviderTileFixture {
 export interface ConfigRowFixture {
   label: string;
   value: string;
-  dot?: 'emerald' | 'muted';
+  dot?: 'emerald' | 'amber' | 'muted';
   navigable: boolean;
 }
 
 export const HOME_FIXTURES = {
-  // TODO(api): read from the identity endpoint; hidden when empty or
-  // 'Paired user' / 'Simulation' per home.md §1.6.
+  // Identity endpoint; hidden when empty or 'Paired user' / 'Simulation'
+  // per home.md §1.6.
   userDisplayName: 'Alex Rivera',
-  // TODO(api): read from the device endpoint; kicker omits it when absent.
+  // Device endpoint; kicker omits it when absent.
   deviceName: 'Pixel 9',
-  // TODO(api): top non-done/dismissed/expired card sorted by compareCards.
+  // Top non-done/dismissed/expired card sorted by compareCards.
   proactivity: {
     summary: '2 items need your review',
     verb: 'Review',
   } as ProactivityFixture,
-  // TODO(api): replace with the panels query (WidgetsRail §2.1).
+  // Fallback while the widgets query is held (free-form data_payload).
   panels: [
     { id: 'morning-brief', title: 'Morning brief', detail: '3 tracked threads' },
     { id: 'ship-list', title: 'Ship list', detail: '5 waiting' },
   ] as PanelFixture[],
-  // TODO(api): replace with useToday buckets (§2.3).
+  // Fallback while useToday buckets are unresolved.
   stats: [
     { label: 'For You', value: '0', caption: 'Open personal items' },
     { label: 'For Vigil', value: '0', caption: 'No jobs queued' },
@@ -62,21 +69,18 @@ export const HOME_FIXTURES = {
     tiles: [
       { kicker: 'Rolling Window', value: '8 turns', caption: 'Verbatim retention' },
       { kicker: 'Vector Index', value: '384d', caption: 'int8 quantized' },
-      // TODO(api): total.toLocaleString() from the memory endpoint.
       { kicker: 'Indexed Chunks', value: '1', caption: 'Synced to PostgreSQL' },
-    ],
+    ] as MemoryTileFixture[],
     embedder: 'Embedder: bge-small-en-v1.5',
   },
   usage: {
     spent: '$0.50',
     capSuffix: '/ $15.00 monthly cap',
-    // TODO(api): min(100, max(8, round(dailyCap/max(1,monthlyCap)*100*6)))%.
     progressPct: 20,
     monthlyCap: '$15.00 / mo',
     runLimits: 'Main 40 · Sub 15',
   },
   provider: {
-    // TODO(api): replace with live provider-context values.
     model: 'sonnet-4-5',
     used: '13.4k',
     limitSuffix: '/ 64.0k tokens (21%)',
@@ -122,55 +126,4 @@ export function dateKicker(now: Date, deviceName: string | null): string {
     .toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })
     .toUpperCase();
   return deviceName ? `${date} · ${deviceName.toUpperCase()}` : date;
-}
-
-export interface LiveHomePatch {
-  proactivity?: ProactivityFixture | null;
-  clearProactivity?: boolean;
-  userDisplayName?: string;
-  deviceName?: string;
-  stats?: StatFixture[];
-  indexedChunks?: string;
-  usage?: typeof HOME_FIXTURES.usage;
-  provider?: typeof HOME_FIXTURES.provider;
-  configs?: ConfigRowFixture[];
-}
-
-let liveTick = 0;
-const liveListeners = new Set<() => void>();
-
-export function subscribeLiveHome(listener: () => void): () => void {
-  liveListeners.add(listener);
-  return () => {
-    liveListeners.delete(listener);
-  };
-}
-
-export function getLiveHomeTick(): number {
-  return liveTick;
-}
-
-/**
- * Write validated live values into the fixture object the groups render.
- * HELD sections are simply absent from the patch and keep fixture values.
- * Notifies subscribers so screens re-render once live values land.
- */
-export function applyLiveHome(patch: LiveHomePatch): void {
-  if (patch.proactivity !== undefined || patch.clearProactivity) {
-    HOME_FIXTURES.proactivity = (patch.proactivity ?? null) as ProactivityFixture;
-  }
-  if (patch.userDisplayName !== undefined) HOME_FIXTURES.userDisplayName = patch.userDisplayName;
-  if (patch.deviceName !== undefined) HOME_FIXTURES.deviceName = patch.deviceName;
-  if (patch.stats !== undefined) HOME_FIXTURES.stats = patch.stats;
-  if (patch.indexedChunks !== undefined) {
-    const value = patch.indexedChunks;
-    HOME_FIXTURES.memory.tiles = HOME_FIXTURES.memory.tiles.map((tile) =>
-      tile.kicker === 'Indexed Chunks' ? { ...tile, value } : tile,
-    );
-  }
-  if (patch.usage !== undefined) HOME_FIXTURES.usage = patch.usage;
-  if (patch.provider !== undefined) HOME_FIXTURES.provider = patch.provider;
-  if (patch.configs !== undefined) HOME_FIXTURES.configs = patch.configs;
-  liveTick += 1;
-  liveListeners.forEach((listener) => listener());
 }

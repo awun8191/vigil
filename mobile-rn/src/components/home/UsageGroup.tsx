@@ -3,9 +3,33 @@ import { StyleSheet, Text, View } from 'react-native';
 import { ChevronRight } from 'lucide-react-native';
 
 import { useTheme } from '@/theme/tokens';
-import { HOME_FIXTURES, type ConfigRowFixture } from './fixtures';
+import type { ConfigRowFixture, ProviderTileFixture } from './fixtures';
 import { CardEntrance } from './motion';
 import { HomeCard } from './surfaces';
+
+export interface UsageSummary {
+  spent: string;
+  capSuffix: string;
+  progressPct: number;
+  monthlyCap: string;
+  runLimits: string;
+}
+
+export interface ProviderSummary {
+  model: string;
+  used: string;
+  limitSuffix: string;
+  progressPct: number;
+  tiles: ProviderTileFixture[];
+  compactLeft: string;
+  lastCall: string;
+}
+
+export interface UsageGroupProps {
+  usage: UsageSummary;
+  provider: ProviderSummary;
+  configs: ConfigRowFixture[];
+}
 
 function ConfigDot({ kind }: { kind: NonNullable<ConfigRowFixture['dot']> }) {
   const { colors } = useTheme();
@@ -13,7 +37,14 @@ function ConfigDot({ kind }: { kind: NonNullable<ConfigRowFixture['dot']> }) {
     <View
       style={[
         styles.dot,
-        { backgroundColor: kind === 'emerald' ? colors['signal-emerald'] : colors['text-muted'] },
+        {
+          backgroundColor:
+            kind === 'emerald'
+              ? colors['signal-emerald']
+              : kind === 'amber'
+                ? colors['signal-amber']
+                : colors['text-muted'],
+        },
       ]}
     />
   );
@@ -40,9 +71,8 @@ function ConfigRow({ row, last }: { row: ConfigRowFixture; last: boolean }) {
   );
 }
 
-export function UsageGroup() {
+export function UsageGroup({ usage, provider, configs }: UsageGroupProps) {
   const { theme, colors } = useTheme();
-  const { usage, provider, configs } = HOME_FIXTURES;
   const track = theme === 'dark' ? 'rgba(245, 247, 250, 0.10)' : 'rgba(20, 21, 23, 0.10)';
 
   return (

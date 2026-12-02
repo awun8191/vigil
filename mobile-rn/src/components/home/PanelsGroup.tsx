@@ -4,9 +4,21 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { ChevronDown, Plus } from 'lucide-react-native';
 
 import { useTheme } from '@/theme/tokens';
-import { HOME_FIXTURES } from './fixtures';
+import type { MemoryTileFixture, PanelFixture, StatFixture } from './fixtures';
 import { CardEntrance } from './motion';
 import { ChromePill, HomeCard } from './surfaces';
+
+export type PanelsStatus = 'loading' | 'error' | 'ready';
+
+export interface PanelsGroupProps {
+  panels: PanelFixture[];
+  panelsStatus: PanelsStatus;
+  panelsError?: string | null;
+  onRetryPanels?: () => void;
+  stats: StatFixture[];
+  memoryMeta: string;
+  memoryTiles: MemoryTileFixture[];
+}
 
 function SectionLabel({ label, action }: { label: string; action?: ReactNode }) {
   const { colors } = useTheme();
@@ -28,7 +40,15 @@ function CardHeader({ title, meta }: { title: string; meta?: string }) {
   );
 }
 
-export function PanelsGroup() {
+export function PanelsGroup({
+  panels,
+  panelsStatus,
+  panelsError,
+  onRetryPanels,
+  stats,
+  memoryMeta,
+  memoryTiles,
+}: PanelsGroupProps) {
   const { colors } = useTheme();
   return (
     <View style={styles.group}>
@@ -50,17 +70,44 @@ export function PanelsGroup() {
             <Text style={[styles.cardTitle, { color: colors.text }]}>Your panels</Text>
             <View style={[styles.dot, { backgroundColor: colors.text }]} />
           </View>
-          {HOME_FIXTURES.panels.map((panel) => (
-            <View
-              key={panel.id}
-              style={[styles.tile, { backgroundColor: colors['panel-inset-strong'] }]}
-            >
-              <Text style={[styles.tileTitle, { color: colors.text }]}>{panel.title}</Text>
+          {panelsStatus === 'loading' ? (
+            <View style={[styles.tile, { backgroundColor: colors['panel-inset-strong'] }]}>
               <Text style={[styles.tileDetail, { color: colors['text-muted'] }]}>
-                {panel.detail}
+                Loading panels...
               </Text>
             </View>
-          ))}
+          ) : panelsStatus === 'error' ? (
+            <View style={[styles.tile, { backgroundColor: colors['panel-inset-strong'] }]}>
+              <Text style={[styles.tileDetail, { color: colors['text-muted'] }]}>
+                Panels are unavailable right now.{panelsError ? ` ${panelsError}` : ''}
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Retry loading panels"
+                onPress={onRetryPanels}
+              >
+                <Text style={[styles.retry, { color: colors.text }]}>Retry</Text>
+              </Pressable>
+            </View>
+          ) : panels.length === 0 ? (
+            <View style={[styles.tile, { backgroundColor: colors['panel-inset-strong'] }]}>
+              <Text style={[styles.tileDetail, { color: colors['text-muted'] }]}>
+                No panels yet. Ask Vigil to track something from chat.
+              </Text>
+            </View>
+          ) : (
+            panels.map((panel) => (
+              <View
+                key={panel.id}
+                style={[styles.tile, { backgroundColor: colors['panel-inset-strong'] }]}
+              >
+                <Text style={[styles.tileTitle, { color: colors.text }]}>{panel.title}</Text>
+                <Text style={[styles.tileDetail, { color: colors['text-muted'] }]}>
+                  {panel.detail}
+                </Text>
+              </View>
+            ))
+          )}
         </HomeCard>
       </CardEntrance>
 
@@ -71,7 +118,7 @@ export function PanelsGroup() {
             <Text style={[styles.cardAction, { color: colors.text }]}>Open Tasks</Text>
           </View>
           <View style={styles.stats}>
-            {HOME_FIXTURES.stats.map((stat) => (
+            {stats.map((stat) => (
               <Pressable
                 key={stat.label}
                 accessibilityRole="button"
@@ -99,9 +146,9 @@ export function PanelsGroup() {
 
       <CardEntrance index={2}>
         <HomeCard>
-          <CardHeader title="Memory & Compaction" meta={HOME_FIXTURES.memory.meta} />
+          <CardHeader title="Memory & Compaction" meta={memoryMeta} />
           <View style={styles.stats}>
-            {HOME_FIXTURES.memory.tiles.map((tile) => (
+            {memoryTiles.map((tile) => (
               <View
                 key={tile.kicker}
                 style={[styles.tile, { backgroundColor: colors['panel-inset-strong'] }]}
@@ -118,7 +165,7 @@ export function PanelsGroup() {
           </View>
           <View style={[styles.footer, { borderColor: colors.border }]}>
             <Text style={[styles.footerText, { color: colors['text-muted'] }]}>
-              {HOME_FIXTURES.memory.embedder}
+              Embedder: bge-small-en-v1.5
             </Text>
             <Text style={[styles.cardAction, { color: colors.text }]}>Inspect Memory</Text>
           </View>
@@ -194,6 +241,11 @@ const styles = StyleSheet.create({
   tileDetail: {
     marginTop: 4,
     fontSize: 12,
+  },
+  retry: {
+    marginTop: 6,
+    fontSize: 13,
+    fontWeight: '500',
   },
   stats: {
     gap: 12,
