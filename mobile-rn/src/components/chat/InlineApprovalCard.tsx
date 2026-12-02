@@ -1,0 +1,198 @@
+/**
+ * InlineApprovalCard: approval-surface recipe (approval-bg fill, 1px
+ * approval-border, radius 24, blur 24) with Allow (primary verb pill) and
+ * Reject (secondary verb pill, h-9 rounded-full) actions.
+ */
+import { useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { BlurView } from 'expo-blur';
+import { Check } from 'lucide-react-native';
+
+import { chatToken } from './chatTokens';
+import type { ThemeName, ThemeTokens } from '@/theme/tokens';
+
+export function InlineApprovalCard({
+  tool,
+  args,
+  colors,
+  theme,
+}: {
+  tool: string;
+  args: string;
+  colors: ThemeTokens;
+  theme: ThemeName;
+}) {
+  const [decision, setDecision] = useState<'pending' | 'approved' | 'rejected'>(
+    'pending',
+  );
+
+  return (
+    <View
+      style={[
+        styles.surface,
+        {
+          backgroundColor: chatToken(theme, 'approval-bg'),
+          borderColor: chatToken(theme, 'approval-border'),
+        },
+      ]}
+    >
+      <BlurView intensity={24} tint={theme === 'dark' ? 'dark' : 'light'} style={styles.blurFill} />
+      <View style={styles.header}>
+        <Text style={[styles.title, { color: colors.text }]}>Approval Required</Text>
+        <View style={[styles.toolChip, { backgroundColor: colors['panel-inset-strong'] }]}>
+          <Text style={[styles.toolChipText, { color: colors['text-muted'] }]}>
+            {tool || 'action_execution'}
+          </Text>
+        </View>
+      </View>
+      <View style={[styles.argsBlock, { backgroundColor: colors['panel-inset-strong'] }]}>
+        <Text style={[styles.argsLabel, { color: colors['text-muted'] }]}>{tool}</Text>
+        {args ? (
+          <Text style={[styles.argsPre, { color: colors['text-secondary'] }]}>{args}</Text>
+        ) : (
+          <Text style={[styles.argsPre, { color: colors['text-muted'] }]}>
+            No arguments passed
+          </Text>
+        )}
+      </View>
+      {decision === 'pending' ? (
+        <View style={styles.actions}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Allow"
+            onPress={() => setDecision('approved')}
+            style={[
+              styles.allow,
+              { backgroundColor: chatToken(theme, 'verb-pill-bg') },
+            ]}
+          >
+            <Check size={14} strokeWidth={2} color={chatToken(theme, 'verb-pill-text')} />
+            <Text style={[styles.allowText, { color: chatToken(theme, 'verb-pill-text') }]}>
+              Allow
+            </Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Reject"
+            onPress={() => setDecision('rejected')}
+            style={[
+              styles.reject,
+              {
+                backgroundColor: chatToken(theme, 'verb-pill-secondary-bg'),
+                borderColor: chatToken(theme, 'verb-pill-secondary-border'),
+              },
+            ]}
+          >
+            <Text
+              style={[
+                styles.rejectText,
+                { color: chatToken(theme, 'verb-pill-secondary-text') },
+              ]}
+            >
+              Reject
+            </Text>
+          </Pressable>
+        </View>
+      ) : (
+        <Text style={[styles.decided, { color: colors['text-muted'] }]}>
+          {decision === 'approved' ? 'Approved' : 'Denied'}
+        </Text>
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  surface: {
+    width: '100%',
+    marginVertical: 10,
+    borderWidth: 1,
+    borderRadius: 24,
+    padding: 20,
+    overflow: 'hidden',
+  },
+  blurFill: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+  },
+  header: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  title: {
+    fontSize: 14.5,
+    fontWeight: '600',
+    letterSpacing: -0.15,
+  },
+  toolChip: {
+    borderRadius: 9999,
+    paddingHorizontal: 10,
+    paddingVertical: 2,
+  },
+  toolChipText: {
+    fontSize: 11,
+    fontWeight: '500',
+  },
+  argsBlock: {
+    marginTop: 14,
+    borderRadius: 16,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+  },
+  argsLabel: {
+    fontSize: 11,
+    fontWeight: '500',
+  },
+  argsPre: {
+    marginTop: 6,
+    fontFamily: 'monospace',
+    fontSize: 12,
+    lineHeight: 18,
+  },
+  actions: {
+    marginTop: 16,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 8,
+  },
+  allow: {
+    flex: 1,
+    height: 36,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    borderRadius: 9999,
+    paddingHorizontal: 20,
+  },
+  allowText: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  reject: {
+    height: 36,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    borderWidth: 1,
+    borderRadius: 9999,
+    paddingHorizontal: 20,
+  },
+  rejectText: {
+    fontSize: 13,
+    fontWeight: '500',
+  },
+  decided: {
+    marginTop: 16,
+    fontSize: 12,
+    fontWeight: '500',
+  },
+});
