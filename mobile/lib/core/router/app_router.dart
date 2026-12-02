@@ -7,6 +7,7 @@ import '../config/env.dart';
 import '../di/injection.dart';
 import '../theme/kite_theme.dart';
 import '../../modules/auth/bloc/auth_bloc.dart';
+import '../../modules/auth/presentation/login_page/login_page.dart';
 import '../../modules/auth/presentation/pair_page/pair_page.dart';
 import '../../modules/cards/bloc/cards_bloc.dart';
 import '../../modules/cards/presentation/home_page/home_page.dart';
@@ -49,6 +50,7 @@ class AppRouter {
         builder: (context, state) => const _SplashView(),
       ),
       GoRoute(path: '/pair', builder: (context, state) => const PairPage()),
+      GoRoute(path: '/login', builder: (context, state) => const LoginPage()),
       GoRoute(
         path: '/settings',
         builder: (context, state) => const SettingsPage(),
@@ -117,8 +119,10 @@ class AppRouter {
     // so branch pages never mount (and never fetch) while unpaired.
     if (restoring) return location == '/splash' ? null : '/splash';
 
-    if (!paired && location != '/pair') return '/pair';
-    if (paired && (location == '/pair' || location == '/splash')) return '/';
+    if (!paired && location != '/pair' && location != '/login') return '/pair';
+    if (paired && (location == '/pair' || location == '/splash' || location == '/login')) {
+      return '/';
+    }
     return null;
   }
 }

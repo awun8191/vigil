@@ -222,6 +222,17 @@ class _PairPageState extends State<PairPage> {
                   ),
                 ),
                 Padding(
+                  padding: const EdgeInsets.only(bottom: 8, top: 4),
+                  child: TextButton(
+                    onPressed: pairing ? null : () => context.go('/login'),
+                    child: Text(
+                      'Sign in with email and password',
+                      textAlign: TextAlign.center,
+                      style: t.bodySmall.copyWith(color: p.accent),
+                    ),
+                  ),
+                ),
+                Padding(
                   padding: const EdgeInsets.only(bottom: 16, top: 8),
                   child: Text(
                     'Self-hosted on your machine.',
