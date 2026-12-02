@@ -14,6 +14,14 @@ import { fetchMe, pairDevice } from './api';
 const TOKEN_KEY = 'vigil-device-token';
 const DEVICE_ID_KEY = 'vigil-device-id';
 const DEVICE_NAME_KEY = 'vigil-device-name';
+/** Email-flow extras (contract §3: refresh_token + expiry beside the pair fields). */
+const REFRESH_TOKEN_KEY = 'vigil-refresh-token';
+const EXPIRES_AT_KEY = 'vigil-session-expires-at';
+const EMAIL_KEY = 'vigil-user-email';
+const USER_ID_KEY = 'vigil-user-id';
+const KIND_KEY = 'vigil-session-kind';
+
+export type StoredSessionKind = 'user' | 'device';
 
 function webStorage(): Storage | null {
   try {
@@ -80,7 +88,91 @@ export async function readStoredDevice(): Promise<{ deviceId: string | null; dev
 }
 
 export async function clearStoredSession(): Promise<void> {
-  await Promise.all([secureDelete(TOKEN_KEY), secureDelete(DEVICE_ID_KEY), secureDelete(DEVICE_NAME_KEY)]);
+  await Promise.all([
+    secureDelete(TOKEN_KEY),
+    secureDelete(DEVICE_ID_KEY),
+    secureDelete(DEVICE_NAME_KEY),
+    secureDelete(REFRESH_TOKEN_KEY),
+    secureDelete(EXPIRES_AT_KEY),
+    secureDelete(EMAIL_KEY),
+    secureDelete(USER_ID_KEY),
+    secureDelete(KIND_KEY),
+  ]);
+}
+
+export interface StoredUserSession {
+  accessToken: string;
+  refreshToken: string | null;
+  /** Epoch ms when the access token expires (obtained-at + expires_in). */
+  expiresAt: number | null;
+  deviceId: string | null;
+  deviceName: string | null;
+  userId: string | null;
+  email: string | null;
+}
+
+/** Persist an email (Supabase) session: bearer + refresh + expiry. */
+export async function writeStoredUserSession(params: {
+  accessToken: string;
+  refreshToken: string | null;
+  expiresAt: number | null;
+  deviceId?: string | null;
+  deviceName?: string | null;
+  userId?: string | null;
+  email?: string | null;
+}): Promise<void> {
+  await secureSet(TOKEN_KEY, params.accessToken);
+  await secureSet(KIND_KEY, 'user');
+  if (params.refreshToken) await secureSet(REFRESH_TOKEN_KEY, params.refreshToken);
+  else await secureDelete(REFRESH_TOKEN_KEY);
+  if (params.expiresAt !== null) await secureSet(EXPIRES_AT_KEY, String(params.expiresAt));
+  else await secureDelete(EXPIRES_AT_KEY);
+  if (params.deviceId) await secureSet(DEVICE_ID_KEY, params.deviceId);
+  if (params.deviceName) await secureSet(DEVICE_NAME_KEY, params.deviceName);
+  if (params.userId) await secureSet(USER_ID_KEY, params.userId);
+  if (params.email) await secureSet(EMAIL_KEY, params.email);
+}
+
+/** Tag a device (vgt_) session with its kind so boot never refreshes it. */
+export async function markStoredSessionKind(kind: StoredSessionKind): Promise<void> {
+  await secureSet(KIND_KEY, kind);
+}
+
+export async function readStoredSessionKind(): Promise<StoredSessionKind | null> {
+  const raw = await secureGet(KIND_KEY);
+  return raw === 'user' || raw === 'device' ? raw : null;
+}
+
+/** Read the full stored session (both bearer classes behind one interface). */
+export async function readStoredUserSession(): Promise<StoredUserSession | null> {
+  const accessToken = await secureGet(TOKEN_KEY);
+  if (!accessToken) return null;
+  const expiresRaw = await secureGet(EXPIRES_AT_KEY);
+  const [refreshToken, deviceId, deviceName, userId, email] = await Promise.all([
+    secureGet(REFRESH_TOKEN_KEY),
+    secureGet(DEVICE_ID_KEY),
+    secureGet(DEVICE_NAME_KEY),
+    secureGet(USER_ID_KEY),
+    secureGet(EMAIL_KEY),
+  ]);
+  return {
+    accessToken,
+    refreshToken,
+    expiresAt: expiresRaw !== null && expiresRaw !== '' && !Number.isNaN(Number(expiresRaw)) ? Number(expiresRaw) : null,
+    deviceId,
+    deviceName,
+    userId,
+    email,
+  };
+}
+
+/** Avatar initials from the live session display name; 'PU' only when nothing stored. */
+export function initialsForDisplayName(name: string | null | undefined): string {
+  if (!name) return 'PU';
+  const parts = name.trim().split(/[\s._@-]+/).filter(Boolean);
+  if (parts.length === 0) return 'PU';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
 /** Web parity: `platformDeviceName()` from PairRoute — "Mac browser" etc. */
