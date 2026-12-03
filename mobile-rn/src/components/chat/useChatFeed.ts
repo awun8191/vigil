@@ -1,18 +1,7 @@
 /**
- * Live chat feed: primary-session bootstrap, history, send, run streaming.
- *
- * Contract flow (`docs/mobile-rn-auth-and-endpoints.md`, Chat group):
- * `GET /chat/primary` (or `POST /chat/sessions` when none) →
- * `GET /chat/sessions/{id}/messages` → `MessageRow` list;
- * `POST /chat/sessions/{id}/messages` sends the composer text, then
- * `POST /runs` (with `GET /runs/configs/default` for the required
- * `config_id`) starts the agent turn and
- * `GET /runs/{run_id}/events` streams it through `src/lib/sse.ts`.
- *
- * Runs on plain `apiRequest` so the foundation client (`src/lib/api.ts`,
- * token + 401→auth gate) stays untouched. 401s expire the session via the
- * registered handler; transport/other errors surface as the banner with
- * retry, and an empty history renders the documented empty state.
+ * Live chat feed: primary-session bootstrap, cached history, send/steer/stop,
+ * interactive approval + `ask_user` decisions, auto-reconnecting SSE stream,
+ * and server-status watchdog so resumed runs never stall on mobile sockets.
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -21,6 +10,7 @@ import { ApiError, apiRequest, getBaseUrl } from '@/lib/api';
 import { streamSse } from '@/lib/sse';
 import { useSessionStore } from '@/store/session';
 
+import type { AskDecisionExtras } from './AskUserQuestionCard';
 import type { ChatMessage } from './fixtures';
 import {
   applyRunFrame,
@@ -54,6 +44,13 @@ interface ApprovalShape {
   tool_name: string;
   arguments?: Record<string, unknown> | null;
   status: string;
+}
+
+interface ApprovalDecisionWire {
+  approval_id?: string;
+  status?: string;
+  run_id?: string;
+  resumed?: boolean;
 }
 
 function isChatSession(value: unknown): value is ChatSessionShape {
@@ -107,13 +104,8 @@ const ACTIVE_RUN = new Set([
   'running',
   'awaiting_approval',
   'awaiting_background_job',
-  'paused_by_user',
 ]);
 
-/**
- * Module-level chat cache so navigating between Home / Chat / Tasks / Settings
- * renders the conversation instantaneously without flashing loading states.
- */
 interface ChatCacheEntry {
   tokenKey: string;
   sessionId: string;
@@ -137,23 +129,17 @@ export interface ChatFeed {
   capsuleSummary: string | null;
   error: string | null;
   send: (text: string) => void;
+  stop: () => void;
   retry: () => void;
-  /** Re-run the bootstrap (primary → history → approvals → live run). */
   reload: () => void;
   clearError: () => void;
-  decideApproval: (approvalId: string, decision: 'approved' | 'rejected') => void;
+  decideApproval: (
+    approvalId: string,
+    decision: 'approved' | 'rejected',
+    extras?: AskDecisionExtras,
+  ) => Promise<void>;
 }
 
-/**
- * Live shape corrections (measured against the deployment):
- * - `GET /chat/primary` returns the session object directly
- *   (`{session_id, ...}`); some deployments wrap it in a
- *   `{session|data|primary}` envelope — unwrap it, never reshape rows.
- * - `GET /chat/sessions/{id}/messages` returns a bare
- *   `ChatMessageResponse[]`; accept `{items|messages}` envelopes too.
- * - `POST .../messages` echoes one row; accept a single-row envelope
- *   (`{message|item|data}`) or a one-element array as well.
- */
 function unwrapSession(value: unknown): unknown {
   if (isChatSession(value)) return value;
   if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
@@ -188,6 +174,39 @@ function extractSingleMessage(value: unknown): unknown {
   return value;
 }
 
+function foldStepRecords(
+  base: ChatRunState,
+  runId: string,
+  stepsRaw: unknown,
+): ChatRunState {
+  if (!Array.isArray(stepsRaw)) return base;
+  let folded = base;
+  for (const step of stepsRaw) {
+    if (step === null || typeof step !== 'object') continue;
+    const record = step as Record<string, unknown>;
+    const stepNum =
+      typeof record['step_number'] === 'number' ? record['step_number'] : 0;
+    if (stepNum > 0 && stepNum <= folded.lastStepNumber) continue;
+    const eventType =
+      typeof record['event_type'] === 'string'
+        ? (record['event_type'] as string)
+        : 'message';
+    const frame = parseRunFrame({
+      event: eventType,
+      data: JSON.stringify({
+        run_id: record['run_id'] ?? runId,
+        step_number: stepNum,
+        event_type: eventType,
+        payload: record['payload'] ?? {},
+        created_at: record['created_at'] ?? '',
+      }),
+      id: stepNum > 0 ? String(stepNum) : null,
+    });
+    if (frame) folded = applyRunFrame(folded, frame);
+  }
+  return folded;
+}
+
 export function useChatFeed(): ChatFeed {
   const tokenKey = useSessionStore((s) => s.token ?? '');
   const initialCache =
@@ -211,6 +230,7 @@ export function useChatFeed(): ChatFeed {
   const activeRunIdRef = useRef<string | null>(null);
   const runStateRef = useRef<ChatRunState | null>(null);
   const streamAbortRef = useRef<AbortController | null>(null);
+  const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const finalizedRef = useRef<string | null>(null);
   const lastPromptRef = useRef<string | null>(null);
   const mountedRef = useRef(true);
@@ -219,6 +239,7 @@ export function useChatFeed(): ChatFeed {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
       streamAbortRef.current?.abort();
     };
   }, []);
@@ -237,7 +258,12 @@ export function useChatFeed(): ChatFeed {
 
   const setRunStateBoth = useCallback((next: ChatRunState | null) => {
     runStateRef.current = next;
-    setRunState(next);
+    if (mountedRef.current) setRunState(next);
+  }, []);
+
+  const setActiveRunIdBoth = useCallback((next: string | null) => {
+    activeRunIdRef.current = next;
+    if (mountedRef.current) setActiveRunId(next);
   }, []);
 
   const appendMessage = useCallback((message: ChatMessage) => {
@@ -245,13 +271,13 @@ export function useChatFeed(): ChatFeed {
   }, []);
 
   const failWith = useCallback((cause: unknown) => {
-    // 401s already expired the session through the api auth-failure handler.
     if (cause instanceof ApiError && cause.status === 401) return;
     if (mountedRef.current) setError(messageOf(cause));
   }, []);
 
   const loadMessages = useCallback(
     async (target: string) => {
+      if (!target) return;
       try {
         const raw = await apiRequest<unknown>(
           `/chat/sessions/${target}/messages`,
@@ -262,27 +288,164 @@ export function useChatFeed(): ChatFeed {
         if (rows !== null && rows.every(isApiChatMessage)) {
           setMessages(toUiMessages(rows));
         } else {
-          // Shape mismatch on a 200: surface it through the banner and
-          // render the documented empty state, never fixture rows.
           setMessages([]);
           setError('The conversation history had an unexpected format. Retry to reload.');
         }
       } catch (cause) {
-        if (mountedRef.current) setMessages([]);
+        if (mountedRef.current && messagesRef.current === null) setMessages([]);
         failWith(cause);
       }
     },
     [failWith],
   );
 
+  const finalizeRun = useCallback(
+    async (runId: string, finished: ChatRunState | null) => {
+      if (finalizedRef.current === runId) return;
+      finalizedRef.current = runId;
+      if (reconnectTimerRef.current) {
+        clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
+      }
+      streamAbortRef.current?.abort();
+      setActiveRunIdBoth(null);
+
+      if (!mountedRef.current) return;
+      if (finished?.status === 'completed') {
+        const text = finished.finalContent || finished.streamedText;
+        if (text) {
+          const { time, iso } = nowParts();
+          appendMessage({
+            id: `run-${runId}`,
+            role: 'assistant',
+            text,
+            time,
+            createdAt: iso,
+            ...(finished.steps.length > 0 ? { steps: finished.steps } : {}),
+          });
+        }
+        setRunStateBoth(null);
+        await loadMessages(sessionIdRef.current ?? '');
+      } else if (finished?.status === 'failed') {
+        setRunStateBoth(null);
+        setError(
+          finished.failureMessage ??
+            'The run failed. Check your connection and retry.',
+        );
+      } else {
+        setRunStateBoth(null);
+        await loadMessages(sessionIdRef.current ?? '');
+      }
+    },
+    [appendMessage, loadMessages, setActiveRunIdBoth, setRunStateBoth],
+  );
+
+  /**
+   * Authoritative server sync for an active run: folds any missed steps and
+   * checks `GET /runs/{id}` so stalled/buffered mobile SSE sockets never trap
+   * the UI in `awaiting_approval` or `streaming`.
+   */
+  const syncRunFromServer = useCallback(
+    async (runId: string): Promise<string | null> => {
+      try {
+        const [runRaw, stepsRaw] = await Promise.all([
+          apiRequest<unknown>(`/runs/${runId}`, { timeoutMs: 10_000 }),
+          apiRequest<unknown>(`/runs/${runId}/steps`, { timeoutMs: 10_000 }).catch(
+            () => null,
+          ),
+        ]);
+        if (!mountedRef.current) return null;
+        let current = runStateRef.current ?? createInitialRunState();
+        if (stepsRaw !== null) {
+          current = foldStepRecords(current, runId, stepsRaw);
+          // Preserve locally submitted decision markers so an answered card never flickers back to pending.
+          const prevApprovals = runStateRef.current?.approvals ?? [];
+          if (prevApprovals.length > 0 && current.approvals.length > 0) {
+            current = {
+              ...current,
+              approvals: current.approvals.map((a) => {
+                const prev = prevApprovals.find((p) => p.approvalId === a.approvalId);
+                return prev && prev.decided !== 'pending' ? prev : a;
+              }),
+            };
+          }
+          setRunStateBoth(current);
+        }
+
+        if (!isRun(runRaw)) return null;
+        if (runRaw.status === 'completed') {
+          await finalizeRun(runId, { ...current, status: 'completed' });
+          return 'completed';
+        }
+        if (runRaw.status === 'failed') {
+          await finalizeRun(runId, { ...current, status: 'failed' });
+          return 'failed';
+        }
+        if (!ACTIVE_RUN.has(runRaw.status)) {
+          // e.g. cancelled or paused_by_user — unlock composer immediately.
+          await finalizeRun(runId, null);
+          return runRaw.status;
+        }
+        if (
+          runRaw.status === 'running' &&
+          current.status === 'awaiting_approval' &&
+          !current.approvals.some((a) => a.decided === 'pending')
+        ) {
+          setRunStateBoth({ ...current, status: 'streaming' });
+        }
+        return runRaw.status;
+      } catch {
+        return null;
+      }
+    },
+    [finalizeRun, setRunStateBoth],
+  );
+
   const openStream = useCallback(
-    (runId: string, lastEventId: number) => {
+    (runId: string, lastEventId: number, attempt = 0) => {
+      if (reconnectTimerRef.current) {
+        clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
+      }
       streamAbortRef.current?.abort();
       const controller = new AbortController();
       streamAbortRef.current = controller;
       const token = useSessionStore.getState().token;
       const headers: Record<string, string> = {};
       if (token) headers['Authorization'] = `Bearer ${token}`;
+
+      const handleDisconnect = () => {
+        if (!mountedRef.current || controller.signal.aborted) return;
+        if (finalizedRef.current === runId) return;
+        const snapshot = runStateRef.current;
+        if (snapshot?.status === 'completed' || snapshot?.status === 'failed') {
+          void finalizeRun(runId, snapshot);
+          return;
+        }
+        // Stream ended before a terminal frame (e.g. idle timeout while waiting
+        // on ask_user or Modal request boundary): sync from server and reconnect.
+        void (async () => {
+          const status = await syncRunFromServer(runId);
+          if (
+            !mountedRef.current ||
+            controller.signal.aborted ||
+            finalizedRef.current === runId ||
+            activeRunIdRef.current !== runId
+          ) {
+            return;
+          }
+          if (status === null || ACTIVE_RUN.has(status)) {
+            if (attempt >= 8) return;
+            const delay = Math.min(8_000, 600 * Math.pow(1.6, attempt));
+            reconnectTimerRef.current = setTimeout(() => {
+              if (!mountedRef.current || activeRunIdRef.current !== runId) return;
+              const cursor = runStateRef.current?.lastStepNumber ?? lastEventId;
+              openStream(runId, cursor, attempt + 1);
+            }, delay);
+          }
+        })();
+      };
+
       void streamSse(`${getBaseUrl()}/runs/${runId}/events`, {
         ...(Object.keys(headers).length > 0 ? { headers } : {}),
         ...(lastEventId > 0 ? { lastEventId: String(lastEventId) } : {}),
@@ -295,103 +458,62 @@ export function useChatFeed(): ChatFeed {
           });
           if (!frame) return;
           if (frame.run_id && frame.run_id !== runId) return;
-          setRunStateBoth(
-            applyRunFrame(runStateRef.current ?? createInitialRunState(), frame),
+          const next = applyRunFrame(
+            runStateRef.current ?? createInitialRunState(),
+            frame,
           );
-        },
-        onDone: () => {
-          if (finalizedRef.current === runId) return;
-          finalizedRef.current = runId;
-          const finished = runStateRef.current;
-          activeRunIdRef.current = null;
-          if (mountedRef.current) setActiveRunId(null);
-          if (!finished || !mountedRef.current) return;
-          if (finished.status === 'completed') {
-            const text =
-              finished.finalContent ||
-              finished.streamedText ||
-              'The run finished without producing a reply.';
-            const { time, iso } = nowParts();
-            appendMessage({
-              id: `run-${runId}`,
-              role: 'assistant',
-              text,
-              time,
-              createdAt: iso,
-              ...(finished.steps.length > 0 ? { steps: finished.steps } : {}),
-            });
-            // Reconcile with the persisted history (dedupe by id).
-            void loadMessages(sessionIdRef.current ?? '');
-          } else if (finished.status === 'failed') {
-            setError(
-              finished.failureMessage ??
-                'The run failed. Check your connection and retry.',
-            );
+          setRunStateBoth(next);
+          if (next.status === 'completed' || next.status === 'failed') {
+            void finalizeRun(runId, next);
           }
         },
+        onDone: handleDisconnect,
         onError: (streamError) => {
-          if (!mountedRef.current) return;
+          if (!mountedRef.current || controller.signal.aborted) return;
           if (/401/.test(streamError.message)) {
             void useSessionStore.getState().expireSession();
             return;
           }
-          setError(messageOf(streamError));
+          handleDisconnect();
         },
       });
     },
-    [appendMessage, loadMessages, setRunStateBoth],
+    [finalizeRun, setRunStateBoth, syncRunFromServer],
   );
+
+  // Watchdog poll while a run is active so buffered/half-open mobile SSE sockets
+  // always catch completion or step progress within ~2.5s.
+  useEffect(() => {
+    if (!activeRunId) return undefined;
+    const interval = setInterval(() => {
+      if (activeRunIdRef.current === activeRunId) {
+        void syncRunFromServer(activeRunId);
+      }
+    }, 2_500);
+    return () => clearInterval(interval);
+  }, [activeRunId, syncRunFromServer]);
 
   const resumeRun = useCallback(
     async (runId: string) => {
       finalizedRef.current = null;
-      activeRunIdRef.current = runId;
-      setActiveRunId(runId);
+      setActiveRunIdBoth(runId);
       let folded = createInitialRunState();
       try {
         const steps = await apiRequest<unknown>(`/runs/${runId}/steps`);
-        if (Array.isArray(steps)) {
-          for (const step of steps) {
-            if (step === null || typeof step !== 'object') continue;
-            const record = step as Record<string, unknown>;
-            const eventType =
-              typeof record['event_type'] === 'string'
-                ? (record['event_type'] as string)
-                : 'message';
-            const frame = parseRunFrame({
-              event: eventType,
-              data: JSON.stringify({
-                run_id: record['run_id'] ?? runId,
-                step_number: record['step_number'] ?? 0,
-                event_type: eventType,
-                payload: record['payload'] ?? {},
-                created_at: record['created_at'] ?? '',
-              }),
-              id:
-                typeof record['step_number'] === 'number'
-                  ? String(record['step_number'] as number)
-                  : null,
-            });
-            if (frame) folded = applyRunFrame(folded, frame);
-          }
-        }
+        folded = foldStepRecords(folded, runId, steps);
       } catch {
-        // The stream replays from the cursor anyway; history is best-effort.
+        // Stream replays from cursor anyway.
       }
       if (!mountedRef.current) return;
-      // A terminal catch-up means there is nothing to subscribe to.
-      if (
-        folded.status === 'completed' ||
-        folded.status === 'failed'
-      ) {
-        activeRunIdRef.current = null;
-        setActiveRunId(null);
+      if (folded.status === 'completed' || folded.status === 'failed') {
+        setActiveRunIdBoth(null);
+        setRunStateBoth(null);
         return;
       }
       setRunStateBoth(folded.lastStepNumber > 0 ? folded : createInitialRunState());
       openStream(runId, folded.lastStepNumber);
     },
-    [openStream, setRunStateBoth],
+    [openStream, setActiveRunIdBoth, setRunStateBoth],
   );
 
   const ensureSession = useCallback(async (): Promise<string> => {
@@ -455,8 +577,6 @@ export function useChatFeed(): ChatFeed {
       }
       if (cancelled || !mountedRef.current) return;
 
-      // Re-subscribe after a reload when the newest run in this session is still live,
-      // and ONLY surface pending approvals that belong to that active run.
       let liveRunId: string | null = null;
       try {
         const latest = await apiRequest<unknown>('/runs/latest', {
@@ -472,7 +592,7 @@ export function useChatFeed(): ChatFeed {
           await resumeRun(latest.id);
         }
       } catch {
-        // 404 means the session has no runs yet — the normal empty state.
+        // 404 means the session has no runs yet.
       }
 
       if (liveRunId && !cancelled && mountedRef.current) {
@@ -510,7 +630,7 @@ export function useChatFeed(): ChatFeed {
             }
           }
         } catch {
-          // Queue is best-effort; live SSE frames still drive approval cards.
+          // Live SSE frames and step catch-up still drive approval cards.
         }
       }
 
@@ -521,16 +641,127 @@ export function useChatFeed(): ChatFeed {
     };
   }, [bootstrapKey, ensureSession, loadMessages, resumeRun, setRunStateBoth, tokenKey]);
 
+  const decideApproval = useCallback(
+    async (
+      approvalId: string,
+      decision: 'approved' | 'rejected',
+      extras?: AskDecisionExtras,
+    ) => {
+      let decisionRes: ApprovalDecisionWire | null = null;
+      try {
+        decisionRes = await apiRequest<ApprovalDecisionWire>(
+          `/approvals/${approvalId}/decision`,
+          {
+            method: 'POST',
+            body: {
+              decision,
+              ...(extras?.answers ? { answers: extras.answers } : {}),
+              ...(extras?.decisionNote ? { decision_note: extras.decisionNote } : {}),
+            },
+          },
+        );
+      } catch (cause) {
+        // 409 means this approval was already decided server-side: proceed to resume/sync!
+        if (!(cause instanceof ApiError && cause.status === 409)) {
+          failWith(cause);
+          throw cause;
+        }
+      }
+
+      const nextState = markApprovalDecided(
+        runStateRef.current ?? createInitialRunState(),
+        approvalId,
+        decision,
+        extras?.answers,
+      );
+      setRunStateBoth(nextState);
+
+      const resumedRunId =
+        (typeof decisionRes?.run_id === 'string' && decisionRes.run_id
+          ? decisionRes.run_id
+          : null) ?? activeRunIdRef.current;
+
+      if (resumedRunId) {
+        finalizedRef.current = null;
+        setActiveRunIdBoth(resumedRunId);
+        // Open a fresh stream from the latest step cursor so a dead/idle socket
+        // from the pause window never blocks the resumed run.
+        openStream(resumedRunId, nextState.lastStepNumber);
+      }
+    },
+    [failWith, openStream, setActiveRunIdBoth, setRunStateBoth],
+  );
+
+  const stop = useCallback(() => {
+    const runId = activeRunIdRef.current;
+    if (reconnectTimerRef.current) {
+      clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
+    streamAbortRef.current?.abort();
+    setActiveRunIdBoth(null);
+    setRunStateBoth(null);
+    setSending(false);
+    if (!runId) return;
+    finalizedRef.current = runId;
+    void (async () => {
+      try {
+        await apiRequest(`/runs/${runId}/cancel`, { method: 'POST' });
+      } catch {
+        // Run may already be terminal.
+      }
+      if (sessionIdRef.current) {
+        await loadMessages(sessionIdRef.current);
+      }
+    })();
+  }, [loadMessages, setActiveRunIdBoth, setRunStateBoth]);
+
   const send = useCallback(
     (text: string) => {
       const content = text.trim();
-      if (!content || sending || activeRunIdRef.current) return;
+      if (!content || sending) return;
+
+      // If an `ask_user` prompt is currently waiting for an answer and the user
+      // types directly into the bottom composer, treat their message as the answer!
+      const pendingAsk = runStateRef.current?.approvals.find(
+        (a) => a.decided === 'pending' && a.tool === 'ask_user',
+      );
+      if (pendingAsk) {
+        const answers = { answer: content };
+        void decideApproval(pendingAsk.approvalId, 'approved', {
+          answers,
+          decisionNote: JSON.stringify({ answers }),
+        });
+        return;
+      }
+
+      // If a run is actively executing, steer it instead of dropping the user's input.
+      if (activeRunIdRef.current) {
+        const runId = activeRunIdRef.current;
+        setSending(true);
+        void (async () => {
+          try {
+            await apiRequest(`/runs/${runId}/steer`, {
+              method: 'POST',
+              body: { instruction: content, priority: 'urgent' },
+            });
+          } catch (cause) {
+            failWith(cause);
+          } finally {
+            if (mountedRef.current) setSending(false);
+          }
+        })();
+        return;
+      }
+
       lastPromptRef.current = content;
       setError(null);
       setSending(true);
       void (async () => {
-        const target = await ensureSession();
-        if (!target) {
+        let target: string;
+        try {
+          target = await ensureSession();
+        } catch {
           if (mountedRef.current) setSending(false);
           return;
         }
@@ -545,7 +776,6 @@ export function useChatFeed(): ChatFeed {
           sending: true,
         });
         try {
-          // Contract send endpoint: persists the user turn, echo returns.
           const echo = extractSingleMessage(
             await apiRequest<unknown>(
               `/chat/sessions/${target}/messages`,
@@ -593,13 +823,8 @@ export function useChatFeed(): ChatFeed {
           });
           if (!isRun(run)) throw new Error('The run did not start.');
           finalizedRef.current = null;
-          activeRunIdRef.current = run.id;
-          if (mountedRef.current) {
-            setActiveRunId(run.id);
-            setRunStateBoth(createInitialRunState());
-          } else {
-            runStateRef.current = createInitialRunState();
-          }
+          setActiveRunIdBoth(run.id);
+          setRunStateBoth(createInitialRunState());
           openStream(run.id, 0);
         } catch (cause) {
           if (mountedRef.current) {
@@ -625,7 +850,16 @@ export function useChatFeed(): ChatFeed {
         }
       })();
     },
-    [appendMessage, ensureSession, failWith, openStream, sending, setRunStateBoth],
+    [
+      appendMessage,
+      decideApproval,
+      ensureSession,
+      failWith,
+      openStream,
+      sending,
+      setActiveRunIdBoth,
+      setRunStateBoth,
+    ],
   );
 
   const reload = useCallback(() => {
@@ -643,8 +877,6 @@ export function useChatFeed(): ChatFeed {
 
   const retry = useCallback(() => {
     if (sending || activeRunIdRef.current) return;
-    // Nothing loaded yet (or nothing ever sent): the banner Retry reloads
-    // the thread instead of re-sending a prompt that was never sent.
     if (messagesRef.current === null) {
       reload();
       return;
@@ -656,42 +888,23 @@ export function useChatFeed(): ChatFeed {
 
   const clearError = useCallback(() => setError(null), []);
 
-  const decideApproval = useCallback(
-    (approvalId: string, decision: 'approved' | 'rejected') => {
-      void (async () => {
-        try {
-          await apiRequest<unknown>(`/approvals/${approvalId}/decision`, {
-            method: 'POST',
-            body: { decision },
-          });
-        } catch (cause) {
-          // A second decision answers 409: the card still shows decided.
-          if (!(cause instanceof ApiError && cause.status === 409)) {
-            failWith(cause);
-            return;
-          }
-        }
-        if (mountedRef.current) {
-          setRunStateBoth(markApprovalDecided(runStateRef.current ?? createInitialRunState(), approvalId, decision));
-        } else {
-          runStateRef.current = markApprovalDecided(
-            runStateRef.current ?? createInitialRunState(),
-            approvalId,
-            decision,
-          );
-        }
-      })();
-    },
-    [failWith, setRunStateBoth],
-  );
-
   const streaming =
     activeRunId !== null &&
     runState !== null &&
     (runState.status === 'streaming' || runState.status === 'awaiting_approval');
 
+  const awaitingUser =
+    streaming &&
+    runState?.status === 'awaiting_approval' &&
+    runState.approvals.some((a) => a.decided === 'pending');
+
   let capsuleSummary: string | null = null;
-  if (runState && runState.steps.length > 0) {
+  if (awaitingUser) {
+    const hasAsk = runState?.approvals.some(
+      (a) => a.decided === 'pending' && a.tool === 'ask_user',
+    );
+    capsuleSummary = hasAsk ? 'Waiting for your answer...' : 'Waiting for approval...';
+  } else if (runState && runState.steps.length > 0) {
     if (runState.status === 'paused') {
       capsuleSummary = 'Paused by user';
     } else if (streaming) {
@@ -720,6 +933,7 @@ export function useChatFeed(): ChatFeed {
     capsuleSummary,
     error,
     send,
+    stop,
     retry,
     reload,
     clearError,

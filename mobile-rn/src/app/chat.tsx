@@ -77,6 +77,9 @@ export default function ChatScreen() {
   const messages = feed.messages;
   const messageCount = messages?.length ?? 0;
   const approvals = feed.runState?.approvals ?? [];
+  const awaitingAnswer = approvals.some(
+    (a) => a.decided === 'pending' && a.tool === 'ask_user',
+  );
   const activeSummary = feed.streaming
     ? (feed.capsuleSummary ?? 'Thinking...')
     : feed.sending
@@ -208,7 +211,7 @@ export default function ChatScreen() {
           />
         ) : null}
 
-        {/* Approvals render inline inside the conversation stream */}
+        {/* Approvals and A2UI question cards render inline inside the conversation stream */}
         {approvals.length > 0 ? (
           <View testID="approval-queue" style={styles.inlineApprovals}>
             {approvals.map((approval) => (
@@ -219,6 +222,8 @@ export default function ChatScreen() {
                 colors={colors}
                 theme={theme}
                 approvalId={approval.approvalId}
+                decided={approval.decided}
+                submittedAnswers={approval.submittedAnswers}
                 onDecide={feed.decideApproval}
               />
             ))}
@@ -301,7 +306,14 @@ export default function ChatScreen() {
         testID="composer-dock"
         style={[styles.composerDock, { paddingBottom: Math.max(12, insets.bottom + 10) }]}
       >
-        <Composer colors={colors} onSend={feed.send} sending={feed.busy} />
+        <Composer
+          colors={colors}
+          onSend={feed.send}
+          onStop={feed.stop}
+          sending={feed.sending}
+          streaming={feed.streaming}
+          awaitingAnswer={awaitingAnswer}
+        />
       </View>
     </KeyboardAvoidingView>
   );

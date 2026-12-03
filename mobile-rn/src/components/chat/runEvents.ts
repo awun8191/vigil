@@ -38,6 +38,7 @@ export interface LiveApproval {
   tool: string;
   args: string;
   decided: 'pending' | 'approved' | 'rejected';
+  submittedAnswers?: Record<string, unknown>;
 }
 
 export type ChatRunStatus =
@@ -282,19 +283,50 @@ export function applyRunFrame(
   }
 }
 
-/** Mark a decided approval so its card shows the decided copy. */
+/** Mark a decided approval and resume run status once all pending prompts are answered. */
 export function markApprovalDecided(
   state: ChatRunState,
   approvalId: string,
   decision: 'approved' | 'rejected',
+  submittedAnswers?: Record<string, unknown>,
 ): ChatRunState {
+  const target = state.approvals.find((a) => a.approvalId === approvalId);
+  const approvals = state.approvals.map((approval) =>
+    approval.approvalId === approvalId
+      ? {
+          ...approval,
+          decided: decision,
+          ...(submittedAnswers ? { submittedAnswers } : {}),
+        }
+      : approval,
+  );
+  const stillWaiting = approvals.some((a) => a.decided === 'pending');
+  const isAsk = target?.tool === 'ask_user';
+  const resolvedTitle = isAsk
+    ? decision === 'approved'
+      ? 'Answered question'
+      : 'Skipped question'
+    : decision === 'approved'
+      ? `Approved: ${labelForTool(target?.tool ?? 'action')}`
+      : `Rejected: ${labelForTool(target?.tool ?? 'action')}`;
+
+  let updatedPendingStep = false;
+  const steps = state.steps.map((step) => {
+    if (!updatedPendingStep && step.state === 'pending') {
+      updatedPendingStep = true;
+      return { ...step, state: 'ok' as const, title: resolvedTitle };
+    }
+    return step;
+  });
+
   return {
     ...state,
-    approvals: state.approvals.map((approval) =>
-      approval.approvalId === approvalId
-        ? { ...approval, decided: decision }
-        : approval,
-    ),
+    status:
+      !stillWaiting && state.status === 'awaiting_approval'
+        ? 'streaming'
+        : state.status,
+    approvals,
+    steps,
   };
 }
 
