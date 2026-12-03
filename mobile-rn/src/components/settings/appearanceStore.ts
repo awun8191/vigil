@@ -14,7 +14,7 @@ import { createJSONStorage, persist } from 'zustand/middleware';
 import type { StateStorage } from 'zustand/middleware';
 import * as SecureStore from 'expo-secure-store';
 
-import { themes, useTheme } from '@/theme/tokens';
+import { setThemeOverride, themes, useTheme } from '@/theme/tokens';
 import type { ThemeName } from '@/theme/tokens';
 
 const SECURE_PREFIX = 'vigil-settings-';
@@ -64,13 +64,19 @@ export const useAppearanceStore = create<AppearanceState>()(
       polarity: null,
       showReasoning: true,
       preferredName: '',
-      setPolarity: (polarity) => set({ polarity }),
+      setPolarity: (polarity) => {
+        setThemeOverride(polarity);
+        set({ polarity });
+      },
       setShowReasoning: (showReasoning) => set({ showReasoning }),
       setPreferredName: (preferredName) => set({ preferredName }),
     }),
     {
       name: 'appearance',
       storage: createJSONStorage(() => secureStorage),
+      onRehydrateStorage: () => (state) => {
+        if (state?.polarity) setThemeOverride(state.polarity);
+      },
       partialize: (state) => ({
         polarity: state.polarity,
         showReasoning: state.showReasoning,

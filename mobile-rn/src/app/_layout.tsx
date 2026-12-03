@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { usePathname, Slot } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
+import { StatusBar } from 'expo-status-bar';
 import {
   Inter_400Regular,
   Inter_500Medium,
@@ -17,9 +18,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 import { BackgroundCanvas } from '@/components/BackgroundCanvas';
 import { TopChrome } from '@/components/TopChrome';
+import { VigilLogo } from '@/components/VigilLogo';
+import { useEffectiveTheme } from '@/components/settings/appearanceStore';
 import { setAuthFailureHandler } from '@/lib/api';
 import { registerSessionTokenProvider, useSessionStore } from '@/store/session';
-import { useTheme } from '@/theme/tokens';
 import { PairScreen } from './pair';
 import { SignInScreen } from './signin';
 
@@ -30,7 +32,7 @@ function AuthGate({ children }: { children: React.ReactNode }) {
   const boot = useSessionStore((s) => s.boot);
   const expireSession = useSessionStore((s) => s.expireSession);
   const pathname = usePathname();
-  const { colors } = useTheme();
+  const { theme, colors } = useEffectiveTheme();
 
   useEffect(() => {
     registerSessionTokenProvider();
@@ -42,27 +44,73 @@ function AuthGate({ children }: { children: React.ReactNode }) {
 
   if (status === 'loading') {
     return (
-      <View style={styles.center}>
-        <Text style={[styles.connecting, { color: colors['text-muted'] }]}>Connecting...</Text>
+      <View style={styles.root}>
+        <StatusBar style={theme === 'dark' ? 'light' : 'dark'} />
+        <BackgroundCanvas colors={colors} />
+        <View style={styles.center}>
+          <VigilLogo size={56} />
+          <ActivityIndicator
+            size="small"
+            color={colors['text-muted']}
+            style={styles.spinner}
+          />
+          <Text style={[styles.connecting, { color: colors['text-muted'] }]}>
+            Starting Vigil...
+          </Text>
+        </View>
       </View>
     );
   }
   if (status === 'unauthed') {
-    // Sign-in is the entry; the VIG- code pair screen stays reachable so the
-    // wave-1 device flow keeps working exactly as proved live.
     if (pathname === '/pair') {
-      return <PairScreen />;
+      return (
+        <View style={styles.root}>
+          <StatusBar style={theme === 'dark' ? 'light' : 'dark'} />
+          <BackgroundCanvas colors={colors} />
+          <PairScreen />
+        </View>
+      );
     }
-    return <SignInScreen />;
+    return (
+      <View style={styles.root}>
+        <StatusBar style={theme === 'dark' ? 'light' : 'dark'} />
+        <BackgroundCanvas colors={colors} />
+        <SignInScreen />
+      </View>
+    );
   }
   return <>{children}</>;
+}
+
+function AuthedShell() {
+  const { theme, colors } = useEffectiveTheme();
+  const pathname = usePathname();
+  const hideTopChrome = pathname.startsWith('/settings');
+
+  return (
+    <View style={styles.root}>
+      <StatusBar style={theme === 'dark' ? 'light' : 'dark'} />
+      <BackgroundCanvas colors={colors} />
+      <Slot />
+      {hideTopChrome ? null : <TopChrome />}
+    </View>
+  );
 }
 
 export default function RootLayout() {
   const [queryClient] = useState(
     () =>
       new QueryClient({
-        defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false } },
+        defaultOptions: {
+          queries: {
+            staleTime: 60_000,
+            gcTime: 10 * 60_000,
+            retry: 1,
+            refetchOnMount: false,
+            refetchOnWindowFocus: false,
+            refetchOnReconnect: true,
+          },
+        },
       }),
   );
   const [loaded] = useFonts({
@@ -73,7 +121,6 @@ export default function RootLayout() {
     Newsreader_400Regular,
     Newsreader_500Medium,
   });
-  const { colors } = useTheme();
 
   useEffect(() => {
     if (loaded) {
@@ -81,7 +128,6 @@ export default function RootLayout() {
     }
   }, [loaded]);
 
-  // Loading gate: text never renders in a fallback font.
   if (!loaded) {
     return null;
   }
@@ -89,11 +135,7 @@ export default function RootLayout() {
   return (
     <QueryClientProvider client={queryClient}>
       <AuthGate>
-        <View style={styles.root}>
-          <BackgroundCanvas colors={colors} />
-          <Slot />
-          <TopChrome />
-        </View>
+        <AuthedShell />
       </AuthGate>
     </QueryClientProvider>
   );
@@ -107,9 +149,13 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 14,
+  },
+  spinner: {
+    marginTop: 6,
   },
   connecting: {
-    fontSize: 14,
+    fontSize: 13.5,
     fontWeight: '500',
   },
 });

@@ -10,10 +10,21 @@
  * error card or the banner with retry — never fixture rows.
  */
 import { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import { AlertCircle, Plus, RefreshCw } from 'lucide-react-native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Entrance, Kicker } from '@/components/ScreenScaffold';
 import { useTheme } from '@/theme/tokens';
@@ -98,9 +109,11 @@ function FilterRow<T extends string>({
 
 export default function TasksScreen() {
   const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
   const reduceMotion = useReduceMotion();
   const router = useRouter();
   const queryClient = useQueryClient();
+  const [refreshing, setRefreshing] = useState(false);
 
   const [pane, setPane] = useState<Pane>('user');
   const [userFilter, setUserFilter] = useState<UserFilter>('open');
@@ -163,11 +176,18 @@ export default function TasksScreen() {
   const invalidateTasks = () => {
     void queryClient.invalidateQueries({ queryKey: ['tasks'] });
   };
-  const refetchAll = () => {
-    void userListQuery.refetch();
-    void vigilListQuery.refetch();
-    void todayQuery.refetch();
-    void recsQuery.refetch();
+  const refetchAll = async () => {
+    setRefreshing(true);
+    try {
+      await Promise.all([
+        userListQuery.refetch(),
+        vigilListQuery.refetch(),
+        todayQuery.refetch(),
+        recsQuery.refetch(),
+      ]);
+    } finally {
+      setRefreshing(false);
+    }
   };
   const fail = (fallback: string) => (error: unknown) =>
     setActionError(serverMessage(error, fallback));
@@ -337,9 +357,18 @@ export default function TasksScreen() {
   // pending + fetching). Disabled/error queries never match, so the
   // skeleton can never pin the screen after the server answered.
   const loadingInitial = mainQueries.some((query) => query.isLoading);
+  const containerPad = {
+    paddingTop: insets.top + 82,
+    paddingBottom: Math.max(64, insets.bottom + 36),
+  };
+
   if (loadingInitial) {
     return (
-      <ScrollView style={styles.scroll} contentContainerStyle={styles.container}>
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={[styles.container, containerPad]}
+        showsVerticalScrollIndicator={false}
+      >
         <Entrance>
           <Kicker>Tasks</Kicker>
           <Text style={[styles.pageTitle, { color: colors.text, fontFamily: 'Newsreader_400Regular' }]}>
@@ -354,7 +383,11 @@ export default function TasksScreen() {
   if (mainQueries.every((query) => query.isError)) {
     const firstError = mainQueries.map((query) => query.error).find((error) => error !== null);
     return (
-      <ScrollView style={styles.scroll} contentContainerStyle={styles.container}>
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={[styles.container, containerPad]}
+        showsVerticalScrollIndicator={false}
+      >
         <Entrance>
           <Kicker>Tasks</Kicker>
           <Text style={[styles.pageTitle, { color: colors.text, fontFamily: 'Newsreader_400Regular' }]}>
@@ -365,7 +398,7 @@ export default function TasksScreen() {
           message={serverMessage(firstError, 'Background execution failed. Click Run now to retry.')}
           onRetry={() => {
             setActionError(null);
-            refetchAll();
+            void refetchAll();
           }}
         />
       </ScrollView>
@@ -389,7 +422,24 @@ export default function TasksScreen() {
   };
 
   return (
-    <ScrollView style={styles.scroll} contentContainerStyle={styles.container}>
+    <KeyboardAvoidingView
+      style={styles.scroll}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+    >
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={[styles.container, containerPad]}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => void refetchAll()}
+            tintColor={colors.text}
+            progressViewOffset={insets.top + 64}
+          />
+        }
+      >
       <Entrance>
         <Kicker>Tasks</Kicker>
         <Text style={[styles.pageTitle, { color: colors.text, fontFamily: 'Newsreader_400Regular' }]}>
@@ -402,7 +452,7 @@ export default function TasksScreen() {
           message={bannerError}
           onRetry={() => {
             setActionError(null);
-            refetchAll();
+            void refetchAll();
           }}
         />
       ) : null}
@@ -754,7 +804,8 @@ export default function TasksScreen() {
           </View>
         )}
       </View>
-    </ScrollView>
+      </ScrollView>
+    </KeyboardAvoidingView>
   );
 }
 

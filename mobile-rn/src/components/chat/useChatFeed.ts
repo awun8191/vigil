@@ -110,12 +110,26 @@ const ACTIVE_RUN = new Set([
   'paused_by_user',
 ]);
 
+/**
+ * Module-level chat cache so navigating between Home / Chat / Tasks / Settings
+ * renders the conversation instantaneously without flashing loading states.
+ */
+interface ChatCacheEntry {
+  tokenKey: string;
+  sessionId: string;
+  messages: ChatMessage[];
+  fetchedAt: number;
+}
+let chatCache: ChatCacheEntry | null = null;
+const CHAT_CACHE_TTL_MS = 30_000;
+
 /* --------------------------------- hook ----------------------------------- */
 
 export interface ChatFeed {
   sessionId: string | null;
   messages: ChatMessage[] | null;
   loading: boolean;
+  sending: boolean;
   streaming: boolean;
   busy: boolean;
   streamedText: string;
@@ -175,17 +189,25 @@ function extractSingleMessage(value: unknown): unknown {
 }
 
 export function useChatFeed(): ChatFeed {
-  const [sessionId, setSessionId] = useState<string | null>(null);
-  const [messages, setMessages] = useState<ChatMessage[] | null>(null);
-  const [loading, setLoading] = useState(true);
+  const tokenKey = useSessionStore((s) => s.token ?? '');
+  const initialCache =
+    chatCache && chatCache.tokenKey === tokenKey ? chatCache : null;
+
+  const [sessionId, setSessionId] = useState<string | null>(
+    initialCache?.sessionId ?? null,
+  );
+  const [messages, setMessages] = useState<ChatMessage[] | null>(
+    initialCache?.messages ?? null,
+  );
+  const [loading, setLoading] = useState(initialCache === null);
   const [sending, setSending] = useState(false);
   const [bootstrapKey, setBootstrapKey] = useState(0);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const [runState, setRunState] = useState<ChatRunState | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const sessionIdRef = useRef<string | null>(null);
-  const messagesRef = useRef<ChatMessage[] | null>(null);
+  const sessionIdRef = useRef<string | null>(initialCache?.sessionId ?? null);
+  const messagesRef = useRef<ChatMessage[] | null>(initialCache?.messages ?? null);
   const activeRunIdRef = useRef<string | null>(null);
   const runStateRef = useRef<ChatRunState | null>(null);
   const streamAbortRef = useRef<AbortController | null>(null);
@@ -203,7 +225,15 @@ export function useChatFeed(): ChatFeed {
 
   useEffect(() => {
     messagesRef.current = messages;
-  }, [messages]);
+    if (sessionIdRef.current && messages !== null && tokenKey) {
+      chatCache = {
+        tokenKey,
+        sessionId: sessionIdRef.current,
+        messages,
+        fetchedAt: Date.now(),
+      };
+    }
+  }, [messages, tokenKey]);
 
   const setRunStateBoth = useCallback((next: ChatRunState | null) => {
     runStateRef.current = next;
@@ -399,51 +429,35 @@ export function useChatFeed(): ChatFeed {
     }
   }, [failWith]);
 
-  // Bootstrap: primary session → history → pending approvals → live run.
+  // Bootstrap: primary session → history → live run → pending approvals for that live run.
   useEffect(() => {
     let cancelled = false;
+    const isFreshCache =
+      bootstrapKey === 0 &&
+      chatCache !== null &&
+      chatCache.tokenKey === tokenKey &&
+      Date.now() - chatCache.fetchedAt < CHAT_CACHE_TTL_MS;
+
     void (async () => {
       let target: string;
       try {
         target = await ensureSession();
       } catch {
-        // failWith already surfaced the banner (401s expire the session via
-        // the registered auth handler); render the empty state, not nothing.
         if (!cancelled && mountedRef.current) {
-          setMessages([]);
+          if (messagesRef.current === null) setMessages([]);
           setLoading(false);
         }
         return;
       }
       if (cancelled || !mountedRef.current) return;
-      await loadMessages(target);
-      if (cancelled || !mountedRef.current) return;
-      // Seed the inline approval queue for this thread's live run.
-      try {
-        const raw = await apiRequest<unknown>('/approvals');
-        const pending = Array.isArray(raw) ? raw : extractMessageRows(raw);
-        if (pending !== null && mountedRef.current) {
-          const live = pending.filter(isApproval);
-          if (live.length > 0) {
-            setRunStateBoth({
-              ...createInitialRunState(),
-              status: 'awaiting_approval',
-              approvals: live.map((item) => ({
-                approvalId: item.id,
-                tool: item.tool_name,
-                args:
-                  item.arguments !== undefined && item.arguments !== null
-                    ? JSON.stringify(item.arguments, null, 2)
-                    : '',
-                decided: 'pending' as const,
-              })),
-            });
-          }
-        }
-      } catch {
-        // Queue is best-effort; live frames still drive the cards.
+      if (!isFreshCache) {
+        await loadMessages(target);
       }
-      // Re-subscribe after a reload when the newest run is still live.
+      if (cancelled || !mountedRef.current) return;
+
+      // Re-subscribe after a reload when the newest run in this session is still live,
+      // and ONLY surface pending approvals that belong to that active run.
+      let liveRunId: string | null = null;
       try {
         const latest = await apiRequest<unknown>('/runs/latest', {
           query: { session_id: target },
@@ -454,17 +468,58 @@ export function useChatFeed(): ChatFeed {
           isRun(latest) &&
           ACTIVE_RUN.has(latest.status)
         ) {
+          liveRunId = latest.id;
           await resumeRun(latest.id);
         }
       } catch {
         // 404 means the session has no runs yet — the normal empty state.
       }
+
+      if (liveRunId && !cancelled && mountedRef.current) {
+        try {
+          const raw = await apiRequest<unknown>('/approvals');
+          const pending = Array.isArray(raw) ? raw : extractMessageRows(raw);
+          if (pending !== null && mountedRef.current) {
+            const matching = pending
+              .filter(isApproval)
+              .filter(
+                (item) =>
+                  item.status === 'pending' && item.run_id === liveRunId,
+              );
+            if (matching.length > 0) {
+              const base = runStateRef.current ?? createInitialRunState();
+              const existingIds = new Set(base.approvals.map((a) => a.approvalId));
+              const additions = matching
+                .filter((item) => !existingIds.has(item.id))
+                .map((item) => ({
+                  approvalId: item.id,
+                  tool: item.tool_name,
+                  args:
+                    item.arguments !== undefined && item.arguments !== null
+                      ? JSON.stringify(item.arguments, null, 2)
+                      : '',
+                  decided: 'pending' as const,
+                }));
+              if (additions.length > 0) {
+                setRunStateBoth({
+                  ...base,
+                  status: 'awaiting_approval',
+                  approvals: [...base.approvals, ...additions],
+                });
+              }
+            }
+          }
+        } catch {
+          // Queue is best-effort; live SSE frames still drive approval cards.
+        }
+      }
+
       if (!cancelled && mountedRef.current) setLoading(false);
     })();
     return () => {
       cancelled = true;
     };
-  }, [bootstrapKey, ensureSession, loadMessages, resumeRun, setRunStateBoth]);
+  }, [bootstrapKey, ensureSession, loadMessages, resumeRun, setRunStateBoth, tokenKey]);
 
   const send = useCallback(
     (text: string) => {
@@ -575,6 +630,7 @@ export function useChatFeed(): ChatFeed {
 
   const reload = useCallback(() => {
     if (activeRunIdRef.current) return;
+    chatCache = null;
     sessionIdRef.current = null;
     finalizedRef.current = null;
     lastPromptRef.current = null;
@@ -656,6 +712,7 @@ export function useChatFeed(): ChatFeed {
     sessionId,
     messages,
     loading,
+    sending,
     streaming,
     busy: sending || streaming,
     streamedText: runState?.streamedText ?? '',

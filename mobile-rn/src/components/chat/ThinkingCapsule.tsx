@@ -1,9 +1,7 @@
 /**
- * ThinkingCapsule shell: status pill with typing dots, left timeline rail,
- * step state marks (running / pending / ok / error) and the shared tool-card
- * surface for a reasoning step, a bash card and a web search card.
- * Copy is verbatim from chat.md §6. Open motion 0.28s ease; reduced motion
- * collapses to a 0.2s opacity fade.
+ * ThinkingCapsule: compact, self-sizing status pill with smooth typing dots
+ * (while active) or check mark (when completed), plus an optional expandable
+ * timeline of reasoning and tool steps.
  */
 import { useEffect, useState } from 'react';
 import { AccessibilityInfo, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -62,7 +60,7 @@ function ToolCard({
   step: CapsuleStep;
   colors: ThemeTokens;
 }) {
-  const [open, setOpen] = useState(step.state === 'ok');
+  const [open, setOpen] = useState(false);
   const expandable = step.kind !== 'thought' && Boolean(step.detail ?? step.output);
 
   return (
@@ -85,20 +83,22 @@ function ToolCard({
             onPress={() => expandable && setOpen((v) => !v)}
             style={styles.cardHeader}
           >
-            <Text style={styles.cardDollar} numberOfLines={1}>
-              {step.kind === 'bash' ? '$' : null}
-            </Text>
-            <Text
-              style={[styles.cardTitle, { color: colors.text }]}
-              numberOfLines={1}
-            >
+            {step.kind === 'bash' ? (
+              <Text style={styles.cardDollar} numberOfLines={1}>
+                $
+              </Text>
+            ) : null}
+            <Text style={[styles.cardTitle, { color: colors.text }]} numberOfLines={1}>
               {step.title}
             </Text>
-            <ChevronDown
-              size={13}
-              strokeWidth={1.5}
-              color={colors['text-muted']}
-            />
+            {expandable ? (
+              <ChevronDown
+                size={13}
+                strokeWidth={1.5}
+                color={colors['text-muted']}
+                style={open ? { transform: [{ rotate: '180deg' }] } : undefined}
+              />
+            ) : null}
           </Pressable>
           {open && (step.detail ?? step.output) ? (
             <View style={[styles.cardDrawer, { borderTopColor: colors.border }]}>
@@ -138,124 +138,139 @@ export function ThinkingCapsule({
   steps,
   colors,
   summary,
+  active = false,
+  defaultOpen = false,
 }: {
   steps: CapsuleStep[];
   colors: ThemeTokens;
   summary: string;
+  /** True while the run is actively thinking/streaming. */
+  active?: boolean;
+  defaultOpen?: boolean;
 }) {
-  const [open, setOpen] = useState(true);
+  const hasSteps = steps.length > 0;
+  const [open, setOpen] = useState(defaultOpen && hasSteps);
   const [reduced, setReduced] = useState(false);
-  const height = useSharedValue(1);
-  const fade = useSharedValue(1);
+  const fade = useSharedValue(defaultOpen && hasSteps ? 1 : 0);
 
   useEffect(() => {
-    AccessibilityInfo.isReduceMotionEnabled().then(setReduced);
+    AccessibilityInfo.isReduceMotionEnabled().then(setReduced).catch(() => {});
   }, []);
 
   useEffect(() => {
-    if (reduced) {
-      fade.value = withTiming(open ? 1 : 0, { duration: 200 });
-      height.value = open ? 1 : 0;
-    } else {
-      fade.value = withTiming(open ? 1 : 0, {
-        duration: 280,
-        easing: Easing.ease,
-      });
-      height.value = withTiming(open ? 1 : 0, {
-        duration: 280,
-        easing: Easing.ease,
-      });
+    if (!hasSteps) {
+      fade.value = 0;
+      return;
     }
+    fade.value = withTiming(open ? 1 : 0, {
+      duration: reduced ? 120 : 220,
+      easing: Easing.out(Easing.ease),
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, reduced]);
+  }, [open, reduced, hasSteps]);
 
   const drawerStyle = useAnimatedStyle(() => ({
     opacity: fade.value,
-    display: height.value === 0 ? 'none' : 'flex',
   }));
 
   return (
     <View style={styles.root} accessibilityRole="summary" aria-label={summary}>
       <Pressable
-        accessibilityRole="button"
-        onPress={() => setOpen((v) => !v)}
-        style={[
+        accessibilityRole={hasSteps ? 'button' : undefined}
+        disabled={!hasSteps}
+        onPress={() => hasSteps && setOpen((v) => !v)}
+        style={({ pressed }) => [
           styles.pill,
           {
             backgroundColor: colors['chrome-pill-bg'],
             borderColor: colors['chrome-pill-border'],
           },
+          pressed && hasSteps ? { opacity: 0.8 } : null,
         ]}
       >
-        <ThinkingDots color={colors.text} />
+        {active ? (
+          <ThinkingDots color={colors.text} />
+        ) : (
+          <Check size={13} strokeWidth={2.2} color={colors['text-secondary']} />
+        )}
         <Text style={[styles.pillText, { color: colors.text }]} numberOfLines={1}>
           {summary}
         </Text>
-        <ChevronDown size={13} strokeWidth={1.75} color={colors['text-secondary']} />
+        {hasSteps ? (
+          <ChevronDown
+            size={13}
+            strokeWidth={1.75}
+            color={colors['text-secondary']}
+            style={open ? { transform: [{ rotate: '180deg' }] } : undefined}
+          />
+        ) : null}
       </Pressable>
-      <Animated.View style={[styles.timelineWrap, drawerStyle]}>
-        <View style={[styles.timeline, { borderLeftColor: colors['border-strong'] }]}>
-          {steps.map((step) => (
-            <View key={step.id} style={styles.item}>
-              <View
-                style={[
-                  styles.node,
-                  {
-                    backgroundColor: colors['surface-solid'],
-                    borderColor: colors['border-strong'],
-                  },
-                ]}
-              >
-                {step.kind === 'thought' && step.state === 'running' ? (
-                  <ThinkingDots color={colors.text} />
-                ) : (
-                  <NodeIcon kind={step.kind} colors={colors} />
-                )}
-              </View>
-              <View style={styles.itemBody}>
-                <View style={styles.markRow}>
-                  <StepMark state={step.state} colors={colors} />
-                  {step.state === 'running' ? (
-                    <ShieldAlert size={11} strokeWidth={1.75} color={colors.text} />
-                  ) : null}
+
+      {hasSteps && open ? (
+        <Animated.View style={[styles.timelineWrap, drawerStyle]}>
+          <View style={[styles.timeline, { borderLeftColor: colors['border-strong'] }]}>
+            {steps.map((step) => (
+              <View key={step.id} style={styles.item}>
+                <View
+                  style={[
+                    styles.node,
+                    {
+                      backgroundColor: colors['surface-solid'],
+                      borderColor: colors['border-strong'],
+                    },
+                  ]}
+                >
+                  {step.kind === 'thought' && step.state === 'running' ? (
+                    <ThinkingDots color={colors.text} />
+                  ) : (
+                    <NodeIcon kind={step.kind} colors={colors} />
+                  )}
                 </View>
-                <ToolCard step={step} colors={colors} />
+                <View style={styles.itemBody}>
+                  <View style={styles.markRow}>
+                    <StepMark state={step.state} colors={colors} />
+                    {step.state === 'running' ? (
+                      <ShieldAlert size={11} strokeWidth={1.75} color={colors.text} />
+                    ) : null}
+                  </View>
+                  <ToolCard step={step} colors={colors} />
+                </View>
               </View>
-            </View>
-          ))}
-        </View>
-      </Animated.View>
+            ))}
+          </View>
+        </Animated.View>
+      ) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   root: {
-    width: '100%',
-    marginVertical: 6,
+    alignSelf: 'flex-start',
+    maxWidth: '100%',
+    marginVertical: 4,
   },
   pill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 8,
     alignSelf: 'flex-start',
     maxWidth: '100%',
     borderWidth: 1,
     borderRadius: 9999,
     paddingHorizontal: 14,
-    paddingVertical: 6,
+    paddingVertical: 8,
   },
   pillText: {
-    flex: 1,
+    flexShrink: 1,
     fontSize: 12.5,
     fontWeight: '500',
-    minWidth: 0,
   },
   timelineWrap: {
-    overflow: 'hidden',
+    marginTop: 8,
+    width: '100%',
   },
   timeline: {
-    marginTop: 10,
     marginLeft: 12,
     paddingLeft: 16,
     borderLeftWidth: 1,
@@ -313,12 +328,12 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   thoughtBody: {
-    paddingVertical: 2,
-    paddingHorizontal: 0,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
   },
   thoughtText: {
     fontSize: 13,
-    lineHeight: 20.8,
+    lineHeight: 20,
   },
   cardHeader: {
     flexDirection: 'row',

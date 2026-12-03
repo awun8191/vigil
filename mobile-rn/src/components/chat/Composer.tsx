@@ -70,17 +70,18 @@ export function Composer({
           accessibilityLabel="Send"
           disabled={disabled}
           onPress={submit}
-          style={[
+          style={({ pressed }) => [
             styles.send,
-            hasText
+            hasText && !sending
               ? { backgroundColor: colors['chrome-active-bg'] }
               : { backgroundColor: 'rgba(128,128,128,0.16)' },
+            pressed && !disabled ? { transform: [{ scale: 0.92 }], opacity: 0.85 } : null,
           ]}
         >
           <ArrowUp
             size={17}
             strokeWidth={1.85}
-            color={hasText ? colors['chrome-active-ink'] : colors['text-muted']}
+            color={hasText && !sending ? colors['chrome-active-ink'] : colors['text-muted']}
           />
         </Pressable>
       </View>

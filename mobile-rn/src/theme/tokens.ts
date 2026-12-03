@@ -26,9 +26,9 @@ export const dark = {
   'accent-ink': '#141517',
   'chrome-active-bg': '#FFFFFF',
   'chrome-active-ink': '#141517',
-  'chrome-pill-bg': 'rgba(24, 30, 44, 0.56)',
-  'chrome-pill-border': 'rgba(255, 255, 255, 0.12)',
-  'chrome-inactive': 'rgba(255, 255, 255, 0.55)',
+  'chrome-pill-bg': 'rgba(18, 22, 32, 0.92)',
+  'chrome-pill-border': 'rgba(255, 255, 255, 0.14)',
+  'chrome-inactive': 'rgba(255, 255, 255, 0.62)',
   'chrome-control-border': 'rgba(255, 255, 255, 0.18)',
   'bubble-assistant': '#15171C',
   'bubble-user': 'rgba(255, 255, 255, 0.13)',
@@ -70,8 +70,8 @@ export const light = {
   'accent-ink': '#FFFFFF',
   'chrome-active-bg': '#141517',
   'chrome-active-ink': '#FFFFFF',
-  'chrome-pill-bg': 'rgba(255, 255, 255, 0.54)',
-  'chrome-pill-border': 'rgba(255, 255, 255, 0.68)',
+  'chrome-pill-bg': 'rgba(255, 255, 255, 0.90)',
+  'chrome-pill-border': 'rgba(20, 21, 23, 0.10)',
   'chrome-inactive': '#515B6B',
   'chrome-control-border': 'rgba(255, 255, 255, 0.80)',
   'bubble-assistant': '#FFFFFF',
@@ -157,6 +157,17 @@ function readSystemTheme(): ThemeName {
 }
 
 let systemThemeSnapshot: ThemeName = readSystemTheme();
+let themeOverride: ThemeName | null = null;
+
+function effectiveThemeSnapshot(): ThemeName {
+  return themeOverride ?? systemThemeSnapshot;
+}
+
+export function setThemeOverride(next: ThemeName | null): void {
+  if (next === themeOverride) return;
+  themeOverride = next;
+  themeListeners.forEach((listener) => listener());
+}
 
 function notifySystemTheme(): void {
   const next = readSystemTheme();
@@ -184,11 +195,11 @@ function subscribeSystemTheme(listener: ThemeListener): () => void {
   };
 }
 
-/** Reads the system colour scheme and returns the matching token set. */
+/** Reads the effective colour scheme (explicit override or system) and returns the matching token set. */
 export function useTheme(): { theme: ThemeName; colors: ThemeTokens } {
   const theme = useSyncExternalStore(
     subscribeSystemTheme,
-    () => systemThemeSnapshot,
+    effectiveThemeSnapshot,
     () => 'light' as ThemeName,
   );
 

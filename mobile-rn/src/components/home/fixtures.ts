@@ -113,17 +113,18 @@ export function timeOfDayGreeting(hour: number): string {
 }
 
 /** 'ALEX RIVERA' -> 'Alex'; hidden for placeholder identities (§1.6). */
-export function firstNameOf(displayName: string): string | null {
+export function firstNameOf(displayName: string | null | undefined): string | null {
+  if (!displayName) return null;
   const trimmed = displayName.trim();
   if (!trimmed || trimmed === 'Paired user' || trimmed === 'Simulation') return null;
-  const first = trimmed.split(/\s+/)[0];
-  return first || null;
+  const first = trimmed.split(/[\s@._-]+/)[0];
+  if (!first) return null;
+  return first.charAt(0).toUpperCase() + first.slice(1);
 }
 
-/** 'WEDNESDAY, DEC 2' plus ' · PIXEL 9' when a device name exists (§1.6). */
-export function dateKicker(now: Date, deviceName: string | null): string {
-  const date = now
+/** Clean date kicker e.g. 'THURSDAY, DEC 3' — never appends raw device/Supabase ids. */
+export function dateKicker(now: Date): string {
+  return now
     .toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })
     .toUpperCase();
-  return deviceName ? `${date} · ${deviceName.toUpperCase()}` : date;
 }

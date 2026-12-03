@@ -6,7 +6,9 @@
  * response shape mismatches (mismatches are console-reported, never reshaped).
  */
 import { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQuery } from '@tanstack/react-query';
 
 import { GreetingRow } from '@/components/home/GreetingRow';
@@ -260,9 +262,13 @@ function HomeErrorCard({ message, onRetry }: { message: string; onRetry: () => v
 
 export default function HomeScreen() {
   const [view, setView] = useState<HomeView>('panels');
+  const [refreshing, setRefreshing] = useState(false);
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const { colors } = useTheme();
   const authed = useSessionStore((s) => s.status === 'authed');
   const userDisplayName = useSessionStore((s) => s.userDisplayName);
-  const deviceName = useSessionStore((s) => s.deviceName);
+  const email = useSessionStore((s) => s.email);
 
   const cardsQuery = useQuery({
     queryKey: ['cards'],
@@ -318,9 +324,9 @@ export default function HomeScreen() {
       provider: ProviderSummary | null;
       configs: ConfigRowFixture[] | null;
     } = {
-      proactivity: HOME_FIXTURES.proactivity,
-      panels: HOME_FIXTURES.panels,
-      panelsHeld: true,
+      proactivity: null,
+      panels: [],
+      panelsHeld: false,
       stats: HOME_FIXTURES.stats,
       indexedChunks: null,
       usage: null,
@@ -538,29 +544,36 @@ export default function HomeScreen() {
     errorMessage(chunksQuery.error) ??
     errorMessage(contextQuery.error);
 
-  const retryAll = () => {
-    void cardsQuery.refetch();
-    void widgetsQuery.refetch();
-    void todayQuery.refetch();
-    void settingsQuery.refetch();
-    void limitsQuery.refetch();
-    void catalogQuery.refetch();
-    void mcpQuery.refetch();
-    void chunksQuery.refetch();
-    void contextQuery.refetch();
+  const retryAll = async () => {
+    setRefreshing(true);
+    try {
+      await Promise.all([
+        cardsQuery.refetch(),
+        widgetsQuery.refetch(),
+        todayQuery.refetch(),
+        settingsQuery.refetch(),
+        limitsQuery.refetch(),
+        catalogQuery.refetch(),
+        mcpQuery.refetch(),
+        chunksQuery.refetch(),
+        contextQuery.refetch(),
+      ]);
+    } finally {
+      setRefreshing(false);
+    }
   };
 
   const now = new Date();
-  const effectiveName = userDisplayName ?? HOME_FIXTURES.userDisplayName;
-  const effectiveDevice = deviceName ?? HOME_FIXTURES.deviceName;
-  const firstName = firstNameOf(effectiveName);
+  const firstName = firstNameOf(userDisplayName ?? email);
   const greeting = firstName
     ? `${timeOfDayGreeting(now.getHours())}, ${firstName}`
     : timeOfDayGreeting(now.getHours());
 
   const memoryTiles =
     live.indexedChunks === null
-      ? HOME_FIXTURES.memory.tiles
+      ? HOME_FIXTURES.memory.tiles.map((tile) =>
+          tile.kicker === 'Indexed Chunks' ? { ...tile, value: '—' } : tile,
+        )
       : HOME_FIXTURES.memory.tiles.map((tile) =>
           tile.kicker === 'Indexed Chunks' ? { ...tile, value: live.indexedChunks as string } : tile,
         );
@@ -568,14 +581,26 @@ export default function HomeScreen() {
   return (
     <ScrollView
       style={styles.root}
-      contentContainerStyle={styles.content}
+      contentContainerStyle={[
+        styles.content,
+        { paddingTop: insets.top + 82, paddingBottom: Math.max(48, insets.bottom + 32) },
+      ]}
       showsVerticalScrollIndicator={false}
+      refreshControl={
+        <RefreshControl
+          refreshing={refreshing}
+          onRefresh={() => void retryAll()}
+          tintColor={colors.text}
+          progressViewOffset={insets.top + 64}
+        />
+      }
     >
       <SectionEntrance delay={40}>
         <GreetingRow
-          kicker={dateKicker(now, effectiveDevice)}
+          kicker={dateKicker(now)}
           greeting={greeting}
           proactivity={live.proactivity}
+          onPressProactivity={() => router.replace('/chat')}
         />
       </SectionEntrance>
       {/* Mobile view switcher on its own row (home.md §1.5), above the
@@ -583,7 +608,7 @@ export default function HomeScreen() {
       <View style={styles.switcherRow}>
         <ViewSwitcher value={view} onChange={setView} />
       </View>
-      {topError ? <HomeErrorCard message={topError} onRetry={retryAll} /> : null}
+      {topError ? <HomeErrorCard message={topError} onRetry={() => void retryAll()} /> : null}
       {view === 'panels' ? (
         <SectionEntrance delay={40}>
           <PanelsGroup

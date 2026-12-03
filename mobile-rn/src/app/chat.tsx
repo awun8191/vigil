@@ -1,16 +1,16 @@
 /**
- * Chat screen at phone width (390): full-width message column, assistant
- * bubbles left, user bubbles right (~65%), thinking capsule, inline approval
- * card, streaming row, jump-to-bottom button, and the composer pinned above
- * the bottom safe area. Live feed via `useChatFeed` (contract endpoints):
- * history rows render as bubbles, an empty history renders `EmptyState`,
- * initial load shows the capsule loading state, and failures surface the
- * error banner with retry.
+ * Chat screen: keyboard-aware message stream with inline thinking pill,
+ * inline approval cards (rendered inside the conversation flow rather than a
+ * separate panel), auto-scroll on send/stream, jump-to-bottom button, and
+ * composer docked above the bottom safe area.
  */
 import { useEffect, useRef, useState } from 'react';
 import type { ComponentRef } from 'react';
 import {
   AccessibilityInfo,
+  ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -22,6 +22,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AlertCircle, ArrowDown, X } from 'lucide-react-native';
 
 import { useTheme } from '@/theme/tokens';
+import { useAppearanceStore } from '@/components/settings/appearanceStore';
 import { AssistantMessage, DayDivider, StreamingRow, UserMessage } from '@/components/chat/MessageRow';
 import { ThinkingCapsule } from '@/components/chat/ThinkingCapsule';
 import { InlineApprovalCard } from '@/components/chat/InlineApprovalCard';
@@ -40,15 +41,22 @@ function timeOfDayGreeting(hour: number): string {
 export default function ChatScreen() {
   const { theme, colors } = useTheme();
   const insets = useSafeAreaInsets();
+  const showReasoning = useAppearanceStore((s) => s.showReasoning);
   const scrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
   const metrics = useRef({ y: 0, height: 0, content: 0 });
+  const initialScrolledRef = useRef(false);
   const [showJump, setShowJump] = useState(false);
   const [reduceMotion, setReduceMotion] = useState(false);
   const feed = useChatFeed();
 
   useEffect(() => {
-    AccessibilityInfo.isReduceMotionEnabled().then(setReduceMotion);
+    AccessibilityInfo.isReduceMotionEnabled().then(setReduceMotion).catch(() => {});
   }, []);
+
+  const isNearBottom = () => {
+    const { y, height, content } = metrics.current;
+    return content - (y + height) <= 180;
+  };
 
   const updateJump = () => {
     const { y, height, content } = metrics.current;
@@ -62,9 +70,31 @@ export default function ChatScreen() {
     updateJump();
   };
 
-  const jumpToLatest = () => {
-    scrollRef.current?.scrollToEnd({ animated: !reduceMotion });
+  const jumpToLatest = (animated = !reduceMotion) => {
+    scrollRef.current?.scrollToEnd({ animated });
   };
+
+  const messages = feed.messages;
+  const messageCount = messages?.length ?? 0;
+  const approvals = feed.runState?.approvals ?? [];
+  const activeSummary = feed.streaming
+    ? (feed.capsuleSummary ?? 'Thinking...')
+    : feed.sending
+      ? 'Thinking...'
+      : null;
+
+  // Auto-scroll when a new message is appended, sending starts, or approvals appear.
+  useEffect(() => {
+    if (messageCount > 0 || feed.sending || feed.streaming || approvals.length > 0) {
+      const animated = initialScrolledRef.current && !reduceMotion;
+      initialScrolledRef.current = true;
+      const timer = setTimeout(() => {
+        scrollRef.current?.scrollToEnd({ animated });
+      }, 40);
+      return () => clearTimeout(timer);
+    }
+    return undefined;
+  }, [messageCount, feed.sending, feed.streaming, approvals.length, reduceMotion]);
 
   const now = new Date();
   const dateLine = now.toLocaleDateString(undefined, {
@@ -73,30 +103,46 @@ export default function ChatScreen() {
     day: 'numeric',
   });
 
-  const messages = feed.messages;
   const showEmpty =
-    !feed.loading && messages !== null && messages.length === 0 && !feed.streaming;
-  const approvals = feed.runState?.approvals ?? [];
+    !feed.loading && messages !== null && messages.length === 0 && !feed.streaming && !feed.sending;
   let lastDay: string | null = null;
 
   return (
-    <View style={styles.root}>
+    <KeyboardAvoidingView
+      style={styles.root}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      keyboardVerticalOffset={0}
+    >
       <ScrollView
         ref={scrollRef}
         style={styles.scroll}
         onScroll={onScroll}
         scrollEventThrottle={16}
+        keyboardDismissMode="interactive"
+        keyboardShouldPersistTaps="handled"
         onContentSizeChange={(_, height) => {
           metrics.current.content = height;
+          if ((feed.streaming || feed.sending) && isNearBottom()) {
+            scrollRef.current?.scrollToEnd({ animated: false });
+          }
           updateJump();
         }}
         contentContainerStyle={[
           styles.column,
-          { paddingTop: 112, paddingBottom: 24 },
+          {
+            paddingTop: insets.top + 82,
+            paddingBottom: 20,
+            flexGrow: 1,
+          },
         ]}
       >
         {messages === null && feed.loading ? (
-          <ThinkingCapsule steps={[]} colors={colors} summary="Thinking..." />
+          <View style={styles.loadingCenter}>
+            <ActivityIndicator size="small" color={colors['text-muted']} />
+            <Text style={[styles.loadingText, { color: colors['text-muted'] }]}>
+              Loading conversation...
+            </Text>
+          </View>
         ) : showEmpty || messages === null ? (
           <EmptyState
             colors={colors}
@@ -133,6 +179,8 @@ export default function ChatScreen() {
                         steps={message.steps}
                         colors={colors}
                         summary={`Executed ${stepCount} action${stepCount === 1 ? '' : 's'}`}
+                        active={false}
+                        defaultOpen={false}
                       />
                     ) : null}
                   </AssistantMessage>
@@ -141,13 +189,17 @@ export default function ChatScreen() {
             );
           })
         )}
-        {feed.streaming && feed.capsuleSummary ? (
+
+        {activeSummary ? (
           <ThinkingCapsule
             steps={feed.runState?.steps ?? []}
             colors={colors}
-            summary={feed.capsuleSummary}
+            summary={activeSummary}
+            active
+            defaultOpen={showReasoning && (feed.runState?.steps.length ?? 0) > 0}
           />
         ) : null}
+
         {feed.streaming && feed.streamedText.length > 0 ? (
           <StreamingRow
             text={feed.streamedText}
@@ -155,14 +207,10 @@ export default function ChatScreen() {
             reduced={reduceMotion}
           />
         ) : null}
-      </ScrollView>
-      {approvals.length > 0 ? (
-        <View testID="approval-queue" style={styles.approvalQueue}>
-          <ScrollView
-            nestedScrollEnabled
-            showsVerticalScrollIndicator={false}
-            contentContainerStyle={styles.approvalQueueContent}
-          >
+
+        {/* Approvals render inline inside the conversation stream */}
+        {approvals.length > 0 ? (
+          <View testID="approval-queue" style={styles.inlineApprovals}>
             {approvals.map((approval) => (
               <InlineApprovalCard
                 key={approval.approvalId}
@@ -174,9 +222,10 @@ export default function ChatScreen() {
                 onDecide={feed.decideApproval}
               />
             ))}
-          </ScrollView>
-        </View>
-      ) : null}
+          </View>
+        ) : null}
+      </ScrollView>
+
       {feed.error ? (
         <View
           accessibilityRole="alert"
@@ -228,27 +277,33 @@ export default function ChatScreen() {
           </Pressable>
         </View>
       ) : null}
+
       {showJump ? (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Scroll to latest message"
-          onPress={jumpToLatest}
-          style={[
+          onPress={() => jumpToLatest()}
+          style={({ pressed }) => [
             styles.jump,
             {
               backgroundColor: colors['surface-solid'],
               borderColor: colors.border,
-              bottom: insets.bottom + 112,
+              bottom: insets.bottom + 94,
             },
+            pressed ? { opacity: 0.78 } : null,
           ]}
         >
           <ArrowDown size={16} strokeWidth={1.8} color={colors.text} />
         </Pressable>
       ) : null}
-      <View testID="composer-dock" style={[styles.composerDock, { paddingBottom: insets.bottom + 16 }]}>
+
+      <View
+        testID="composer-dock"
+        style={[styles.composerDock, { paddingBottom: Math.max(12, insets.bottom + 10) }]}
+      >
         <Composer colors={colors} onSend={feed.send} sending={feed.busy} />
       </View>
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -262,16 +317,22 @@ const styles = StyleSheet.create({
   column: {
     width: '100%',
     paddingHorizontal: 16,
-    gap: 24,
+    gap: 18,
   },
-  approvalQueue: {
-    flexShrink: 0,
-    maxHeight: 320,
-    marginBottom: 12,
-    paddingHorizontal: 16,
+  loadingCenter: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    paddingVertical: 48,
   },
-  approvalQueueContent: {
-    paddingVertical: 2,
+  loadingText: {
+    fontSize: 13,
+    fontWeight: '500',
+  },
+  inlineApprovals: {
+    width: '100%',
+    gap: 8,
   },
   banner: {
     position: 'absolute',
@@ -316,6 +377,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     borderWidth: 1,
     borderRadius: 9999,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.18,
+    shadowRadius: 8,
+    elevation: 4,
   },
   composerDock: {
     paddingHorizontal: 16,

@@ -1,43 +1,76 @@
 /**
- * Sign-in screen at /signin — email + password entry rendered alone by the
- * auth gate (no TopChrome), mirroring the pair screen lockup. Houses the
- * signup mode toggle and the secondary route to the VIG- code pair flow.
+ * Sign-in screen at /signin — responsive, keyboard-aware entry on the Vigil
+ * sky/dusk canvas with the canonical Vigil logo mark, Newsreader serif
+ * lockup, and the interactive sign-in / sign-up card.
  */
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { SignInForm } from '@/components/auth/sign-in-form';
+import { VigilLogo } from '@/components/VigilLogo';
 import { useTheme } from '@/theme/tokens';
 
 export function SignInScreen() {
   const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
 
   return (
-    <ScrollView contentContainerStyle={styles.root} keyboardShouldPersistTaps="handled">
-      <View style={styles.topStrip}>
-        <Text style={[styles.eyebrow, { color: colors['text-muted'] }]}>VIGIL SELF-HOSTED</Text>
-      </View>
-
-      <View style={styles.main}>
-        <View style={styles.lockup}>
-          <Text style={[styles.vigil, { color: colors.text, fontFamily: 'Newsreader_500Medium' }]}>
-            vigil{' '}
-            <Text style={[styles.agent, { color: colors['text-muted'], fontFamily: 'Newsreader_400Regular' }]}>
-              agent
+    <KeyboardAvoidingView
+      style={styles.flex}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 12}
+    >
+      <ScrollView
+        style={styles.flex}
+        contentContainerStyle={[
+          styles.root,
+          {
+            paddingTop: Math.max(24, insets.top + 20),
+            paddingBottom: Math.max(28, insets.bottom + 20),
+          },
+        ]}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
+        <View style={styles.main}>
+          <View style={styles.header}>
+            <VigilLogo size={54} />
+            <Text
+              style={[
+                styles.vigil,
+                { color: colors.text, fontFamily: 'Newsreader_500Medium' },
+              ]}
+            >
+              vigil{' '}
+              <Text
+                style={[
+                  styles.agent,
+                  { color: colors['text-muted'], fontFamily: 'Newsreader_400Regular' },
+                ]}
+              >
+                agent
+              </Text>
             </Text>
-          </Text>
-          <Text style={[styles.sub, { color: colors['text-secondary'] }]}>
-            Your proactive AI assistant with approval-gated sandboxed execution and local memory.
-          </Text>
+            <Text style={[styles.sub, { color: colors['text-secondary'] }]}>
+              Your proactive AI assistant with approval-gated execution and persistent memory.
+            </Text>
+          </View>
+
+          <SignInForm />
         </View>
 
-        <SignInForm />
-      </View>
-
-      <Text style={[styles.footer, { color: colors['text-muted'] }]}>
-        Self-hosted on your machine. Connects via <Text style={[styles.strong, { color: colors.text }]}>LAN</Text> or{' '}
-        <Text style={[styles.strong, { color: colors.text }]}>Private Tunnel</Text>.
-      </Text>
-    </ScrollView>
+        <Text style={[styles.footer, { color: colors['text-muted'] }]}>
+          Encrypted session · Synced across your devices
+        </Text>
+      </ScrollView>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -46,52 +79,50 @@ export default function SignInRoute() {
 }
 
 const styles = StyleSheet.create({
+  flex: {
+    flex: 1,
+  },
   root: {
     flexGrow: 1,
     justifyContent: 'space-between',
-    paddingHorizontal: 24,
-    paddingVertical: 24,
-  },
-  topStrip: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-  },
-  eyebrow: {
-    fontSize: 11,
-    fontWeight: '600',
-    textTransform: 'uppercase',
-    letterSpacing: 1.32,
+    paddingHorizontal: 20,
   },
   main: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
     width: '100%',
-    maxWidth: 960,
+    maxWidth: 420,
     alignSelf: 'center',
-    gap: 48,
-    marginVertical: 40,
+    gap: 28,
+    paddingVertical: 16,
   },
-  lockup: {},
+  header: {
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 8,
+  },
   vigil: {
-    fontSize: 48,
+    fontSize: 40,
     fontWeight: '500',
-    letterSpacing: -1.2,
-    lineHeight: 52,
+    letterSpacing: -1,
+    lineHeight: 44,
+    marginTop: 4,
   },
   agent: {
-    fontSize: 46,
+    fontSize: 38,
     fontStyle: 'italic',
     fontWeight: '400',
   },
   sub: {
-    marginTop: 20,
-    maxWidth: 420,
-    fontSize: 15.5,
-    lineHeight: 24,
+    textAlign: 'center',
+    fontSize: 14.5,
+    lineHeight: 21,
+    maxWidth: 320,
   },
   footer: {
     textAlign: 'center',
     fontSize: 12,
-  },
-  strong: {
-    fontWeight: '600',
+    marginTop: 16,
   },
 });

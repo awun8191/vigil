@@ -9,10 +9,12 @@ export function GreetingRow({
   kicker,
   greeting,
   proactivity,
+  onPressProactivity,
 }: {
   kicker: string;
   greeting: string;
   proactivity: ProactivityFixture | null;
+  onPressProactivity?: () => void;
 }) {
   const { colors } = useTheme();
   return (
@@ -37,9 +39,11 @@ export function GreetingRow({
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={proactivity.verb}
-              style={[
+              onPress={onPressProactivity}
+              style={({ pressed }) => [
                 styles.verb,
                 { backgroundColor: colors['chrome-active-bg'] },
+                pressed ? { opacity: 0.82 } : null,
               ]}
             >
               <Text style={[styles.verbText, { color: colors['chrome-active-ink'] }]}>

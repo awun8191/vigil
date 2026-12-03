@@ -1,5 +1,6 @@
 /** Right group: Usage & Model Spend, Provider Context, Active Configs (§2.5–2.7). */
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useRouter } from 'expo-router';
 import { ChevronRight } from 'lucide-react-native';
 
 import { useTheme } from '@/theme/tokens';
@@ -50,8 +51,57 @@ function ConfigDot({ kind }: { kind: NonNullable<ConfigRowFixture['dot']> }) {
   );
 }
 
+function routeForConfig(label: string): '/settings/usage' | '/settings/agents' | '/settings/security' | '/settings/connectors' | '/settings' {
+  switch (label) {
+    case 'Reasoning Model':
+      return '/settings/usage';
+    case 'Loop Limits':
+    case 'Task TTLs':
+      return '/settings/agents';
+    case 'Sandbox Memory':
+    case 'Sandbox Internet':
+      return '/settings/security';
+    case 'Browser Driver':
+    case 'MCP Connectors':
+      return '/settings/connectors';
+    default:
+      return '/settings';
+  }
+}
+
 function ConfigRow({ row, last }: { row: ConfigRowFixture; last: boolean }) {
   const { colors } = useTheme();
+  const router = useRouter();
+  const content = (
+    <>
+      <Text style={[styles.configLabel, { color: colors['text-muted'] }]}>{row.label}</Text>
+      <View style={styles.configValue}>
+        {row.dot ? <ConfigDot kind={row.dot} /> : null}
+        <Text style={[styles.configText, { color: colors.text }]} numberOfLines={1}>
+          {row.value}
+        </Text>
+        {row.navigable ? (
+          <ChevronRight size={13} strokeWidth={1.75} color={colors['text-muted']} />
+        ) : null}
+      </View>
+    </>
+  );
+  if (row.navigable) {
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${row.label}: ${row.value}`}
+        onPress={() => router.push(routeForConfig(row.label))}
+        style={({ pressed }) => [
+          styles.configRow,
+          !last ? { borderColor: colors.border, borderBottomWidth: 1 } : undefined,
+          pressed ? { opacity: 0.7 } : null,
+        ]}
+      >
+        {content}
+      </Pressable>
+    );
+  }
   return (
     <View
       style={[
@@ -59,20 +109,14 @@ function ConfigRow({ row, last }: { row: ConfigRowFixture; last: boolean }) {
         !last ? { borderColor: colors.border, borderBottomWidth: 1 } : undefined,
       ]}
     >
-      <Text style={[styles.configLabel, { color: colors['text-muted'] }]}>{row.label}</Text>
-      <View style={styles.configValue}>
-        {row.dot ? <ConfigDot kind={row.dot} /> : null}
-        <Text style={[styles.configText, { color: colors.text }]}>{row.value}</Text>
-        {row.navigable ? (
-          <ChevronRight size={13} strokeWidth={1.75} color={colors['text-muted']} />
-        ) : null}
-      </View>
+      {content}
     </View>
   );
 }
 
 export function UsageGroup({ usage, provider, configs }: UsageGroupProps) {
   const { theme, colors } = useTheme();
+  const router = useRouter();
   const track = theme === 'dark' ? 'rgba(245, 247, 250, 0.10)' : 'rgba(20, 21, 23, 0.10)';
 
   return (
@@ -169,7 +213,14 @@ export function UsageGroup({ usage, provider, configs }: UsageGroupProps) {
         <HomeCard>
           <View style={styles.cardHeader}>
             <Text style={[styles.cardTitle, { color: colors.text }]}>Active Configs</Text>
-            <Text style={[styles.cardMeta, { color: colors['text-muted'] }]}>Configure</Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Configure settings"
+              onPress={() => router.push('/settings')}
+              style={({ pressed }) => (pressed ? { opacity: 0.7 } : null)}
+            >
+              <Text style={[styles.cardMeta, { color: colors['text-muted'] }]}>Configure</Text>
+            </Pressable>
           </View>
           <View style={styles.configList}>
             {configs.map((row, i) => (

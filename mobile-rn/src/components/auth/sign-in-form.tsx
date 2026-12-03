@@ -1,12 +1,19 @@
 /**
- * Email sign-in / signup form — VIGIL design system (hark-card recipe via
- * HomeCard, Inter, primary pill h-9 per settings.md §3.6, kicker styles).
- * Rendered by `src/app/signin.tsx`; the auth gate shows that screen for
- * unauthed users. Server failures render the exact `{code, message}` envelope.
+ * Email sign-in / signup card — responsive inputs, password visibility toggle,
+ * keyboard return flow, segmented mode switcher, and clear press feedback.
  */
-import { useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useRef, useState } from 'react';
+import type { ComponentRef } from 'react';
+import {
+  ActivityIndicator,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import { useRouter } from 'expo-router';
+import { AlertCircle, CheckCircle2, Eye, EyeOff, KeyRound } from 'lucide-react-native';
 
 import { HomeCard } from '@/components/home/surfaces';
 import { ApiError } from '@/lib/api';
@@ -17,10 +24,10 @@ type Mode = 'signin' | 'signup';
 
 function serverMessage(error: unknown): string {
   if (error instanceof ApiError) {
-    return `${error.code}: ${error.message}`;
+    return error.message || `Request failed (${error.status})`;
   }
   if (error instanceof Error) return error.message;
-  return 'Something went wrong. Check the connection and try again.';
+  return 'Something went wrong. Check your connection and try again.';
 }
 
 export function SignInForm() {
@@ -28,15 +35,18 @@ export function SignInForm() {
   const router = useRouter();
   const signInWithEmail = useSessionStore((s) => s.signInWithEmail);
   const signUpWithEmail = useSessionStore((s) => s.signUpWithEmail);
+  const passwordRef = useRef<ComponentRef<typeof TextInput>>(null);
+
   const [mode, setMode] = useState<Mode>('signin');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [focusedField, setFocusedField] = useState<'email' | 'password' | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const canSubmit =
-    email.trim().length >= 3 && password.length > 0 && !submitting;
+  const canSubmit = email.trim().length >= 3 && password.length > 0 && !submitting;
 
   async function onSubmit() {
     if (!canSubmit) return;
@@ -59,112 +69,208 @@ export function SignInForm() {
     }
   }
 
-  const title = mode === 'signin' ? 'Welcome back' : 'Create your account';
   const submitLabel =
-    mode === 'signin' ? (submitting ? 'Signing in...' : 'Sign in') : submitting ? 'Creating...' : 'Create account';
+    mode === 'signin'
+      ? submitting
+        ? 'Signing in...'
+        : 'Sign in'
+      : submitting
+        ? 'Creating account...'
+        : 'Create account';
+
+  const switchMode = (next: Mode) => {
+    if (next === mode) return;
+    setMode(next);
+    setError(null);
+    setNotice(null);
+  };
 
   return (
     <HomeCard style={styles.card}>
-      <Text style={[styles.kicker, { color: colors['text-muted'] }]}>Vigil account</Text>
-      <Text style={[styles.cardTitle, { color: colors.text }]}>{title}</Text>
+      {/* Segmented mode switcher */}
+      <View
+        style={[
+          styles.modeTrack,
+          { backgroundColor: colors['panel-inset'], borderColor: colors.border },
+        ]}
+      >
+        {(['signin', 'signup'] as const).map((m) => {
+          const active = mode === m;
+          return (
+            <Pressable
+              key={m}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: active }}
+              onPress={() => switchMode(m)}
+              style={({ pressed }) => [
+                styles.modePill,
+                active ? { backgroundColor: colors['chrome-active-bg'] } : null,
+                pressed ? { opacity: 0.85 } : null,
+              ]}
+            >
+              <Text
+                style={[
+                  styles.modeLabel,
+                  { color: active ? colors['chrome-active-ink'] : colors['text-muted'] },
+                ]}
+              >
+                {m === 'signin' ? 'Sign in' : 'Create account'}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
 
       <Text style={[styles.fieldLabel, { color: colors['text-muted'] }]}>Email</Text>
       <TextInput
         value={email}
-        onChangeText={setEmail}
+        onChangeText={(v) => {
+          setEmail(v);
+          if (error) setError(null);
+        }}
+        onFocus={() => setFocusedField('email')}
+        onBlur={() => setFocusedField((f) => (f === 'email' ? null : f))}
         placeholder="you@example.com"
         placeholderTextColor={colors['text-muted']}
         autoCapitalize="none"
         autoCorrect={false}
         spellCheck={false}
-        inputMode="email"
+        keyboardType="email-address"
+        textContentType="emailAddress"
         autoComplete="email"
+        returnKeyType="next"
+        onSubmitEditing={() => passwordRef.current?.focus()}
         accessibilityLabel="Email"
         style={[
           styles.input,
           {
             color: colors.text,
             backgroundColor: colors['panel-inset'],
-            borderColor: colors.border,
+            borderColor:
+              focusedField === 'email' ? colors['border-strong'] : colors.border,
           },
         ]}
       />
 
       <Text style={[styles.fieldLabel, { color: colors['text-muted'] }]}>Password</Text>
-      <TextInput
-        value={password}
-        onChangeText={setPassword}
-        placeholder={mode === 'signin' ? 'Your password' : 'Choose a password'}
-        placeholderTextColor={colors['text-muted']}
-        autoCapitalize="none"
-        autoCorrect={false}
-        spellCheck={false}
-        secureTextEntry
-        autoComplete={mode === 'signin' ? 'password' : 'new-password'}
-        accessibilityLabel="Password"
+      <View
         style={[
-          styles.input,
+          styles.passwordWrap,
           {
-            color: colors.text,
             backgroundColor: colors['panel-inset'],
-            borderColor: colors.border,
+            borderColor:
+              focusedField === 'password' ? colors['border-strong'] : colors.border,
           },
         ]}
-      />
+      >
+        <TextInput
+          ref={passwordRef}
+          value={password}
+          onChangeText={(v) => {
+            setPassword(v);
+            if (error) setError(null);
+          }}
+          onFocus={() => setFocusedField('password')}
+          onBlur={() => setFocusedField((f) => (f === 'password' ? null : f))}
+          placeholder={mode === 'signin' ? 'Your password' : 'Choose a password'}
+          placeholderTextColor={colors['text-muted']}
+          autoCapitalize="none"
+          autoCorrect={false}
+          spellCheck={false}
+          secureTextEntry={!showPassword}
+          textContentType={mode === 'signin' ? 'password' : 'newPassword'}
+          autoComplete={mode === 'signin' ? 'password' : 'new-password'}
+          returnKeyType="go"
+          onSubmitEditing={() => void onSubmit()}
+          accessibilityLabel="Password"
+          style={[styles.passwordInput, { color: colors.text }]}
+        />
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}
+          onPress={() => setShowPassword((v) => !v)}
+          style={styles.eyeButton}
+          hitSlop={8}
+        >
+          {showPassword ? (
+            <EyeOff size={18} strokeWidth={1.75} color={colors['text-muted']} />
+          ) : (
+            <Eye size={18} strokeWidth={1.75} color={colors['text-muted']} />
+          )}
+        </Pressable>
+      </View>
 
       {error ? (
-        <Text role="alert" style={[styles.error, { color: colors['signal-vermilion'] }]}>
-          {error}
-        </Text>
+        <View
+          role="alert"
+          style={[
+            styles.feedbackBox,
+            { borderColor: colors['signal-vermilion'], backgroundColor: 'rgba(229, 83, 45, 0.10)' },
+          ]}
+        >
+          <AlertCircle size={15} strokeWidth={1.8} color={colors['signal-vermilion']} />
+          <Text style={[styles.feedbackText, { color: colors['signal-vermilion'] }]}>
+            {error}
+          </Text>
+        </View>
       ) : null}
+
       {notice ? (
-        <Text role="status" style={[styles.notice, { color: colors['text-secondary'] }]}>
-          {notice}
-        </Text>
+        <View
+          role="status"
+          style={[
+            styles.feedbackBox,
+            { borderColor: colors['signal-emerald'], backgroundColor: 'rgba(22, 163, 74, 0.10)' },
+          ]}
+        >
+          <CheckCircle2 size={15} strokeWidth={1.8} color={colors['signal-emerald']} />
+          <Text style={[styles.feedbackText, { color: colors.text }]}>{notice}</Text>
+        </View>
       ) : null}
 
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={submitLabel}
         disabled={!canSubmit}
-        onPress={onSubmit}
-        style={[styles.submit, { backgroundColor: colors['chrome-active-bg'], opacity: canSubmit ? 1 : 0.45 }]}
+        onPress={() => void onSubmit()}
+        style={({ pressed }) => [
+          styles.submit,
+          {
+            backgroundColor: colors['chrome-active-bg'],
+            opacity: !canSubmit ? 0.45 : pressed ? 0.85 : 1,
+            transform: pressed && canSubmit ? [{ scale: 0.985 }] : [],
+          },
+        ]}
       >
         {submitting ? (
           <View style={styles.submitRow}>
             <ActivityIndicator color={colors['chrome-active-ink']} size="small" />
-            <Text style={[styles.submitLabel, { color: colors['chrome-active-ink'] }]}>{submitLabel}</Text>
+            <Text style={[styles.submitLabel, { color: colors['chrome-active-ink'] }]}>
+              {submitLabel}
+            </Text>
           </View>
         ) : (
-          <Text style={[styles.submitLabel, { color: colors['chrome-active-ink'] }]}>{submitLabel}</Text>
+          <Text style={[styles.submitLabel, { color: colors['chrome-active-ink'] }]}>
+            {submitLabel}
+          </Text>
         )}
       </Pressable>
 
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={
-          mode === 'signin' ? 'Switch to create an account' : 'Switch to sign in'
-        }
-        onPress={() => {
-          setMode(mode === 'signin' ? 'signup' : 'signin');
-          setError(null);
-          setNotice(null);
-        }}
-        style={styles.switchRow}
-      >
-        <Text style={[styles.switchText, { color: colors['text-secondary'] }]}>
-          {mode === 'signin' ? 'New to Vigil? Create an account' : 'Already have an account? Sign in'}
-        </Text>
-      </Pressable>
+      <View style={[styles.divider, { backgroundColor: colors.border }]} />
 
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="Pair with a code instead"
         onPress={() => router.push('/pair')}
-        style={styles.switchRow}
+        style={({ pressed }) => [
+          styles.pairButton,
+          { borderColor: colors.border },
+          pressed ? { opacity: 0.72 } : null,
+        ]}
       >
-        <Text style={[styles.switchText, { color: colors['text-muted'] }]}>
-          Have a pairing code? Pair this device instead
+        <KeyRound size={15} strokeWidth={1.75} color={colors['text-secondary']} />
+        <Text style={[styles.pairText, { color: colors['text-secondary'] }]}>
+          Pair with a device code instead
         </Text>
       </Pressable>
     </HomeCard>
@@ -174,58 +280,90 @@ export function SignInForm() {
 const styles = StyleSheet.create({
   card: {
     borderRadius: 28,
-    padding: 28,
+    padding: 24,
     width: '100%',
-    maxWidth: 420,
   },
-  kicker: {
+  modeTrack: {
+    flexDirection: 'row',
+    borderRadius: 9999,
+    borderWidth: 1,
+    padding: 4,
+    marginBottom: 8,
+  },
+  modePill: {
+    flex: 1,
+    height: 36,
+    borderRadius: 9999,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modeLabel: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  fieldLabel: {
+    marginTop: 14,
     fontSize: 11,
     fontWeight: '600',
     textTransform: 'uppercase',
-    letterSpacing: 1.32,
-  },
-  cardTitle: {
-    marginTop: 8,
-    fontSize: 18,
-    fontWeight: '600',
-    letterSpacing: -0.27,
-  },
-  fieldLabel: {
-    marginTop: 16,
-    fontSize: 10.5,
-    fontWeight: '600',
-    textTransform: 'uppercase',
-    letterSpacing: 1.26,
+    letterSpacing: 1.1,
   },
   input: {
     width: '100%',
-    borderRadius: 16,
+    height: 48,
+    borderRadius: 14,
     borderWidth: 1,
-    paddingHorizontal: 16,
+    paddingHorizontal: 14,
+    fontSize: 15,
+    marginTop: 6,
+  },
+  passwordWrap: {
+    width: '100%',
+    height: 48,
+    borderRadius: 14,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingLeft: 14,
+    paddingRight: 8,
+    marginTop: 6,
+  },
+  passwordInput: {
+    flex: 1,
+    height: '100%',
+    fontSize: 15,
+  },
+  eyeButton: {
+    width: 36,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  feedbackBox: {
+    marginTop: 14,
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    borderWidth: 1,
+    borderRadius: 14,
+    paddingHorizontal: 12,
     paddingVertical: 10,
-    fontSize: 13.5,
-    marginTop: 8,
   },
-  error: {
-    marginTop: 12,
+  feedbackText: {
+    flex: 1,
     fontSize: 12.5,
-    lineHeight: 19,
-  },
-  notice: {
-    marginTop: 12,
-    fontSize: 12.5,
-    lineHeight: 19,
+    lineHeight: 18,
   },
   submit: {
-    marginTop: 16,
-    height: 36,
+    marginTop: 20,
+    height: 46,
     width: '100%',
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 9999,
   },
   submitLabel: {
-    fontSize: 14,
+    fontSize: 14.5,
     fontWeight: '600',
   },
   submitRow: {
@@ -233,12 +371,22 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
   },
-  switchRow: {
-    marginTop: 12,
-    alignItems: 'center',
+  divider: {
+    height: 1,
+    marginVertical: 18,
+    width: '100%',
   },
-  switchText: {
-    fontSize: 12.5,
+  pairButton: {
+    height: 42,
+    borderRadius: 9999,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  pairText: {
+    fontSize: 13,
     fontWeight: '500',
   },
 });

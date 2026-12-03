@@ -1,22 +1,34 @@
 /**
- * Settings section bodies — copy-exact ports of
- * docs/mobile-rn-ui-inventory/settings.md §2 (order + headings) and §5 (copy).
- *
- * System Preferences is fully built (Surface Polarity, reasoning toggle,
- * Profile, Notifications & Polling, Account, Voice). Every live value below
- * is read from the contract endpoints in `docs/mobile-rn-auth-and-endpoints.md`
- * §4 (Settings group) through `./live`; anything the contract does not map
- * stays marked TODO(api) with the exact headings.
- *
- * Wiring notes:
- * - Preferred Name persists via PUT /memory/personalization {display_name}:
- *   the settings PATCH schema documents no name field, so none is invented.
- * - Show reasoning details has no contract field and stays local.
- * - Polarity stays local (it drives useTheme); no persisted server field exists.
+ * Settings section bodies — React Query cached, dedicated-page layouts with:
+ * - Polished AI Model selector (horizontal provider pills + working model search)
+ * - Full-screen modal editor for SOUL.md, USER.md, MEMORY.md + working semantic search
+ * - Clean radio-card Browser & CUA Driver selector
+ * - Well-spaced Skills list with collapsible Git installer
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
-import { StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  ActivityIndicator,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import {
+  Check,
+  ChevronRight,
+  FileText,
+  Plus,
+  RefreshCw,
+  Search,
+  X,
+} from 'lucide-react-native';
 
 import { ApiError } from '@/lib/api';
 import { useSessionStore } from '@/store/session';
@@ -37,6 +49,7 @@ import {
   ToggleSwitch,
 } from '@/components/settings/controls';
 import {
+  deleteVaultSecret,
   fetchChunkTotal,
   fetchConnectorAccounts,
   fetchLimits,
@@ -49,9 +62,9 @@ import {
   fetchVault,
   installSkill,
   patchSettings,
+  searchMemory,
   setSkillEnabled,
   setVaultSecret,
-  deleteVaultSecret,
   syncConnectorAccount,
   testVaultSecret,
   toMessage,
@@ -61,6 +74,7 @@ import {
 import type {
   LivePersonalization,
   LiveUserSettings,
+  MemorySearchResultItem,
   ReasoningEffort,
 } from '@/components/settings/live';
 import { HarkCard } from '@/components/ScreenScaffold';
@@ -76,58 +90,45 @@ export const SECTION_META: readonly SectionMeta[] = [
   {
     id: 'appearance',
     heading: 'System Preferences',
-    blurb: 'Pick the surface polarity and core identity preferences saved for this device.',
-    subheads: ['Surface Polarity', 'Profile', 'Notifications & Polling', 'Account', 'Voice'],
+    blurb: 'Surface theme, profile identity, and polling preferences.',
+    subheads: ['Surface Polarity', 'Profile', 'Notifications & Polling', 'Account'],
   },
   {
     id: 'usage',
-    heading: 'Usage & Runtime',
-    blurb: 'Select the active AI platform and model, and review spend caps and sandbox resource ceilings.',
-    subheads: ['AI Model'],
+    heading: 'AI Model & Spend',
+    blurb: 'Choose your active AI platform and reasoning model, and review spend caps.',
+    subheads: ['AI Model', 'Spend & Limits', 'API Keys'],
   },
   {
     id: 'agents',
     heading: 'Agents',
-    blurb: 'Configure independent reasoning depth for the primary agent and background subagents, tune loop ceilings and expiration TTLs, and monitor active background work.',
-    subheads: [
-      'Reasoning Depth',
-      'Agent Loops & TTLs',
-      'Proactive Recommender & Escalation',
-      'Background Tasks Monitor',
-    ],
+    blurb: 'Tune reasoning depth, loop ceilings, task TTLs, and proactive recommendations.',
+    subheads: ['Reasoning Depth', 'Agent Loops & TTLs', 'Proactive Recommender & Escalation'],
   },
   {
     id: 'memory',
     heading: 'Memory & Identity',
     blurb:
-      'Hermes-style persistent identity and curated memory. SOUL.md defines Vigil\u2019s personality and voice in Slot #1 of the system prompt. USER.md holds your profile and Vigil\u2019s evolving opinion of how you work, and MEMORY.md stores long-term environment facts across sessions.',
-    subheads: ['Curated Markdown', 'Semantic Recall', 'Long-Term Semantic Memory'],
+      'Persistent identity and long-term memory. Tap any document to open the full editor, or search semantic recall below.',
+    subheads: ['Identity & Memory Docs', 'Semantic Recall', 'Long-Term Semantic Memory'],
   },
   {
     id: 'connectors',
-    heading: 'Connectors & MCP',
-    blurb: 'Linked accounts feed Vigil the signals it watches over.',
-    subheads: [
-      'Connectors',
-      '1-Click MCP Preset Gallery',
-      'Custom MCP Server Studio',
-      'Connected MCP Servers (n)',
-      'Service Connectors',
-      'Default Browser & CUA Driver',
-    ],
+    heading: 'Connectors & Browser',
+    blurb: 'Manage linked accounts, MCP servers, and the default browser driver.',
+    subheads: ['Connectors', 'Connected MCP Servers', 'Default Browser & CUA Driver'],
   },
   {
     id: 'skills',
     heading: 'Skills',
-    blurb: 'Configure which bundled and installed skills Vigil can load during runs.',
+    blurb: 'Enable or disable bundled and installed skills Vigil can load during runs.',
     subheads: [],
   },
   {
     id: 'security',
     heading: 'Approvals & Sandbox',
-    blurb:
-      'Control sandbox network isolation and device pairing. Each container runs non-root with a read-only filesystem; toggle internet access only when runs need external packages or downloads.',
-    subheads: ['Sandbox internet access'],
+    blurb: 'Control sandbox network isolation, device session, and encrypted vault keys.',
+    subheads: ['Sandbox internet access', 'Vault Keys'],
   },
 ] as const;
 
@@ -157,35 +158,6 @@ function SavedText({ message, colors }: { message: string; colors: ThemeTokens }
   return <Text style={[styles.saved, { color: colors['signal-emerald'] }]}>{message}</Text>;
 }
 
-/** Placeholder block for subheads the contract does not map to an endpoint. */
-function TodoCard({ heads, colors }: { heads: readonly string[]; colors: ThemeTokens }) {
-  return (
-    <HarkCard>
-      <Text style={[styles.todoKicker, { color: colors['text-muted'] }]}>TODO(api)</Text>
-      <View style={styles.smallGap} />
-      {heads.map((subhead, index) => (
-        <View
-          key={subhead}
-          style={[
-            styles.subheadRow,
-            index > 0 ? { borderTopWidth: 1, borderTopColor: colors.border } : null,
-          ]}
-        >
-          <Text style={[styles.subheadLabel, { color: colors['text-secondary'] }]}>
-            {subhead}
-          </Text>
-        </View>
-      ))}
-      {heads.length === 0 ? (
-        <Text style={[styles.blurb, { color: colors['text-muted'] }]}>
-          {sectionMeta('skills').blurb}
-        </Text>
-      ) : null}
-    </HarkCard>
-  );
-}
-
-/** Inline server failure; 401s expire the session through the session store. */
 function mutationErrorMessage(error: unknown): string | null {
   if (error instanceof ApiError && error.status === 401) {
     void useSessionStore.getState().expireSession();
@@ -235,7 +207,7 @@ function ReasoningCard({ colors, theme }: { colors: ThemeTokens; theme: ThemeNam
           theme={theme}
         />
       </View>
-      <View style={styles.cardGap} />
+      <View style={styles.smallGap} />
       <Helper colors={colors}>
         Expand the live thought process and tool steps in chat. When off, only the
         status heading updates live.
@@ -245,9 +217,10 @@ function ReasoningCard({ colors, theme }: { colors: ThemeTokens; theme: ThemeNam
 }
 
 function ProfileCard({ colors }: { colors: ThemeTokens }) {
-  const me = useLive(fetchMe);
-  const personalization = useLive(fetchPersonalization);
+  const me = useLive(fetchMe, 'me');
+  const personalization = useLive(fetchPersonalization, 'personalization');
   const setPreferredName = useAppearanceStore((state) => state.setPreferredName);
+  const email = useSessionStore((s) => s.email);
   const [draft, setDraft] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -259,8 +232,8 @@ function ProfileCard({ colors }: { colors: ThemeTokens }) {
     if (draft === null && liveName) setPreferredName(liveName);
   }, [draft, liveName, setPreferredName]);
   const value = draft ?? liveName;
-  const activeName = me.data?.user_display_name || liveName || 'Paired user';
-  const userId = me.data?.user_id ?? 'TODO(api): user-id';
+  const activeName = me.data?.user_display_name || liveName || email || 'Vigil User';
+  const userId = me.data?.user_id ?? '—';
 
   const save = () => {
     const next = (value || '').trim();
@@ -268,8 +241,6 @@ function ProfileCard({ colors }: { colors: ThemeTokens }) {
     setSaving(true);
     setSaved(false);
     setError(null);
-    // No name field exists on PATCH /settings: persist via PUT
-    // /memory/personalization {display_name}, the contract's documented field.
     updatePersonalization({ display_name: next })
       .then((updated) => {
         setPreferredName(updated.display_name);
@@ -287,10 +258,9 @@ function ProfileCard({ colors }: { colors: ThemeTokens }) {
   return (
     <HarkCard>
       <CardHeading colors={colors}>Profile</CardHeading>
-      <View style={styles.cardGap} />
+      <View style={styles.smallGap} />
       <Blurb colors={colors}>
-        Your name is synced with Vigil&#8217;s persistent user profile (USER.md) so
-        the agent knows who it is collaborating with across every session.
+        Synced with USER.md so Vigil knows who it is collaborating with across every session.
       </Blurb>
       <View style={styles.cardGap} />
       <Text style={[styles.fieldLabel, { color: colors.text }]}>Preferred Name</Text>
@@ -301,7 +271,7 @@ function ProfileCard({ colors }: { colors: ThemeTokens }) {
           setDraft(next);
           setSaved(false);
         }}
-        placeholder="Preferred Name"
+        placeholder="Your name"
         colors={colors}
       />
       <View style={styles.cardGap} />
@@ -321,85 +291,34 @@ function ProfileCard({ colors }: { colors: ThemeTokens }) {
           <ErrorText colors={colors} message={error} />
         </View>
       ) : null}
-      {(me.status === 'loading' || personalization.status === 'loading') && !value ? (
-        <View style={styles.smallGap}>
-          <Helper colors={colors}>Loading...</Helper>
-        </View>
-      ) : null}
       <View style={styles.cardGap} />
       <ReadOnlyRow label="Active Name" value={activeName} colors={colors} />
+      {email ? <ReadOnlyRow label="Email" value={email} colors={colors} /> : null}
       <ReadOnlyRow label="User ID" value={userId} colors={colors} mono />
     </HarkCard>
   );
 }
 
 function NotificationsCard({ colors }: { colors: ThemeTokens }) {
-  const settings = useLive(fetchSettings);
+  const settings = useLive(fetchSettings, 'settings');
   const interval =
     settings.data !== null ? `Every ${settings.data.polling_interval_seconds} seconds` : null;
   return (
     <HarkCard>
       <CardHeading colors={colors}>Notifications &amp; Polling</CardHeading>
-      <View style={styles.cardGap} />
+      <View style={styles.smallGap} />
       <Blurb colors={colors}>
-        Vigil checks the backend on a fixed cadence for anything that needs your
-        attention. Every pass can raise a card: a task worth doing, a gentle
-        reminder, or something urgent.
+        Vigil checks for proactive updates and reminders on a steady cadence.
       </Blurb>
       <View style={styles.cardGap} />
-      <View style={styles.stackGap}>
-        <StatusLine
-          name="Check interval"
-          detail={interval ?? (settings.status === 'error' ? settings.error ?? 'unknown' : 'Checking...')}
-          dot={colors['text-muted']}
-          colors={colors}
-        />
-        <StatusLine
-          name="Delivery Status"
-          detail="TODO(api)"
-          dot={colors['text-muted']}
-          colors={colors}
-        />
-      </View>
-    </HarkCard>
-  );
-}
-
-function AccountCard({ colors }: { colors: ThemeTokens }) {
-  const me = useLive(fetchMe);
-  const userId = me.data?.user_id ?? 'TODO(api): user-id';
-  return (
-    <HarkCard>
-      <CardHeading colors={colors}>Account</CardHeading>
-      <View style={styles.cardGap} />
-      <Blurb colors={colors}>
-        One account lives on the backend. Device keys are separate, so pairing
-        and unpairing never touches the account itself.
-      </Blurb>
-      <View style={styles.cardGap} />
-      {/* TODO(api): mode and device facts come from no mapped endpoint. */}
-      <ReadOnlyRow label="Mode" value="TODO(api)" colors={colors} />
-      <ReadOnlyRow label="User ID" value={userId} colors={colors} mono />
-      <ReadOnlyRow label="Devices" value="TODO(api)" colors={colors} />
-      <Helper colors={colors}>
-        Simulation mode runs on fixture data. Nothing is sent to a backend and
-        any pairing code is accepted.
-      </Helper>
-    </HarkCard>
-  );
-}
-
-function VoiceCard({ colors }: { colors: ThemeTokens }) {
-  return (
-    <HarkCard>
-      <CardHeading colors={colors}>Voice</CardHeading>
-      <View style={styles.cardGap} />
-      <Blurb colors={colors}>
-        The chat composer takes speech through its microphone button. It listens,
-        shows the live waveform, and hands the transcript to the message field,
-        where you can edit it before sending. There is nothing to configure here
-        yet.
-      </Blurb>
+      <StatusLine
+        name="Check interval"
+        detail={
+          interval ?? (settings.status === 'error' ? settings.error ?? 'Unavailable' : 'Loading...')
+        }
+        dot={colors['signal-emerald']}
+        colors={colors}
+      />
     </HarkCard>
   );
 }
@@ -412,8 +331,6 @@ export function SystemPreferencesBody() {
       <ReasoningCard colors={colors} theme={theme} />
       <ProfileCard colors={colors} />
       <NotificationsCard colors={colors} />
-      <AccountCard colors={colors} />
-      <VoiceCard colors={colors} />
     </View>
   );
 }
@@ -422,38 +339,67 @@ export function SystemPreferencesBody() {
 
 function UsageBody() {
   const { colors } = useEffectiveTheme();
-  const settings = useLive(fetchSettings);
-  const limits = useLive(fetchLimits);
-  const [modelGen, setModelGen] = useState(0);
+  const settings = useLive(fetchSettings, 'settings');
+  const limits = useLive(fetchLimits, 'limits');
+  const [refreshingModels, setRefreshingModels] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savedModel, setSavedModel] = useState<string | null>(null);
-  const models = useLive(() => fetchModels(modelGen > 0), `models-${modelGen}`);
-  const [provider, setProvider] = useState<string | null>(null);
-  const refreshing = modelGen > 0 && models.status === 'loading';
+  const [savingModelId, setSavingModelId] = useState<string | null>(null);
+  const [modelSearch, setModelSearch] = useState('');
+  const [selectedProvider, setSelectedProvider] = useState<string | null>(null);
+
+  const models = useLive(() => fetchModels(false), 'models');
 
   const catalog = models.data;
-  const activeProvider = provider ?? catalog?.active_provider ?? '';
+  const activeProvider =
+    selectedProvider ??
+    settings.data?.preferred_model_provider ??
+    catalog?.active_provider ??
+    '';
   const providerEntry = catalog?.providers.find((p) => p.slug === activeProvider);
-  const modelList = providerEntry?.models ?? [];
+  const allModels = useMemo(() => providerEntry?.models ?? [], [providerEntry?.models]);
   const activeModel = settings.data?.preferred_model_id || catalog?.active_model_id || '';
 
-  const refresh = () => {
-    if (models.status === 'loading') return;
-    setModelGen((n) => n + 1);
+  const filteredModels = useMemo(() => {
+    const q = modelSearch.trim().toLowerCase();
+    if (!q) return allModels;
+    return allModels.filter(
+      (m) =>
+        m.id.toLowerCase().includes(q) ||
+        (m.display_name && m.display_name.toLowerCase().includes(q)),
+    );
+  }, [allModels, modelSearch]);
+
+  const handleRefreshCatalog = async () => {
+    if (refreshingModels) return;
+    setRefreshingModels(true);
+    setSaveError(null);
+    try {
+      await fetchModels(true);
+      models.reload();
+    } catch (err) {
+      const msg = mutationErrorMessage(err);
+      if (msg) setSaveError(msg);
+    } finally {
+      setRefreshingModels(false);
+    }
   };
 
   const selectModel = (modelId: string) => {
     setSaveError(null);
     setSavedModel(null);
+    setSavingModelId(modelId);
     patchSettings({ preferred_model_provider: activeProvider, preferred_model_id: modelId })
       .then(() => {
-        setSavedModel(`Active model updated to ${modelId}.`);
+        setSavedModel(`Active model set to ${modelId}`);
         settings.reload();
+        models.reload();
       })
       .catch((err: unknown) => {
         const message = mutationErrorMessage(err);
         if (message) setSaveError(message);
-      });
+      })
+      .finally(() => setSavingModelId(null));
   };
 
   const configured = catalog?.providers.filter((p) => p.has_key).length ?? 0;
@@ -461,54 +407,134 @@ function UsageBody() {
   return (
     <View style={styles.sectionStack}>
       <HarkCard>
-        <CardHeading colors={colors}>AI Model</CardHeading>
+        <View style={styles.headerActionRow}>
+          <View style={styles.docText}>
+            <CardHeading colors={colors}>AI Model</CardHeading>
+            <Helper colors={colors}>
+              {activeModel ? `Current: ${activeModel}` : 'Select a provider and primary model'}
+            </Helper>
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Refresh model catalog"
+            onPress={() => void handleRefreshCatalog()}
+            style={({ pressed }) => [
+              styles.iconPill,
+              { borderColor: colors.border, backgroundColor: colors['panel-inset-strong'] },
+              pressed ? { opacity: 0.7 } : null,
+            ]}
+          >
+            <RefreshCw size={14} strokeWidth={1.8} color={colors.text} />
+            <Text style={[styles.iconPillText, { color: colors.text }]}>
+              {refreshingModels ? 'Syncing...' : 'Refresh'}
+            </Text>
+          </Pressable>
+        </View>
+
         <View style={styles.cardGap} />
-        <Blurb colors={colors}>
-          Active reasoning model across primary runs and delegated subagents.
-        </Blurb>
-        <View style={styles.cardGap} />
+
         {models.status === 'loading' ? (
-          <Helper colors={colors}>Loading...</Helper>
+          <View style={styles.loadingRow}>
+            <ActivityIndicator size="small" color={colors['text-muted']} />
+            <Helper colors={colors}>Loading providers &amp; models...</Helper>
+          </View>
         ) : models.status === 'error' ? (
-          <ErrorText colors={colors} message={models.error ?? 'Request failed.'} />
+          <ErrorText colors={colors} message={models.error ?? 'Failed to load models.'} />
         ) : (
           <>
-            <Text style={[styles.fieldLabel, { color: colors.text }]}>
-              Reasoning Model · {activeProvider || 'unknown'}
+            <Text style={[styles.sectionKicker, { color: colors['text-muted'] }]}>
+              Provider
             </Text>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.providerStrip}
+            >
+              {(catalog?.providers ?? []).map((p) => {
+                const isSelected = p.slug === activeProvider;
+                const dotColor = p.has_key
+                  ? colors['signal-emerald']
+                  : p.supports_public_access
+                    ? colors['signal-amber']
+                    : colors['text-muted'];
+                return (
+                  <Pressable
+                    key={p.slug}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: isSelected }}
+                    onPress={() => {
+                      setSelectedProvider(p.slug);
+                      setModelSearch('');
+                      setSavedModel(null);
+                    }}
+                    style={({ pressed }) => [
+                      styles.providerChip,
+                      isSelected
+                        ? {
+                            backgroundColor: colors['chrome-active-bg'],
+                            borderColor: 'transparent',
+                          }
+                        : {
+                            backgroundColor: colors['panel-inset-strong'],
+                            borderColor: colors.border,
+                          },
+                      pressed ? { opacity: 0.78 } : null,
+                    ]}
+                  >
+                    <View style={[styles.statusDot, { backgroundColor: dotColor }]} />
+                    <Text
+                      style={[
+                        styles.providerChipText,
+                        {
+                          color: isSelected
+                            ? colors['chrome-active-ink']
+                            : colors.text,
+                        },
+                      ]}
+                    >
+                      {p.display_name || p.slug}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+
+            <View style={styles.cardGap} />
+
+            {/* Working primary model search */}
+            <View
+              style={[
+                styles.searchWrap,
+                {
+                  borderColor: colors.border,
+                  backgroundColor: colors['panel-inset-strong'],
+                },
+              ]}
+            >
+              <Search size={15} strokeWidth={1.8} color={colors['text-muted']} />
+              <TextInput
+                value={modelSearch}
+                onChangeText={setModelSearch}
+                placeholder={`Search ${allModels.length} ${providerEntry?.display_name || activeProvider} models...`}
+                placeholderTextColor={colors['text-muted']}
+                autoCapitalize="none"
+                autoCorrect={false}
+                style={[styles.searchInput, { color: colors.text }]}
+              />
+              {modelSearch.length > 0 ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Clear model search"
+                  onPress={() => setModelSearch('')}
+                  hitSlop={8}
+                >
+                  <X size={15} strokeWidth={1.8} color={colors['text-muted']} />
+                </Pressable>
+              ) : null}
+            </View>
+
             <View style={styles.smallGap} />
-            <SegmentedControl
-              label="AI Model provider"
-              options={(catalog?.providers ?? []).map((p) => p.slug)}
-              value={activeProvider}
-              onChange={setProvider}
-              colors={colors}
-            />
-            <View style={styles.smallGap} />
-            <Helper colors={colors}>
-              {catalog && catalog.providers.length > 0
-                ? `Live API · ${modelList.length} models`
-                : 'N defaults · connect key for live /models'}
-            </Helper>
-            <View style={styles.smallGap} />
-            {modelList.slice(0, 8).map((model) => (
-              <View key={model.id} style={styles.subheadRow}>
-                <Text style={[styles.subheadLabel, { color: colors['text-secondary'] }]}>
-                  {model.display_name || model.id}
-                </Text>
-                <GhostButton
-                  title={model.id === activeModel ? 'Connected' : 'Switch model'}
-                  onPress={() => selectModel(model.id)}
-                  colors={colors}
-                />
-              </View>
-            ))}
-            {modelList.length === 0 ? (
-              <Helper colors={colors}>
-                No models returned yet. Add an API key or click Refresh to query{' '}
-                {activeProvider || 'the provider'} models.
-              </Helper>
-            ) : null}
+
             {savedModel ? (
               <View style={styles.smallGap}>
                 <SavedText colors={colors} message={savedModel} />
@@ -519,19 +545,135 @@ function UsageBody() {
                 <ErrorText colors={colors} message={saveError} />
               </View>
             ) : null}
-            <View style={styles.cardGap} />
-            <GhostButton
-              title={refreshing ? 'Syncing...' : 'Refresh'}
-              onPress={refresh}
-              colors={colors}
-            />
+
+            {filteredModels.length === 0 ? (
+              <View style={styles.emptyBox}>
+                <Helper colors={colors}>
+                  {allModels.length === 0
+                    ? `No models returned for ${providerEntry?.display_name || activeProvider}. Add an API key in Approvals & Sandbox or tap Refresh.`
+                    : `No models match "${modelSearch}".`}
+                </Helper>
+              </View>
+            ) : (
+              <View style={styles.modelList}>
+                {filteredModels.slice(0, 40).map((model, idx) => {
+                  const isActive =
+                    model.id === activeModel &&
+                    (!settings.data?.preferred_model_provider ||
+                      settings.data.preferred_model_provider === activeProvider);
+                  const isSavingThis = savingModelId === model.id;
+                  return (
+                    <Pressable
+                      key={model.id}
+                      accessibilityRole="radio"
+                      accessibilityState={{ selected: isActive }}
+                      onPress={() => !isActive && !isSavingThis && selectModel(model.id)}
+                      style={({ pressed }) => [
+                        styles.modelRow,
+                        idx > 0
+                          ? { borderTopWidth: 1, borderTopColor: colors.border }
+                          : null,
+                        pressed && !isActive ? { opacity: 0.72 } : null,
+                      ]}
+                    >
+                      <View style={styles.modelInfo}>
+                        <View style={styles.modelTitleRow}>
+                          <Text
+                            numberOfLines={1}
+                            style={[styles.modelName, { color: colors.text }]}
+                          >
+                            {model.display_name || model.id}
+                          </Text>
+                          {model.free ? (
+                            <View
+                              style={[
+                                styles.miniBadge,
+                                { backgroundColor: 'rgba(22, 163, 74, 0.16)' },
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  styles.miniBadgeText,
+                                  { color: colors['signal-emerald'] },
+                                ]}
+                              >
+                                Free
+                              </Text>
+                            </View>
+                          ) : null}
+                          {model.vision ? (
+                            <View
+                              style={[
+                                styles.miniBadge,
+                                { backgroundColor: colors['panel-inset-strong'] },
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  styles.miniBadgeText,
+                                  { color: colors['text-muted'] },
+                                ]}
+                              >
+                                Vision
+                              </Text>
+                            </View>
+                          ) : null}
+                        </View>
+                        {model.display_name && model.display_name !== model.id ? (
+                          <Text
+                            numberOfLines={1}
+                            style={[styles.modelId, { color: colors['text-muted'] }]}
+                          >
+                            {model.id}
+                          </Text>
+                        ) : null}
+                      </View>
+
+                      {isSavingThis ? (
+                        <ActivityIndicator size="small" color={colors.text} />
+                      ) : isActive ? (
+                        <View
+                          style={[
+                            styles.activeBadge,
+                            { backgroundColor: colors['chrome-active-bg'] },
+                          ]}
+                        >
+                          <Check
+                            size={12}
+                            strokeWidth={2.4}
+                            color={colors['chrome-active-ink']}
+                          />
+                          <Text
+                            style={[
+                              styles.activeBadgeText,
+                              { color: colors['chrome-active-ink'] },
+                            ]}
+                          >
+                            Active
+                          </Text>
+                        </View>
+                      ) : (
+                        <View
+                          style={[styles.radioCircle, { borderColor: colors['border-strong'] }]}
+                        />
+                      )}
+                    </Pressable>
+                  );
+                })}
+                {filteredModels.length > 40 ? (
+                  <Helper colors={colors}>
+                    Showing 40 of {filteredModels.length} models — type above to narrow results.
+                  </Helper>
+                ) : null}
+              </View>
+            )}
           </>
         )}
       </HarkCard>
 
       <HarkCard>
         <CardHeading colors={colors}>Spend &amp; Limits</CardHeading>
-        <View style={styles.cardGap} />
+        <View style={styles.smallGap} />
         {settings.status === 'loading' || limits.status === 'loading' ? (
           <Helper colors={colors}>Loading...</Helper>
         ) : null}
@@ -576,30 +718,33 @@ function UsageBody() {
       </HarkCard>
 
       <HarkCard>
-        <CardHeading colors={colors}>API Keys</CardHeading>
-        <View style={styles.cardGap} />
-        <Blurb colors={colors}>Tap any platform to add a key</Blurb>
+        <CardHeading colors={colors}>API Key Status</CardHeading>
         <View style={styles.smallGap} />
         <Helper colors={colors}>
-          {models.data ? `${configured} configured` : 'Checking...'}
+          {models.data
+            ? `${configured} provider key${configured === 1 ? '' : 's'} configured. Manage keys in Approvals & Sandbox.`
+            : 'Checking providers...'}
         </Helper>
-        <View style={styles.smallGap} />
-        {(catalog?.providers ?? []).map((p) => (
-          <StatusLine
-            key={p.slug}
-            name={p.display_name || p.slug}
-            detail={p.has_key ? 'Vault' : p.supports_public_access ? 'Free tier' : 'Add key'}
-            dot={
-              p.has_key
-                ? colors['signal-emerald']
-                : p.supports_public_access
-                  ? colors['signal-amber']
-                  : colors['text-muted']
-            }
-            colors={colors}
-          />
-        ))}
-        {/* TODO(api): key add/edit lives with the vault-backed credential dialog. */}
+        <View style={styles.cardGap} />
+        <View style={styles.stackGap}>
+          {(catalog?.providers ?? []).map((p) => (
+            <StatusLine
+              key={p.slug}
+              name={p.display_name || p.slug}
+              detail={
+                p.has_key ? 'Connected' : p.supports_public_access ? 'Free tier' : 'Not set'
+              }
+              dot={
+                p.has_key
+                  ? colors['signal-emerald']
+                  : p.supports_public_access
+                    ? colors['signal-amber']
+                    : colors['text-muted']
+              }
+              colors={colors}
+            />
+          ))}
+        </View>
       </HarkCard>
     </View>
   );
@@ -619,7 +764,7 @@ function labelToEffort(label: string): ReasoningEffort {
 
 function AgentsBody() {
   const { colors, theme } = useEffectiveTheme();
-  const settings = useLive(fetchSettings);
+  const settings = useLive(fetchSettings, 'settings');
   const [draft, setDraft] = useState<Record<string, string | number | boolean> | null>(null);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState<string | null>(null);
@@ -636,7 +781,7 @@ function AgentsBody() {
     (draft?.[key] as ReasoningEffort | undefined) ?? live?.[key] ?? 'medium';
   const num = (key: LoopKey): string => {
     const v = draft?.[key] ?? live?.[key];
-    return typeof v === 'number' ? String(v) : '';
+    return typeof v === 'number' ? String(v) : typeof v === 'string' ? v : '';
   };
   const setNum = (key: LoopKey, text: string) => {
     const parsed = Number.parseInt(text, 10);
@@ -669,7 +814,14 @@ function AgentsBody() {
     const subTtl = Number.parseInt(num('subagent_ttl_seconds'), 10);
     if (
       !(
-        main >= 1 && main <= 200 && sub >= 1 && sub <= 100 && bgTtl >= 30 && bgTtl <= 86400 && subTtl >= 30 && subTtl <= 86400
+        main >= 1 &&
+        main <= 200 &&
+        sub >= 1 &&
+        sub <= 100 &&
+        bgTtl >= 30 &&
+        bgTtl <= 86400 &&
+        subTtl >= 30 &&
+        subTtl <= 86400
       )
     ) {
       setError('Valid ranges: Main (1–200), Subagent (1–100), TTLs (30–86400s).');
@@ -701,10 +853,9 @@ function AgentsBody() {
     <View style={styles.sectionStack}>
       <HarkCard>
         <CardHeading colors={colors}>Reasoning Depth</CardHeading>
-        <View style={styles.cardGap} />
+        <View style={styles.smallGap} />
         <Blurb colors={colors}>
-          Higher reasoning improves complex planning and verification; lower
-          reasoning reduces latency.
+          Higher reasoning improves complex planning; lower reasoning reduces latency.
         </Blurb>
         <View style={styles.cardGap} />
         {settings.status === 'loading' ? <Helper colors={colors}>Loading...</Helper> : null}
@@ -713,11 +864,7 @@ function AgentsBody() {
         ) : null}
         {live ? (
           <>
-            <Text style={[styles.fieldLabel, { color: colors.text }]}>Main Agent Reasoning</Text>
-            <View style={styles.smallGap} />
-            <Helper colors={colors}>
-              Reasoning effort used for primary conversational runs.
-            </Helper>
+            <Text style={[styles.fieldLabel, { color: colors.text }]}>Main Agent</Text>
             <View style={styles.smallGap} />
             <SegmentedControl
               label="Main Agent Reasoning"
@@ -735,13 +882,8 @@ function AgentsBody() {
             />
             <View style={styles.cardGap} />
             <Text style={[styles.fieldLabel, { color: colors.text }]}>
-              Subagent Default Reasoning
+              Subagent Default
             </Text>
-            <View style={styles.smallGap} />
-            <Helper colors={colors}>
-              Default reasoning effort inherited by background subagents unless
-              overridden at spawn time.
-            </Helper>
             <View style={styles.smallGap} />
             <SegmentedControl
               label="Subagent Default Reasoning"
@@ -757,8 +899,6 @@ function AgentsBody() {
               }}
               colors={colors}
             />
-            <View style={styles.smallGap} />
-            <Helper colors={colors}>Fastest turns · Balanced · Deep reasoning</Helper>
           </>
         ) : null}
         {saved ? (
@@ -775,7 +915,7 @@ function AgentsBody() {
 
       <HarkCard>
         <CardHeading colors={colors}>Agent Loops &amp; TTLs</CardHeading>
-        <View style={styles.cardGap} />
+        <View style={styles.smallGap} />
         <Blurb colors={colors}>
           Applies to new primary runs, child subagents, and background worker jobs.
         </Blurb>
@@ -800,21 +940,21 @@ function AgentsBody() {
               colors={colors}
             />
             <View style={styles.smallGap} />
-            <Text style={[styles.fieldLabel, { color: colors.text }]}>Background Task TTL</Text>
+            <Text style={[styles.fieldLabel, { color: colors.text }]}>Background Task TTL (sec)</Text>
             <View style={styles.smallGap} />
             <SettingsTextInput
               value={num('background_task_ttl_seconds')}
               onChangeText={(t) => setNum('background_task_ttl_seconds', t)}
-              placeholder="30–86400 sec"
+              placeholder="30–86400"
               colors={colors}
             />
             <View style={styles.smallGap} />
-            <Text style={[styles.fieldLabel, { color: colors.text }]}>Subagent TTL</Text>
+            <Text style={[styles.fieldLabel, { color: colors.text }]}>Subagent TTL (sec)</Text>
             <View style={styles.smallGap} />
             <SettingsTextInput
               value={num('subagent_ttl_seconds')}
               onChangeText={(t) => setNum('subagent_ttl_seconds', t)}
-              placeholder="30–86400 sec"
+              placeholder="30–86400"
               colors={colors}
             />
             <View style={styles.cardGap} />
@@ -846,39 +986,32 @@ function AgentsBody() {
       <HarkCard>
         <CardHeading colors={colors}>Proactive Recommender &amp; Escalation</CardHeading>
         <View style={styles.cardGap} />
-        <Blurb colors={colors}>
-          Configure daily evidence-based task suggestions and how stalled
-          approvals escalate.
-        </Blurb>
-        <View style={styles.cardGap} />
         {live ? (
           <>
             <View style={styles.toggleRow}>
-              <Text style={[styles.toggleLabel, { color: colors.text }]}>
-                Daily Proactive Task Recommender
-              </Text>
+              <View style={styles.docText}>
+                <Text style={[styles.toggleLabel, { color: colors.text }]}>
+                  Daily Task Recommender
+                </Text>
+                <Helper colors={colors}>
+                  Surfaces opt-in task suggestions from USER.md and MEMORY.md.
+                </Helper>
+              </View>
               <ToggleSwitch
-                label="Daily Proactive Task Recommender"
+                label="Daily Task Recommender"
                 value={recommenderOn}
                 onValueChange={(next) =>
-                  savePatch({ recommender_enabled: next }, next ? 'Recommender on.' : 'Recommender off.')
+                  savePatch(
+                    { recommender_enabled: next },
+                    next ? 'Recommender enabled.' : 'Recommender disabled.',
+                  )
                 }
                 colors={colors}
                 theme={theme}
               />
             </View>
-            <View style={styles.smallGap} />
-            <Helper colors={colors}>
-              Surfaces opt-in task suggestions from USER.md, MEMORY.md, and
-              unresolved errata (never auto-creates tasks).
-            </Helper>
             <View style={styles.cardGap} />
             <Text style={[styles.fieldLabel, { color: colors.text }]}>Recommender Effort</Text>
-            <View style={styles.smallGap} />
-            <Helper colors={colors}>
-              Uses Fast LLM by default; override model in environment with
-              RECOMMENDER_LLM_MODEL.
-            </Helper>
             <View style={styles.smallGap} />
             <SegmentedControl
               label="Recommender Effort"
@@ -893,11 +1026,6 @@ function AgentsBody() {
             <Text style={[styles.fieldLabel, { color: colors.text }]}>
               Blocker Escalation Delivery
             </Text>
-            <View style={styles.smallGap} />
-            <Helper colors={colors}>
-              Dry-run logs stalled approvals and ask_user prompts to audit_log;
-              Live also dispatches ntfy push alerts.
-            </Helper>
             <View style={styles.smallGap} />
             <SegmentedControl
               label="Blocker Escalation Delivery"
@@ -914,214 +1042,334 @@ function AgentsBody() {
           </>
         ) : null}
       </HarkCard>
-
-      <HarkCard>
-        <CardHeading colors={colors}>Background Tasks Monitor</CardHeading>
-        <View style={styles.cardGap} />
-        <Blurb colors={colors}>Live worker queue snapshots · auto-refreshes every 5s</Blurb>
-        <View style={styles.cardGap} />
-        {/* TODO(api): no contract endpoint exposes the worker queue snapshots. */}
-        <Text style={[styles.todoKicker, { color: colors['text-muted'] }]}>TODO(api)</Text>
-        <View style={styles.smallGap} />
-        <Helper colors={colors}>No background tasks match this filter.</Helper>
-      </HarkCard>
     </View>
   );
 }
 
 /* ------------------------------ Memory & Identity ------------------------------ */
 
-const DOC_CARDS = [
+type DocKey = 'soul' | 'user' | 'memory';
+
+const DOC_CARDS: readonly {
+  key: DocKey;
+  title: string;
+  desc: string;
+}[] = [
   {
     key: 'soul',
     title: 'SOUL.md',
-    path: '~/.vigil/SOUL.md',
-    blurb: 'SOUL.md — Persona, tone, and principles',
-    desc: 'Agent persona, tone, and principles.',
+    desc: 'Agent persona, voice, and core principles.',
   },
   {
     key: 'user',
     title: 'USER.md',
-    path: '~/.vigil/memories/USER.md',
-    blurb: 'USER.md — Profile facts and preferences',
-    desc: 'Your profile and preferences.',
+    desc: 'Your profile, preferences, and working style.',
   },
   {
     key: 'memory',
     title: 'MEMORY.md',
-    path: '~/.vigil/memories/MEMORY.md',
-    blurb: 'MEMORY.md — Durable notes and conventions',
-    desc: 'Durable notes and environment facts.',
+    desc: 'Durable notes and long-term environment facts.',
   },
 ] as const;
 
-function DocEditor({
-  colors,
-  docKey,
+function DocEditorModal({
+  visible,
   title,
-  path,
-  desc,
-  body,
-  usage,
+  initialValue,
+  limit,
+  canReset,
+  saving,
+  colors,
+  onClose,
   onSave,
   onReset,
 }: {
-  colors: ThemeTokens;
-  docKey: 'soul' | 'user' | 'memory';
+  visible: boolean;
   title: string;
-  path: string;
-  desc: string;
-  body: string;
-  usage: { current: number; limit: number };
-  onSave: (docKey: 'soul' | 'user' | 'memory', text: string) => void;
+  initialValue: string;
+  limit: number;
+  canReset: boolean;
+  saving: boolean;
+  colors: ThemeTokens;
+  onClose: () => void;
+  onSave: (text: string) => void;
   onReset?: () => void;
 }) {
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(body);
-  const [busy, setBusy] = useState(false);
-  const [syncedBody, setSyncedBody] = useState(body);
-  if (syncedBody !== body && !editing) {
-    // Render-phase adjustment: pick up freshly loaded content while closed.
-    setSyncedBody(body);
-    setDraft(body);
-  }
+  const insets = useSafeAreaInsets();
+  const [draft, setDraft] = useState(initialValue);
+
+  const overLimit = limit > 0 && draft.length > limit;
+
   return (
-    <View>
-      <View style={styles.subheadRow}>
-        <View style={styles.docText}>
-          <Text style={[styles.subheadLabel, { color: colors.text }]}>{title}</Text>
-          <Text style={[styles.helper, { color: colors['text-muted'] }]}>{path}</Text>
-        </View>
-        <GhostButton
-          title={editing ? 'Close' : 'Tap to edit'}
-          onPress={() => setEditing((v) => !v)}
-          colors={colors}
-        />
-      </View>
-      <Helper colors={colors}>{desc}</Helper>
-      <View style={styles.smallGap} />
-      <Helper colors={colors}>
-        {usage.current} / {usage.limit} chars
-      </Helper>
-      {editing ? (
-        <>
-          <View style={styles.smallGap} />
-          <TextInput
-            value={draft}
-            onChangeText={setDraft}
-            multiline
-            numberOfLines={8}
-            autoCapitalize="none"
-            autoCorrect={false}
-            style={[
-              styles.editorInput,
-              { borderColor: colors.border, backgroundColor: colors['panel-inset-strong'], color: colors.text },
-            ]}
-          />
-          <View style={styles.smallGap} />
-          <View style={styles.buttonRow}>
-            {onReset ? (
-              <GhostButton
-                title="Reset"
-                onPress={() => {
-                  setBusy(true);
-                  onReset();
-                  setBusy(false);
-                  setEditing(false);
-                }}
-                colors={colors}
-              />
-            ) : null}
-            <PrimaryButton
-              title={busy ? 'Saving...' : 'Save'}
-              onPress={() => {
-                setBusy(true);
-                onSave(docKey, draft);
-                setBusy(false);
-                setEditing(false);
-              }}
-              colors={colors}
-              disabled={busy}
-            />
+    <Modal
+      visible={visible}
+      animationType="slide"
+      presentationStyle={Platform.OS === 'ios' ? 'pageSheet' : 'fullScreen'}
+      onRequestClose={onClose}
+    >
+      <KeyboardAvoidingView
+        style={[styles.modalRoot, { backgroundColor: colors['surface-solid'] }]}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      >
+        <View
+          style={[
+            styles.modalHeader,
+            {
+              borderBottomColor: colors.border,
+              paddingTop: Platform.OS === 'ios' ? 16 : Math.max(16, insets.top + 8),
+            },
+          ]}
+        >
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Close editor"
+            onPress={onClose}
+            style={({ pressed }) => [styles.modalAction, pressed ? { opacity: 0.6 } : null]}
+          >
+            <X size={20} strokeWidth={1.9} color={colors.text} />
+          </Pressable>
+          <View style={styles.modalTitleWrap}>
+            <Text style={[styles.modalTitle, { color: colors.text }]}>{title}</Text>
+            <Text
+              style={[
+                styles.modalSub,
+                { color: overLimit ? colors['signal-vermilion'] : colors['text-muted'] },
+              ]}
+            >
+              {draft.length.toLocaleString()} / {limit.toLocaleString()} chars
+            </Text>
           </View>
-        </>
-      ) : null}
-    </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Save ${title}`}
+            disabled={saving || overLimit}
+            onPress={() => onSave(draft)}
+            style={({ pressed }) => [
+              styles.modalSavePill,
+              {
+                backgroundColor: colors['chrome-active-bg'],
+                opacity: saving || overLimit ? 0.45 : pressed ? 0.8 : 1,
+              },
+            ]}
+          >
+            <Text style={[styles.modalSaveText, { color: colors['chrome-active-ink'] }]}>
+              {saving ? 'Saving...' : 'Save'}
+            </Text>
+          </Pressable>
+        </View>
+
+        <TextInput
+          value={draft}
+          onChangeText={setDraft}
+          multiline
+          autoCapitalize="none"
+          autoCorrect={false}
+          textAlignVertical="top"
+          placeholder={`Write ${title} contents...`}
+          placeholderTextColor={colors['text-muted']}
+          style={[
+            styles.modalTextArea,
+            {
+              color: colors.text,
+              paddingBottom: Math.max(24, insets.bottom + 16),
+            },
+          ]}
+        />
+
+        {canReset && onReset ? (
+          <View
+            style={[
+              styles.modalFooter,
+              {
+                borderTopColor: colors.border,
+                paddingBottom: Math.max(16, insets.bottom + 10),
+              },
+            ]}
+          >
+            <GhostButton title="Reset to default SOUL.md" onPress={onReset} colors={colors} />
+          </View>
+        ) : null}
+      </KeyboardAvoidingView>
+    </Modal>
   );
 }
 
 function MemoryBody() {
   const { colors } = useEffectiveTheme();
-  const personalization = useLive(fetchPersonalization);
-  const chunks = useLive(fetchChunkTotal);
+  const personalization = useLive(fetchPersonalization, 'personalization');
+  const chunks = useLive(fetchChunkTotal, 'chunks');
+  const [activeDoc, setActiveDoc] = useState<DocKey | null>(null);
+  const [savingDoc, setSavingDoc] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savedDoc, setSavedDoc] = useState<string | null>(null);
+
+  // Semantic search state
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searching, setSearching] = useState(false);
+  const [searchResults, setSearchResults] = useState<MemorySearchResultItem[] | null>(null);
+  const [searchError, setSearchError] = useState<string | null>(null);
+
   const data: LivePersonalization | null = personalization.data;
 
-  const saveDoc = (docKey: 'soul' | 'user' | 'memory', text: string) => {
+  const handleSearchChange = (next: string) => {
+    setSearchQuery(next);
+    if (next.trim().length < 2) {
+      setSearchResults(null);
+      setSearchError(null);
+      setSearching(false);
+    }
+  };
+
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (q.length < 2) return;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      setSearching(true);
+      setSearchError(null);
+      searchMemory(q, 5)
+        .then((res) => {
+          if (cancelled) return;
+          setSearchResults(res.results ?? []);
+        })
+        .catch((err: unknown) => {
+          if (cancelled) return;
+          const msg = mutationErrorMessage(err);
+          if (msg) setSearchError(msg);
+        })
+        .finally(() => {
+          if (!cancelled) setSearching(false);
+        });
+    }, 320);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [searchQuery]);
+
+  const saveDoc = (docKey: DocKey, text: string) => {
     setError(null);
     setSavedDoc(null);
+    setSavingDoc(true);
     const patch =
-      docKey === 'soul' ? { soul_md: text } : docKey === 'user' ? { user_md: text } : { memory_md: text };
+      docKey === 'soul'
+        ? { soul_md: text }
+        : docKey === 'user'
+          ? { user_md: text }
+          : { memory_md: text };
     updatePersonalization(patch)
       .then(() => {
-        setSavedDoc('Done');
+        setSavedDoc(`Saved ${docKey.toUpperCase()}.md`);
+        setActiveDoc(null);
         personalization.reload();
       })
       .catch((err: unknown) => {
         const message = mutationErrorMessage(err);
         if (message) setError(message);
-      });
+      })
+      .finally(() => setSavingDoc(false));
   };
 
   const resetSoul = () => {
     setError(null);
+    setSavingDoc(true);
     updatePersonalization({ reset_soul: true })
       .then(() => {
-        setSavedDoc('Done');
+        setSavedDoc('Reset SOUL.md to default.');
+        setActiveDoc(null);
         personalization.reload();
       })
       .catch((err: unknown) => {
         const message = mutationErrorMessage(err);
         if (message) setError(message);
-      });
+      })
+      .finally(() => setSavingDoc(false));
   };
+
+  const activeDocMeta = DOC_CARDS.find((d) => d.key === activeDoc) ?? null;
+  const activeDocBody =
+    !data || !activeDoc
+      ? ''
+      : activeDoc === 'soul'
+        ? data.soul_md
+        : activeDoc === 'user'
+          ? data.user_md
+          : data.memory_md;
+  const activeDocLimit =
+    !data || !activeDoc
+      ? 4000
+      : activeDoc === 'soul'
+        ? data.soul_usage.limit
+        : activeDoc === 'user'
+          ? data.user_usage.limit
+          : data.memory_usage.limit;
 
   return (
     <View style={styles.sectionStack}>
       <HarkCard>
-        <Text style={[styles.todoKicker, { color: colors['text-muted'] }]}>
-          Curated Markdown
-        </Text>
+        <CardHeading colors={colors}>Identity &amp; Memory</CardHeading>
         <View style={styles.smallGap} />
+        <Blurb colors={colors}>Tap any document to view and edit in full screen.</Blurb>
+        <View style={styles.cardGap} />
         {personalization.status === 'loading' ? (
-          <Helper colors={colors}>Loading...</Helper>
+          <View style={styles.loadingRow}>
+            <ActivityIndicator size="small" color={colors['text-muted']} />
+            <Helper colors={colors}>Loading documents...</Helper>
+          </View>
         ) : personalization.status === 'error' ? (
           <ErrorText colors={colors} message={personalization.error ?? 'Request failed.'} />
         ) : data ? (
-          <>
-            {DOC_CARDS.map((doc) => (
-              <DocEditor
-                key={doc.key}
-                colors={colors}
-                docKey={doc.key}
-                title={doc.title}
-                path={doc.path}
-                desc={doc.blurb}
-                body={doc.key === 'soul' ? data.soul_md : doc.key === 'user' ? data.user_md : data.memory_md}
-                usage={
-                  doc.key === 'soul' ? data.soul_usage : doc.key === 'user' ? data.user_usage : data.memory_usage
-                }
-                onSave={saveDoc}
-                onReset={doc.key === 'soul' ? resetSoul : undefined}
-              />
-            ))}
-            {savedDoc ? (
-              <View style={styles.smallGap}>
-                <SavedText colors={colors} message={savedDoc} />
-              </View>
-            ) : null}
-          </>
+          <View style={styles.docList}>
+            {DOC_CARDS.map((doc, idx) => {
+              const usage =
+                doc.key === 'soul'
+                  ? data.soul_usage
+                  : doc.key === 'user'
+                    ? data.user_usage
+                    : data.memory_usage;
+              const pct = Math.min(100, Math.round((usage.current / Math.max(1, usage.limit)) * 100));
+              return (
+                <Pressable
+                  key={doc.key}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Edit ${doc.title}`}
+                  onPress={() => setActiveDoc(doc.key)}
+                  style={({ pressed }) => [
+                    styles.docRow,
+                    idx > 0 ? { borderTopWidth: 1, borderTopColor: colors.border } : null,
+                    pressed ? { opacity: 0.72 } : null,
+                  ]}
+                >
+                  <View style={[styles.docIcon, { backgroundColor: colors['panel-inset-strong'] }]}>
+                    <FileText size={16} strokeWidth={1.75} color={colors.text} />
+                  </View>
+                  <View style={styles.docText}>
+                    <Text style={[styles.docTitle, { color: colors.text }]}>{doc.title}</Text>
+                    <Text style={[styles.helper, { color: colors['text-muted'] }]}>{doc.desc}</Text>
+                    <View style={styles.usageRow}>
+                      <View style={[styles.usageTrack, { backgroundColor: colors['panel-inset-strong'] }]}>
+                        <View
+                          style={[
+                            styles.usageFill,
+                            { backgroundColor: colors.text, width: `${Math.max(3, pct)}%` },
+                          ]}
+                        />
+                      </View>
+                      <Text style={[styles.usageLabel, { color: colors['text-muted'] }]}>
+                        {usage.current} / {usage.limit}
+                      </Text>
+                    </View>
+                  </View>
+                  <ChevronRight size={16} strokeWidth={1.8} color={colors['text-muted']} />
+                </Pressable>
+              );
+            })}
+          </View>
+        ) : null}
+        {savedDoc ? (
+          <View style={styles.smallGap}>
+            <SavedText colors={colors} message={savedDoc} />
+          </View>
         ) : null}
         {error ? (
           <View style={styles.smallGap}>
@@ -1131,51 +1379,112 @@ function MemoryBody() {
       </HarkCard>
 
       <HarkCard>
-        <CardHeading colors={colors}>Semantic Recall</CardHeading>
-        <View style={styles.cardGap} />
+        <CardHeading colors={colors}>Long-Term Semantic Memory</CardHeading>
+        <View style={styles.smallGap} />
         <Blurb colors={colors}>
-          Completed conversations are chunked and embedded locally with
-          pgvector. Search below to inspect top matches.
+          Search indexed conversation chunks by semantic similarity and time-decay.
         </Blurb>
         <View style={styles.cardGap} />
-        {chunks.status === 'error' ? (
-          <ErrorText colors={colors} message={chunks.error ?? 'Request failed.'} />
-        ) : (
-          <>
+        {chunks.status !== 'error' ? (
+          <View style={styles.inlineStats}>
             <ReadOnlyRow
               label="Indexed Chunks"
               value={chunks.data !== null ? `${chunks.data} chunks` : 'Loading...'}
               colors={colors}
             />
-            <ReadOnlyRow label="Time Decay" value="30d half" colors={colors} />
-          </>
+            <ReadOnlyRow label="Time Decay" value="30d half-life" colors={colors} />
+          </View>
+        ) : (
+          <ErrorText colors={colors} message={chunks.error ?? 'Request failed.'} />
+        )}
+        <View style={styles.smallGap} />
+        <View
+          style={[
+            styles.searchWrap,
+            {
+              borderColor: colors.border,
+              backgroundColor: colors['panel-inset-strong'],
+            },
+          ]}
+        >
+          <Search size={15} strokeWidth={1.8} color={colors['text-muted']} />
+          <TextInput
+            value={searchQuery}
+            onChangeText={handleSearchChange}
+            placeholder="Search semantic memory (min 2 chars)..."
+            placeholderTextColor={colors['text-muted']}
+            autoCapitalize="none"
+            autoCorrect={false}
+            style={[styles.searchInput, { color: colors.text }]}
+          />
+          {searchQuery.length > 0 ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Clear memory search"
+              onPress={() => handleSearchChange('')}
+              hitSlop={8}
+            >
+              <X size={15} strokeWidth={1.8} color={colors['text-muted']} />
+            </Pressable>
+          ) : null}
+        </View>
+        <View style={styles.smallGap} />
+        {searching ? (
+          <View style={styles.loadingRow}>
+            <ActivityIndicator size="small" color={colors['text-muted']} />
+            <Helper colors={colors}>Searching...</Helper>
+          </View>
+        ) : searchError ? (
+          <ErrorText colors={colors} message={searchError} />
+        ) : searchResults !== null ? (
+          searchResults.length === 0 ? (
+            <Helper colors={colors}>No matching memory chunks found.</Helper>
+          ) : (
+            <View style={styles.searchResults}>
+              {searchResults.map((item, idx) => (
+                <View
+                  key={item.id || String(idx)}
+                  style={[
+                    styles.memoryHit,
+                    { backgroundColor: colors['panel-inset-strong'], borderColor: colors.border },
+                  ]}
+                >
+                  <Text style={[styles.memoryHitText, { color: colors.text }]} numberOfLines={5}>
+                    {item.content}
+                  </Text>
+                  {typeof item.score === 'number' ? (
+                    <Text style={[styles.memoryHitMeta, { color: colors['text-muted'] }]}>
+                      Match {(item.score * 100).toFixed(0)}%
+                    </Text>
+                  ) : null}
+                </View>
+              ))}
+            </View>
+          )
+        ) : (
+          <Helper colors={colors}>
+            {chunks.data === 0
+              ? 'No semantic memory chunks indexed yet. Completed chats are indexed automatically.'
+              : 'Type at least 2 characters above to search indexed memory.'}
+          </Helper>
         )}
       </HarkCard>
 
-      <HarkCard>
-        <CardHeading colors={colors}>Long-Term Semantic Memory</CardHeading>
-        <View style={styles.cardGap} />
-        <Blurb colors={colors}>
-          Search indexed memory by semantic similarity and time-decay.
-        </Blurb>
-        <View style={styles.cardGap} />
-        <SettingsTextInput
-          value=""
-          onChangeText={() => {}}
-          placeholder="Search long-term semantic memory (min 2 chars)..."
+      {activeDocMeta ? (
+        <DocEditorModal
+          key={activeDocMeta.key}
+          visible={activeDoc !== null}
+          title={activeDocMeta.title}
+          initialValue={activeDocBody}
+          limit={activeDocLimit}
+          canReset={activeDoc === 'soul'}
+          saving={savingDoc}
           colors={colors}
+          onClose={() => setActiveDoc(null)}
+          onSave={(text) => saveDoc(activeDocMeta.key, text)}
+          onReset={activeDoc === 'soul' ? resetSoul : undefined}
         />
-        <View style={styles.cardGap} />
-        {/* TODO(api): GET /memory/search exists on the backend but the contract
-            screen map wires only personalization GET/PUT and chunks GET. */}
-        <Text style={[styles.todoKicker, { color: colors['text-muted'] }]}>TODO(api)</Text>
-        <View style={styles.smallGap} />
-        <Helper colors={colors}>
-          {chunks.data === 0
-            ? 'No semantic memory chunks indexed yet. Completed chat sessions are chunked automatically.'
-            : 'Type at least 2 characters above to search. Only the top 50% re-ranked matches (up to 5) are displayed.'}
-        </Helper>
-      </HarkCard>
+      ) : null}
     </View>
   );
 }
@@ -1183,24 +1492,44 @@ function MemoryBody() {
 /* ------------------------------ Connectors & MCP ------------------------------ */
 
 const DRIVER_OPTIONS = [
-  { value: 'auto', label: 'Auto (Firecrawl if key set → Local CUA/CDP → MCP)' },
-  { value: 'cdp', label: 'Local Chromium CUA / CDP (interactive local browser)' },
-  { value: 'firecrawl', label: 'Firecrawl Cloud Browser (/v2/interact)' },
-  { value: 'mcp', label: 'MCP Browser Bridge (delegates to Playwright/Puppeteer MCP)' },
-  { value: 'disabled', label: 'Disabled (turn off built-in browser_* tools)' },
+  {
+    value: 'auto',
+    title: 'Auto',
+    subtitle: 'Firecrawl if key is set, then Local Chromium, then MCP',
+  },
+  {
+    value: 'cdp',
+    title: 'Local Chromium (CDP)',
+    subtitle: 'Interactive built-in Chromium browser driver',
+  },
+  {
+    value: 'firecrawl',
+    title: 'Firecrawl Cloud',
+    subtitle: 'Cloud browser via FIRECRAWL_API_KEY',
+  },
+  {
+    value: 'mcp',
+    title: 'MCP Browser Bridge',
+    subtitle: 'Delegates browser tools to connected MCP servers',
+  },
+  {
+    value: 'disabled',
+    title: 'Disabled',
+    subtitle: 'Turn off built-in browser tools',
+  },
 ] as const;
 
 const DRIVER_TOGGLES = [
-  { key: 'cdp', label: 'Local CUA / CDP — Built-in Chromium interactive driver' },
-  { key: 'firecrawl', label: 'Firecrawl Browser — Cloud CUA via FIRECRAWL_API_KEY' },
-  { key: 'mcp', label: 'MCP Browser Bridge — Route browser_* to connected MCP' },
+  { key: 'cdp', title: 'Local Chromium (CDP)', subtitle: 'Built-in interactive browser' },
+  { key: 'firecrawl', title: 'Firecrawl Cloud', subtitle: 'Cloud CUA via FIRECRAWL_API_KEY' },
+  { key: 'mcp', title: 'MCP Browser Bridge', subtitle: 'Route browser tools to MCP' },
 ] as const;
 
 function ConnectorsBody() {
   const { colors, theme } = useEffectiveTheme();
-  const accounts = useLive(fetchConnectorAccounts);
-  const servers = useLive(fetchMcpServers);
-  const settings = useLive(fetchSettings);
+  const accounts = useLive(fetchConnectorAccounts, 'accounts');
+  const servers = useLive(fetchMcpServers, 'mcp');
+  const settings = useLive(fetchSettings, 'settings');
   const [syncing, setSyncing] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [driverSaved, setDriverSaved] = useState<string | null>(null);
@@ -1236,8 +1565,8 @@ function ConnectorsBody() {
   return (
     <View style={styles.sectionStack}>
       <HarkCard>
-        <CardHeading colors={colors}>Connectors</CardHeading>
-        <View style={styles.cardGap} />
+        <CardHeading colors={colors}>Linked Accounts</CardHeading>
+        <View style={styles.smallGap} />
         <Blurb colors={colors}>Linked accounts feed Vigil the signals it watches over.</Blurb>
         <View style={styles.cardGap} />
         {accounts.status === 'loading' ? (
@@ -1247,8 +1576,14 @@ function ConnectorsBody() {
         ) : (accounts.data ?? []).length === 0 ? (
           <Helper colors={colors}>No connectors linked yet.</Helper>
         ) : (
-          (accounts.data ?? []).map((account) => (
-            <View key={account.id} style={styles.subheadRow}>
+          (accounts.data ?? []).map((account, idx) => (
+            <View
+              key={account.id}
+              style={[
+                styles.spacedRow,
+                idx > 0 ? { borderTopWidth: 1, borderTopColor: colors.border } : null,
+              ]}
+            >
               <View style={styles.docText}>
                 <Text style={[styles.subheadLabel, { color: colors.text }]}>
                   {account.account_label || account.connector_id}
@@ -1258,7 +1593,7 @@ function ConnectorsBody() {
                 </Text>
               </View>
               <GhostButton
-                title={syncing === account.id ? 'Connecting...' : 'Refresh'}
+                title={syncing === account.id ? 'Syncing...' : 'Sync'}
                 onPress={() => sync(account.id)}
                 colors={colors}
               />
@@ -1272,51 +1607,45 @@ function ConnectorsBody() {
         ) : null}
       </HarkCard>
 
-      <TodoCard
-        colors={colors}
-        heads={['1-Click MCP Preset Gallery', 'Custom MCP Server Studio']}
-      />
-
       <HarkCard>
-        <Text style={[styles.todoKicker, { color: colors['text-muted'] }]}>
-          Connected MCP Servers ({servers.data?.length ?? 0})
-        </Text>
-        <View style={styles.smallGap} />
+        <View style={styles.headerActionRow}>
+          <CardHeading colors={colors}>
+            {`MCP Servers (${servers.data?.length ?? 0})`}
+          </CardHeading>
+          <GhostButton title="Refresh" onPress={() => servers.reload()} colors={colors} />
+        </View>
+        <View style={styles.cardGap} />
         {servers.status === 'loading' ? (
-          <Helper colors={colors}>Loading discovered tools...</Helper>
+          <Helper colors={colors}>Loading MCP servers...</Helper>
         ) : servers.status === 'error' ? (
           <ErrorText colors={colors} message={servers.error ?? 'Request failed.'} />
         ) : (servers.data ?? []).length === 0 ? (
-          <Helper colors={colors}>
-            No tools discovered yet. Click refresh to re-run discovery.
-          </Helper>
+          <Helper colors={colors}>No MCP servers connected yet.</Helper>
         ) : (
-          (servers.data ?? []).map((server) => (
-            <View key={server.name} style={styles.subheadRow}>
+          (servers.data ?? []).map((server, idx) => (
+            <View
+              key={server.name}
+              style={[
+                styles.spacedRow,
+                idx > 0 ? { borderTopWidth: 1, borderTopColor: colors.border } : null,
+              ]}
+            >
               <View style={styles.docText}>
-                <Text style={[styles.subheadLabel, { color: colors.text }]}>
-                  {server.name}
-                </Text>
+                <Text style={[styles.subheadLabel, { color: colors.text }]}>{server.name}</Text>
                 <Text style={[styles.helper, { color: colors['text-muted'] }]}>
-                  {server.transport ?? 'stdio'} · {server.enabled ? 'Enabled' : 'Discovered'}
+                  {server.transport ?? 'stdio'} · {server.enabled ? 'Enabled' : 'Disabled'}
                 </Text>
               </View>
-              <GhostButton title="Refresh tools" onPress={() => servers.reload()} colors={colors} />
             </View>
           ))
         )}
-        {/* TODO(api): per-tool Auto (Local) / Approve (External) pills and
-            refresh/discovery POSTs are outside the contract screen map. */}
       </HarkCard>
 
-      <TodoCard colors={colors} heads={['Service Connectors']} />
-
       <HarkCard>
-        <CardHeading colors={colors}>Default Browser &amp; CUA Driver</CardHeading>
-        <View style={styles.cardGap} />
+        <CardHeading colors={colors}>Default Browser Driver</CardHeading>
+        <View style={styles.smallGap} />
         <Blurb colors={colors}>
-          Choose which browser backend the agent uses by default for built-in
-          browser_* tools, and enable or disable individual drivers.
+          Choose the primary browser backend used for built-in web automation tools.
         </Blurb>
         <View style={styles.cardGap} />
         {settings.status === 'loading' ? <Helper colors={colors}>Loading...</Helper> : null}
@@ -1324,63 +1653,113 @@ function ConnectorsBody() {
           <ErrorText colors={colors} message={settings.error ?? 'Request failed.'} />
         ) : null}
         {settings.data ? (
-          <>
-            <Text style={[styles.fieldLabel, { color: colors.text }]}>
-              Default browser driver
-            </Text>
-            <View style={styles.smallGap} />
-            {DRIVER_OPTIONS.map((option) => (
-              <View key={option.value} style={styles.toggleRow}>
-                <Text style={[styles.toggleLabel, { color: colors.text }]}>
-                  {option.label}
-                </Text>
+          <View style={styles.radioList}>
+            {DRIVER_OPTIONS.map((option) => {
+              const selected = settings.data?.default_browser_driver === option.value;
+              return (
+                <Pressable
+                  key={option.value}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected }}
+                  onPress={() => {
+                    if (!selected) {
+                      saveDriver(
+                        { default_browser_driver: option.value },
+                        `Default driver set to ${option.title}.`,
+                      );
+                    }
+                  }}
+                  style={({ pressed }) => [
+                    styles.radioCard,
+                    {
+                      backgroundColor: selected
+                        ? colors['panel-inset-strong']
+                        : 'transparent',
+                      borderColor: selected ? colors['border-strong'] : colors.border,
+                    },
+                    pressed ? { opacity: 0.78 } : null,
+                  ]}
+                >
+                  <View style={styles.docText}>
+                    <Text style={[styles.radioTitle, { color: colors.text }]}>
+                      {option.title}
+                    </Text>
+                    <Text style={[styles.helper, { color: colors['text-muted'] }]}>
+                      {option.subtitle}
+                    </Text>
+                  </View>
+                  <View
+                    style={[
+                      styles.radioOuter,
+                      {
+                        borderColor: selected
+                          ? colors['chrome-active-bg']
+                          : colors['border-strong'],
+                      },
+                    ]}
+                  >
+                    {selected ? (
+                      <View
+                        style={[
+                          styles.radioInner,
+                          { backgroundColor: colors['chrome-active-bg'] },
+                        ]}
+                      />
+                    ) : null}
+                  </View>
+                </Pressable>
+              );
+            })}
+          </View>
+        ) : null}
+      </HarkCard>
+
+      {settings.data ? (
+        <HarkCard>
+          <CardHeading colors={colors}>Enabled Drivers</CardHeading>
+          <View style={styles.smallGap} />
+          <Blurb colors={colors}>Toggle individual browser drivers on or off.</Blurb>
+          <View style={styles.cardGap} />
+          {DRIVER_TOGGLES.map((toggle, idx) => {
+            const on = !disabled.includes(toggle.key);
+            return (
+              <View
+                key={toggle.key}
+                style={[
+                  styles.spacedRow,
+                  idx > 0 ? { borderTopWidth: 1, borderTopColor: colors.border } : null,
+                ]}
+              >
+                <View style={styles.docText}>
+                  <Text style={[styles.subheadLabel, { color: colors.text }]}>
+                    {toggle.title}
+                  </Text>
+                  <Text style={[styles.helper, { color: colors['text-muted'] }]}>
+                    {toggle.subtitle}
+                  </Text>
+                </View>
                 <ToggleSwitch
-                  label={option.label}
-                  value={settings.data?.default_browser_driver === option.value}
+                  label={toggle.title}
+                  value={on}
                   onValueChange={(next) => {
-                    if (next)
-                      saveDriver({ default_browser_driver: option.value }, 'Default driver saved.');
+                    const nextDisabled = next
+                      ? disabled.filter((d) => d !== toggle.key)
+                      : [...disabled, toggle.key];
+                    saveDriver({ disabled_browser_drivers: nextDisabled }, 'Driver list saved.');
                   }}
                   colors={colors}
                   theme={theme}
                 />
               </View>
-            ))}
-            <View style={styles.cardGap} />
-            <Text style={[styles.fieldLabel, { color: colors.text }]}>
-              Enabled browser drivers
-            </Text>
-            <View style={styles.smallGap} />
-            {DRIVER_TOGGLES.map((toggle) => {
-              const on = !disabled.includes(toggle.key);
-              return (
-                <View key={toggle.key} style={styles.toggleRow}>
-                  <Text style={[styles.toggleLabel, { color: colors.text }]}>
-                    {toggle.label}
-                  </Text>
-                  <ToggleSwitch
-                    label={toggle.label}
-                    value={on}
-                    onValueChange={(next) => {
-                      const nextDisabled = next
-                        ? disabled.filter((d) => d !== toggle.key)
-                        : [...disabled, toggle.key];
-                      saveDriver({ disabled_browser_drivers: nextDisabled }, 'Driver list saved.');
-                    }}
-                    colors={colors}
-                    theme={theme}
-                  />
-                </View>
-              );
-            })}
-            {driverSaved ? (
-              <View style={styles.smallGap}>
-                <SavedText colors={colors} message={driverSaved} />
-              </View>
-            ) : null}
-          </>
-        ) : null}
-      </HarkCard>
+            );
+          })}
+          {driverSaved ? (
+            <View style={styles.smallGap}>
+              <SavedText colors={colors} message={driverSaved} />
+            </View>
+          ) : null}
+        </HarkCard>
+      ) : null}
     </View>
   );
 }
@@ -1389,11 +1768,12 @@ function ConnectorsBody() {
 
 function SkillsBody() {
   const { colors, theme } = useEffectiveTheme();
-  const skills = useLive(fetchSkills);
+  const skills = useLive(fetchSkills, 'skills');
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('All');
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [showInstaller, setShowInstaller] = useState(false);
   const [repoUrl, setRepoUrl] = useState('');
   const [commit, setCommit] = useState('');
   const [installing, setInstalling] = useState(false);
@@ -1433,6 +1813,7 @@ function SkillsBody() {
       .then(() => {
         setRepoUrl('');
         setCommit('');
+        setShowInstaller(false);
         skills.reload();
       })
       .catch((err: unknown) => {
@@ -1444,53 +1825,103 @@ function SkillsBody() {
 
   return (
     <View style={styles.sectionStack}>
+      {/* Collapsible Git installer */}
       <HarkCard>
-        <View style={styles.toggleRow}>
-          <Text style={[styles.toggleLabel, { color: colors.text }]}>Install from Git</Text>
-          <GhostButton title="Cancel" onPress={() => { setRepoUrl(''); setCommit(''); }} colors={colors} />
+        <View style={styles.headerActionRow}>
+          <View style={styles.docText}>
+            <CardHeading colors={colors}>
+              {skills.data ? `${enabled} of ${list.length} enabled` : 'Installed Skills'}
+            </CardHeading>
+            <Helper colors={colors}>
+              Disabled skills are hidden from Vigil during runs.
+            </Helper>
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={showInstaller ? 'Close installer' : 'Install from Git'}
+            onPress={() => setShowInstaller((v) => !v)}
+            style={({ pressed }) => [
+              styles.iconPill,
+              { borderColor: colors.border, backgroundColor: colors['panel-inset-strong'] },
+              pressed ? { opacity: 0.72 } : null,
+            ]}
+          >
+            {showInstaller ? (
+              <X size={14} strokeWidth={1.8} color={colors.text} />
+            ) : (
+              <Plus size={14} strokeWidth={1.8} color={colors.text} />
+            )}
+            <Text style={[styles.iconPillText, { color: colors.text }]}>
+              {showInstaller ? 'Close' : 'Install'}
+            </Text>
+          </Pressable>
         </View>
-        <View style={styles.smallGap} />
-        <Text style={[styles.fieldLabel, { color: colors.text }]}>Repository URL</Text>
-        <View style={styles.smallGap} />
-        <SettingsTextInput
-          value={repoUrl}
-          onChangeText={setRepoUrl}
-          placeholder="https://github.com/owner/skill-repo.git"
-          colors={colors}
-        />
-        <View style={styles.smallGap} />
-        <Text style={[styles.fieldLabel, { color: colors.text }]}>Pinned Commit SHA</Text>
-        <View style={styles.smallGap} />
-        <SettingsTextInput
-          value={commit}
-          onChangeText={setCommit}
-          placeholder="40-character commit SHA"
-          colors={colors}
-          mono
-        />
-        <View style={styles.smallGap} />
-        <PrimaryButton
-          title={installing ? 'Installing...' : 'Install skill'}
-          onPress={install}
-          colors={colors}
-          disabled={installing}
-        />
-      </HarkCard>
 
-      <HarkCard>
-        <Blurb colors={colors}>
-          {skills.data
-            ? `${enabled} of ${list.length} skills enabled. Disabled skills are hidden from the agent and blocked from loading.`
-            : 'Configure which bundled and installed skills Vigil can load during runs.'}
-        </Blurb>
+        {showInstaller ? (
+          <View style={[styles.installerBox, { borderTopColor: colors.border }]}>
+            <Text style={[styles.fieldLabel, { color: colors.text }]}>Repository URL</Text>
+            <View style={styles.smallGap} />
+            <SettingsTextInput
+              value={repoUrl}
+              onChangeText={setRepoUrl}
+              placeholder="https://github.com/owner/skill-repo.git"
+              colors={colors}
+            />
+            <View style={styles.smallGap} />
+            <Text style={[styles.fieldLabel, { color: colors.text }]}>Pinned Commit SHA</Text>
+            <View style={styles.smallGap} />
+            <SettingsTextInput
+              value={commit}
+              onChangeText={setCommit}
+              placeholder="40-character commit SHA"
+              colors={colors}
+              mono
+            />
+            <View style={styles.cardGap} />
+            <PrimaryButton
+              title={installing ? 'Installing...' : 'Install skill'}
+              onPress={install}
+              colors={colors}
+              disabled={installing}
+            />
+          </View>
+        ) : null}
+
         <View style={styles.cardGap} />
-        <SettingsTextInput
-          value={query}
-          onChangeText={setQuery}
-          placeholder="Search skills..."
-          colors={colors}
-        />
+
+        <View
+          style={[
+            styles.searchWrap,
+            {
+              borderColor: colors.border,
+              backgroundColor: colors['panel-inset-strong'],
+            },
+          ]}
+        >
+          <Search size={15} strokeWidth={1.8} color={colors['text-muted']} />
+          <TextInput
+            value={query}
+            onChangeText={setQuery}
+            placeholder="Search skills..."
+            placeholderTextColor={colors['text-muted']}
+            autoCapitalize="none"
+            autoCorrect={false}
+            style={[styles.searchInput, { color: colors.text }]}
+          />
+          {query.length > 0 ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Clear skill search"
+              onPress={() => setQuery('')}
+              hitSlop={8}
+            >
+              <X size={15} strokeWidth={1.8} color={colors['text-muted']} />
+            </Pressable>
+          ) : null}
+        </View>
+
         <View style={styles.smallGap} />
+
         <SegmentedControl
           label="Skill filter"
           options={['All', 'Enabled', 'Disabled']}
@@ -1498,40 +1929,88 @@ function SkillsBody() {
           onChange={setFilter}
           colors={colors}
         />
-        <View style={styles.cardGap} />
-        {skills.status === 'loading' ? (
-          <Helper colors={colors}>Loading skills...</Helper>
-        ) : skills.status === 'error' ? (
-          <ErrorText colors={colors} message={skills.error ?? 'Request failed.'} />
-        ) : visible.length === 0 ? (
-          <Helper colors={colors}>No matching skills found.</Helper>
-        ) : (
-          visible.map((skill) => (
-            <View key={skill.id} style={styles.toggleRow}>
-              <View style={styles.docText}>
-                <Text style={[styles.subheadLabel, { color: colors.text }]}>{skill.name}</Text>
-                <Text style={[styles.helper, { color: colors['text-muted'] }]}>
-                  v{skill.version}
-                  {skill.source === 'builtin' ? ' · Built-in' : ''}
-                  {busy === skill.id ? ' · Saving...' : ''}
-                </Text>
-              </View>
-              <ToggleSwitch
-                label={skill.name}
-                value={skill.enabled}
-                onValueChange={(next) => toggle(skill.id, next)}
-                colors={colors}
-                theme={theme}
-              />
-            </View>
-          ))
-        )}
+
         {error ? (
           <View style={styles.smallGap}>
             <ErrorText colors={colors} message={error} />
           </View>
         ) : null}
       </HarkCard>
+
+      {skills.status === 'loading' ? (
+        <HarkCard>
+          <View style={styles.loadingRow}>
+            <ActivityIndicator size="small" color={colors['text-muted']} />
+            <Helper colors={colors}>Loading skills...</Helper>
+          </View>
+        </HarkCard>
+      ) : skills.status === 'error' ? (
+        <HarkCard>
+          <ErrorText colors={colors} message={skills.error ?? 'Request failed.'} />
+        </HarkCard>
+      ) : visible.length === 0 ? (
+        <HarkCard>
+          <Helper colors={colors}>No matching skills found.</Helper>
+        </HarkCard>
+      ) : (
+        <View style={styles.skillCards}>
+          {visible.map((skill) => (
+            <HarkCard key={skill.id} style={styles.skillCard}>
+              <View style={styles.skillTopRow}>
+                <View style={styles.docText}>
+                  <View style={styles.modelTitleRow}>
+                    <Text style={[styles.skillName, { color: colors.text }]}>
+                      {skill.name}
+                    </Text>
+                    <View
+                      style={[
+                        styles.miniBadge,
+                        { backgroundColor: colors['panel-inset-strong'] },
+                      ]}
+                    >
+                      <Text style={[styles.miniBadgeText, { color: colors['text-muted'] }]}>
+                        v{skill.version}
+                      </Text>
+                    </View>
+                    {skill.source === 'builtin' ? (
+                      <View
+                        style={[
+                          styles.miniBadge,
+                          { backgroundColor: colors['panel-inset-strong'] },
+                        ]}
+                      >
+                        <Text style={[styles.miniBadgeText, { color: colors['text-muted'] }]}>
+                          Built-in
+                        </Text>
+                      </View>
+                    ) : null}
+                  </View>
+                  {skill.description ? (
+                    <Text
+                      numberOfLines={3}
+                      style={[styles.skillDesc, { color: colors['text-secondary'] }]}
+                    >
+                      {skill.description}
+                    </Text>
+                  ) : null}
+                  {busy === skill.id ? (
+                    <Text style={[styles.helper, { color: colors['text-muted'] }]}>
+                      Saving...
+                    </Text>
+                  ) : null}
+                </View>
+                <ToggleSwitch
+                  label={skill.name}
+                  value={skill.enabled}
+                  onValueChange={(next) => toggle(skill.id, next)}
+                  colors={colors}
+                  theme={theme}
+                />
+              </View>
+            </HarkCard>
+          ))}
+        </View>
+      )}
     </View>
   );
 }
@@ -1540,9 +2019,9 @@ function SkillsBody() {
 
 function SecurityBody() {
   const { colors, theme } = useEffectiveTheme();
-  const settings = useLive(fetchSettings);
-  const me = useLive(fetchMe);
-  const vault = useLive(fetchVault);
+  const settings = useLive(fetchSettings, 'settings');
+  const me = useLive(fetchMe, 'me');
+  const vault = useLive(fetchVault, 'vault');
   const logout = useSessionStore((s) => s.logout);
   const [keyName, setKeyName] = useState('');
   const [keyValue, setKeyValue] = useState('');
@@ -1553,10 +2032,11 @@ function SecurityBody() {
 
   const sandboxOn = settings.data?.sandbox_internet_enabled ?? false;
   const approvals = settings.data?.approval_defaults ?? {};
-  const deviceName = me.data?.device_name ?? 'Not paired';
+  const rawDevice = me.data?.device_name ?? '';
+  const deviceLabel = rawDevice.startsWith('supabase:') ? 'Account session' : rawDevice || 'Active session';
   const lastSeen = me.data?.last_seen_at
-    ? `Last seen ${new Date(me.data.last_seen_at).toLocaleString()}`
-    : 'Not paired';
+    ? `Last active ${new Date(me.data.last_seen_at).toLocaleString()}`
+    : '';
 
   const toggleSandbox = (next: boolean) => {
     setError(null);
@@ -1578,7 +2058,7 @@ function SecurityBody() {
     setSavedKey(null);
     setVaultSecret(keyName.trim().toUpperCase(), keyValue)
       .then(() => {
-        setSavedKey(`Saved: ${keyName.trim().toUpperCase()} set. Enter a new value to replace it.`);
+        setSavedKey(`Saved ${keyName.trim().toUpperCase()}.`);
         setKeyValue('');
         vault.reload();
       })
@@ -1604,7 +2084,7 @@ function SecurityBody() {
     setTesting(true);
     setError(null);
     testVaultSecret(keyName.trim().toUpperCase(), keyValue)
-      .then(() => setSavedKey(`${keyName.trim().toUpperCase()} ✓`))
+      .then(() => setSavedKey(`${keyName.trim().toUpperCase()} verified`))
       .catch((err: unknown) => {
         const message = mutationErrorMessage(err);
         if (message) setError(message);
@@ -1616,9 +2096,14 @@ function SecurityBody() {
     <View style={styles.sectionStack}>
       <HarkCard>
         <View style={styles.toggleRow}>
-          <Text style={[styles.toggleLabel, { color: colors.text }]}>
-            Sandbox internet access
-          </Text>
+          <View style={styles.docText}>
+            <Text style={[styles.toggleLabel, { color: colors.text }]}>
+              Sandbox internet access
+            </Text>
+            <Helper colors={colors}>
+              {sandboxOn ? 'Bridge online' : 'Isolated network'}
+            </Helper>
+          </View>
           <ToggleSwitch
             label="Sandbox internet access"
             value={sandboxOn}
@@ -1628,26 +2113,22 @@ function SecurityBody() {
           />
         </View>
         <View style={styles.smallGap} />
-        <Helper colors={colors}>{sandboxOn ? 'Bridge online' : 'Isolated'}</Helper>
-        <View style={styles.smallGap} />
         <Blurb colors={colors}>
-          Allow shell commands inside /workspace (such as pip or npm) to make
-          outbound requests. Applies on the next turn.
+          Allow shell commands inside /workspace (such as pip or npm) to make outbound requests.
         </Blurb>
         <View style={styles.cardGap} />
-        <ReadOnlyRow label="Paired" value={deviceName} colors={colors} />
-        <ReadOnlyRow label="Device ID" value={me.data?.device_id ?? 'TODO(api)'} colors={colors} mono />
-        <Helper colors={colors}>{lastSeen}</Helper>
-        <View style={styles.smallGap} />
-        <GhostButton title="Unpair device" onPress={() => void logout()} colors={colors} />
+        <ReadOnlyRow label="Session" value={deviceLabel} colors={colors} />
+        {lastSeen ? <Helper colors={colors}>{lastSeen}</Helper> : null}
         <View style={styles.cardGap} />
-        {Object.keys(approvals).length === 0 ? (
-          <ReadOnlyRow label="Approval defaults" value="TODO(api)" colors={colors} />
-        ) : (
-          Object.entries(approvals).map(([tool, policy]) => (
-            <ReadOnlyRow key={tool} label={`Approval · ${tool}`} value={policy} colors={colors} />
-          ))
-        )}
+        <GhostButton title="Sign out" onPress={() => void logout()} colors={colors} />
+        {Object.keys(approvals).length > 0 ? (
+          <>
+            <View style={styles.cardGap} />
+            {Object.entries(approvals).map(([tool, policy]) => (
+              <ReadOnlyRow key={tool} label={`Approval · ${tool}`} value={policy} colors={colors} />
+            ))}
+          </>
+        ) : null}
         {error ? (
           <View style={styles.smallGap}>
             <ErrorText colors={colors} message={error} />
@@ -1657,17 +2138,23 @@ function SecurityBody() {
 
       <HarkCard>
         <CardHeading colors={colors}>Vault Keys</CardHeading>
-        <View style={styles.cardGap} />
+        <View style={styles.smallGap} />
         <Blurb colors={colors}>
-          Keys are stored encrypted and never shown again.
+          API keys are stored encrypted and never displayed in plain text again.
         </Blurb>
         <View style={styles.cardGap} />
         {vault.status === 'loading' ? <Helper colors={colors}>Loading...</Helper> : null}
         {vault.status === 'error' ? (
           <ErrorText colors={colors} message={vault.error ?? 'Request failed.'} />
         ) : null}
-        {(vault.data ?? []).map((secret) => (
-          <View key={secret.key_name} style={styles.subheadRow}>
+        {(vault.data ?? []).map((secret, idx) => (
+          <View
+            key={secret.key_name}
+            style={[
+              styles.spacedRow,
+              idx > 0 ? { borderTopWidth: 1, borderTopColor: colors.border } : null,
+            ]}
+          >
             <View style={styles.docText}>
               <Text
                 style={[
@@ -1687,14 +2174,14 @@ function SecurityBody() {
               </Text>
             </View>
             <GhostButton
-              title="Disconnect"
+              title="Remove"
               onPress={() => removeKey(secret.key_name)}
               colors={colors}
             />
           </View>
         ))}
         <View style={styles.cardGap} />
-        <Text style={[styles.fieldLabel, { color: colors.text }]}>Connect key</Text>
+        <Text style={[styles.fieldLabel, { color: colors.text }]}>Add or update key</Text>
         <View style={styles.smallGap} />
         <SettingsTextInput
           value={keyName}
@@ -1711,7 +2198,7 @@ function SecurityBody() {
           colors={colors}
           mono
         />
-        <View style={styles.smallGap} />
+        <View style={styles.cardGap} />
         <View style={styles.buttonRow}>
           <GhostButton title={testing ? 'Testing...' : 'Test'} onPress={testKey} colors={colors} />
           <PrimaryButton
@@ -1731,15 +2218,6 @@ function SecurityBody() {
   );
 }
 
-export function PlaceholderSection({ meta }: { meta: SectionMeta }) {
-  const { colors } = useEffectiveTheme();
-  return (
-    <View style={styles.sectionStack}>
-      <TodoCard colors={colors} heads={meta.subheads} />
-    </View>
-  );
-}
-
 export const SECTION_BODIES: Record<SettingsSectionId, () => React.JSX.Element> = {
   appearance: SystemPreferencesBody,
   usage: UsageBody,
@@ -1752,10 +2230,10 @@ export const SECTION_BODIES: Record<SettingsSectionId, () => React.JSX.Element> 
 
 const styles = StyleSheet.create({
   sectionStack: {
-    gap: 20,
+    gap: 16,
   },
   cardGap: {
-    height: 12,
+    height: 14,
   },
   smallGap: {
     height: 8,
@@ -1764,21 +2242,53 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   cardHeading: {
-    fontSize: 15,
+    fontSize: 16,
     fontWeight: '600',
-    letterSpacing: -0.15,
+    letterSpacing: -0.2,
+  },
+  sectionKicker: {
+    fontSize: 11,
+    fontWeight: '600',
+    textTransform: 'uppercase',
+    letterSpacing: 1,
+    marginBottom: 8,
   },
   blurb: {
     fontSize: 13.5,
     lineHeight: 20,
   },
   helper: {
-    fontSize: 12,
-    lineHeight: 17,
+    fontSize: 12.5,
+    lineHeight: 18,
   },
   fieldLabel: {
     fontSize: 13.5,
     fontWeight: '500',
+  },
+  headerActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  iconPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    height: 34,
+    paddingHorizontal: 12,
+    borderRadius: 9999,
+    borderWidth: 1,
+  },
+  iconPillText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+  },
+  loadingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 6,
   },
   toggleRow: {
     flexDirection: 'row',
@@ -1787,46 +2297,301 @@ const styles = StyleSheet.create({
     gap: 16,
   },
   toggleLabel: {
-    flex: 1,
-    fontSize: 13.5,
-    fontWeight: '500',
+    fontSize: 14,
+    fontWeight: '600',
   },
   saved: {
-    fontSize: 12,
+    fontSize: 12.5,
     fontWeight: '500',
   },
-  todoKicker: {
-    fontSize: 11.5,
-    fontWeight: '500',
-    textTransform: 'uppercase',
-    letterSpacing: 0.92,
-  },
-  subheadRow: {
+  spacedRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    minHeight: 44,
+    gap: 12,
+    paddingVertical: 12,
   },
   subheadLabel: {
-    fontSize: 13.5,
-    fontWeight: '500',
+    fontSize: 14,
+    fontWeight: '600',
   },
   docText: {
     flex: 1,
-    paddingRight: 12,
+    minWidth: 0,
+    gap: 3,
   },
   buttonRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 10,
   },
-  editorInput: {
+  providerStrip: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingVertical: 2,
+  },
+  providerChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    height: 36,
+    paddingHorizontal: 14,
+    borderRadius: 9999,
     borderWidth: 1,
+  },
+  providerChipText: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  statusDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+  },
+  searchWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    height: 42,
     borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+  },
+  searchInput: {
+    flex: 1,
+    height: '100%',
+    fontSize: 14,
+  },
+  emptyBox: {
+    paddingVertical: 14,
+  },
+  modelList: {
+    marginTop: 4,
+  },
+  modelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    paddingVertical: 12,
+  },
+  modelInfo: {
+    flex: 1,
+    minWidth: 0,
+    gap: 3,
+  },
+  modelTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  modelName: {
+    fontSize: 14,
+    fontWeight: '600',
+    flexShrink: 1,
+  },
+  modelId: {
+    fontSize: 12,
+    fontFamily: 'monospace',
+  },
+  miniBadge: {
+    borderRadius: 9999,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+  },
+  miniBadgeText: {
+    fontSize: 10.5,
+    fontWeight: '600',
+  },
+  activeBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    borderRadius: 9999,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  activeBadgeText: {
+    fontSize: 11.5,
+    fontWeight: '600',
+  },
+  radioCircle: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    borderWidth: 1.75,
+  },
+  docList: {
+    marginTop: 2,
+  },
+  docRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingVertical: 14,
+  },
+  docIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  docTitle: {
+    fontSize: 14.5,
+    fontWeight: '600',
+  },
+  usageRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 4,
+  },
+  usageTrack: {
+    flex: 1,
+    height: 4,
+    borderRadius: 9999,
+    overflow: 'hidden',
+  },
+  usageFill: {
+    height: '100%',
+    borderRadius: 9999,
+  },
+  usageLabel: {
+    fontSize: 11,
+    fontFamily: 'monospace',
+  },
+  inlineStats: {
+    marginBottom: 4,
+  },
+  searchResults: {
+    gap: 10,
+    marginTop: 4,
+  },
+  memoryHit: {
+    borderWidth: 1,
+    borderRadius: 14,
     padding: 12,
-    fontSize: 13.5,
-    lineHeight: 20,
-    minHeight: 120,
-    textAlignVertical: 'top',
+    gap: 6,
+  },
+  memoryHitText: {
+    fontSize: 13,
+    lineHeight: 19,
+  },
+  memoryHitMeta: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  modalRoot: {
+    flex: 1,
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingBottom: 14,
+    borderBottomWidth: 1,
+    gap: 12,
+  },
+  modalAction: {
+    width: 38,
+    height: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalTitleWrap: {
+    flex: 1,
+    alignItems: 'center',
+    gap: 2,
+  },
+  modalTitle: {
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  modalSub: {
+    fontSize: 11.5,
+    fontFamily: 'monospace',
+  },
+  modalSavePill: {
+    height: 34,
+    paddingHorizontal: 16,
+    borderRadius: 9999,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalSaveText: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  modalTextArea: {
+    flex: 1,
+    padding: 16,
+    fontSize: 14,
+    lineHeight: 22,
+    fontFamily: 'monospace',
+  },
+  modalFooter: {
+    borderTopWidth: 1,
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    alignItems: 'flex-start',
+  },
+  radioList: {
+    gap: 10,
+  },
+  radioCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    borderWidth: 1,
+    borderRadius: 16,
+    padding: 14,
+  },
+  radioTitle: {
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  radioOuter: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  radioInner: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+  },
+  installerBox: {
+    marginTop: 14,
+    paddingTop: 14,
+    borderTopWidth: 1,
+  },
+  skillCards: {
+    gap: 12,
+  },
+  skillCard: {
+    padding: 16,
+    borderRadius: 20,
+  },
+  skillTopRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 14,
+  },
+  skillName: {
+    fontSize: 14.5,
+    fontWeight: '600',
+  },
+  skillDesc: {
+    fontSize: 12.5,
+    lineHeight: 18,
+    marginTop: 4,
   },
 });

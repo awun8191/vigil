@@ -5,6 +5,7 @@
  */
 import { useEffect } from 'react';
 import { AccessibilityInfo, Platform, StyleSheet, Text, View } from 'react-native';
+import type { StyleProp, ViewStyle } from 'react-native';
 import type { ReactNode } from 'react';
 import Animated, {
   Easing,
@@ -22,7 +23,13 @@ export function Kicker({ children }: { children: ReactNode }) {
   );
 }
 
-export function HarkCard({ children }: { children: ReactNode }) {
+export function HarkCard({
+  children,
+  style,
+}: {
+  children: ReactNode;
+  style?: StyleProp<ViewStyle>;
+}) {
   const { colors } = useTheme();
   return (
     <View
@@ -32,6 +39,7 @@ export function HarkCard({ children }: { children: ReactNode }) {
           backgroundColor: colors['hark-card-bg'],
           borderColor: colors['hark-card-border'],
         },
+        style,
       ]}
     >
       {children}

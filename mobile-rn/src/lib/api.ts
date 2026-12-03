@@ -59,6 +59,11 @@ export function setAuthFailureHandler(handler: (() => void) | null): void {
   authFailureFired = false;
 }
 
+/** Reset the one-shot auth failure latch after establishing a fresh session. */
+export function resetAuthFailureFlag(): void {
+  authFailureFired = false;
+}
+
 function notifyAuthFailure(): void {
   if (authFailureFired) return;
   authFailureFired = true;
@@ -264,12 +269,16 @@ export async function apiRequest<T>(
      * never clear a stored session or fire the auth-failure handler.
      */
     timeoutMs?: number;
+    /** Skip firing the global 401/403 auth failure handler (used during boot/refresh). */
+    skipAuthFailure?: boolean;
+    /** Omit the Authorization bearer header (used for login/signup/refresh). */
+    skipAuthHeader?: boolean;
   } = {},
 ): Promise<T> {
   const method = init.method ?? 'GET';
   const headers: Record<string, string> = { Accept: 'application/json' };
   if (init.body !== undefined) headers['Content-Type'] = 'application/json';
-  const token = tokenProvider?.() ?? null;
+  const token = init.skipAuthHeader ? null : (tokenProvider?.() ?? null);
   if (token) headers['Authorization'] = `Bearer ${token}`;
 
   const timeoutMs = init.timeoutMs;
@@ -314,7 +323,7 @@ export async function apiRequest<T>(
       payload && typeof payload === 'object'
         ? (payload as { code?: unknown; message?: unknown; request_id?: unknown })
         : null;
-    if (response.status === 401 || response.status === 403) {
+    if ((response.status === 401 || response.status === 403) && !init.skipAuthFailure) {
       notifyAuthFailure();
     }
     throw new ApiError(response.status, envelope);
@@ -331,8 +340,14 @@ export function pairDevice(pairingCode: string, deviceName: string): Promise<Pai
   });
 }
 
-export function fetchMe(timeoutMs?: number): Promise<AuthMeResponse> {
-  return apiRequest<AuthMeResponse>('/auth/me', { timeoutMs });
+export function fetchMe(
+  timeoutMs?: number,
+  options?: { skipAuthFailure?: boolean },
+): Promise<AuthMeResponse> {
+  return apiRequest<AuthMeResponse>('/auth/me', {
+    timeoutMs,
+    skipAuthFailure: options?.skipAuthFailure,
+  });
 }
 
 export function revokeDevice(deviceId: string): Promise<{ device_id: string; revoked: boolean }> {
@@ -346,6 +361,8 @@ export function loginWithEmail(email: string, password: string): Promise<Session
   return apiRequest<SessionResponse>('/auth/login', {
     method: 'POST',
     body: { email, password },
+    skipAuthHeader: true,
+    skipAuthFailure: true,
   });
 }
 
@@ -353,13 +370,21 @@ export function signupWithEmail(email: string, password: string): Promise<Signup
   return apiRequest<SignupResponse>('/auth/signup', {
     method: 'POST',
     body: { email, password },
+    skipAuthHeader: true,
+    skipAuthFailure: true,
   });
 }
 
-export function refreshSession(refreshToken: string): Promise<SessionResponse> {
+export function refreshSession(
+  refreshToken: string,
+  timeoutMs = 15_000,
+): Promise<SessionResponse> {
   return apiRequest<SessionResponse>('/auth/refresh', {
     method: 'POST',
     body: { refresh_token: refreshToken },
+    timeoutMs,
+    skipAuthHeader: true,
+    skipAuthFailure: true,
   });
 }
 

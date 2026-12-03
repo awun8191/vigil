@@ -1,15 +1,9 @@
 /**
- * Live Settings data layer — thin typed wrappers over the shared
- * `apiRequest` client (`@/lib/api`) for every contract endpoint the
- * Settings screens consume.
- *
- * The foundation client is intentionally not edited here: all calls go
- * through its exported `apiRequest`, so 401s flow through the session
- * store via the registered auth-failure handler, and every other
- * failure surfaces the server `{code, message}` envelope through
- * `ApiError.message` for inline rendering.
+ * Live Settings data layer — typed wrappers over `apiRequest` backed by
+ * TanStack React Query so navigating between Settings pages renders
+ * immediately from cache instead of re-fetching on every mount.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { ApiError, apiRequest } from '@/lib/api';
 import type { AuthMeResponse } from '@/lib/api';
@@ -18,7 +12,6 @@ import { useSessionStore } from '@/store/session';
 export type ReasoningEffort = 'low' | 'medium' | 'high';
 export type EscalationMode = 'dry-run' | 'live';
 
-/** Subset of `UserSettingsResponse` the Settings screens read or PATCH. */
 export interface LiveUserSettings {
   user_id: string;
   spending_cap_usd_monthly: number;
@@ -125,6 +118,21 @@ export interface PersonalizationPatch {
   memory_entries?: string[];
 }
 
+export interface MemorySearchResultItem {
+  id: string;
+  content: string;
+  score?: number;
+  scope?: string;
+  source?: string | null;
+  created_at?: string;
+}
+
+export interface MemorySearchResponse {
+  results: MemorySearchResultItem[];
+  query: string;
+  path?: string | null;
+}
+
 export interface LiveSkill {
   id: string;
   name: string;
@@ -195,6 +203,12 @@ export function fetchChunkTotal(): Promise<number> {
   }).then((res) => res.total);
 }
 
+export function searchMemory(query: string, topN = 5): Promise<MemorySearchResponse> {
+  return apiRequest<MemorySearchResponse>('/memory/search', {
+    query: { q: query, top_n: topN },
+  });
+}
+
 export function fetchSkills(): Promise<LiveSkill[]> {
   return apiRequest<LiveSkill[]>('/skills');
 }
@@ -245,7 +259,6 @@ export function testVaultSecret(key: string, value: string): Promise<unknown> {
 
 /* --------------------------------- hooks ---------------------------------- */
 
-/** Server failure text for inline rendering (carries `{code, message}`). */
 export function toMessage(error: unknown): string {
   if (error instanceof ApiError) return error.message || `Request failed (${error.status})`;
   if (error instanceof Error && error.message) return error.message;
@@ -260,56 +273,36 @@ export type LiveState<T> = {
 };
 
 /**
- * One-shot live fetch. 401s expire the session through the session store
- * (the shared client also fires its auth-failure handler); every other
- * failure is held as inline text rendered from the server envelope.
+ * React Query-backed live fetch hook. Reuses cached data across Settings
+ * navigation so revisiting a section never flashes a loading state.
  */
-export function useLive<T>(load: () => Promise<T>, key = ''): LiveState<T> {
-  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
-  const [data, setData] = useState<T | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [request, setRequest] = useState({ key, tick: 0 });
-  if (request.key !== key) {
-    // Render-phase adjustment (no effect): a new key starts a fresh load.
-    setRequest({ key, tick: 0 });
-    setStatus('loading');
-    setError(null);
-  }
-  const loadRef = useRef(load);
-  useEffect(() => {
-    loadRef.current = load;
+export function useLive<T>(load: () => Promise<T>, cacheKey: string): LiveState<T> {
+  const authed = useSessionStore((s) => s.status === 'authed');
+  const queryClient = useQueryClient();
+  const queryKey = ['settings-live', cacheKey] as const;
+
+  const query = useQuery<T>({
+    queryKey,
+    queryFn: load,
+    enabled: authed,
+    staleTime: 60_000,
+    gcTime: 10 * 60_000,
   });
 
-  useEffect(() => {
-    let alive = true;
-    loadRef
-      .current()
-      .then((value) => {
-        if (!alive) return;
-        setData(value);
-        setStatus('ready');
-      })
-      .catch((err: unknown) => {
-        if (!alive) return;
-        if (err instanceof ApiError && err.status === 401) {
-          void useSessionStore.getState().expireSession();
-        }
-        setError(toMessage(err));
-        setStatus('error');
-      });
-    return () => {
-      alive = false;
-    };
-  }, [request]);
+  const status: 'loading' | 'ready' | 'error' =
+    query.data !== undefined
+      ? 'ready'
+      : query.isError
+        ? 'error'
+        : 'loading';
 
   return {
     status,
-    data,
-    error,
+    data: query.data ?? null,
+    error: query.isError ? toMessage(query.error) : null,
     reload: () => {
-      setStatus('loading');
-      setError(null);
-      setRequest((prev) => ({ key: prev.key, tick: prev.tick + 1 }));
+      void queryClient.invalidateQueries({ queryKey });
+      void query.refetch();
     },
   };
 }

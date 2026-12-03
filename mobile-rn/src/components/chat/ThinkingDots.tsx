@@ -1,10 +1,11 @@
 /**
- * thinking-dots: 3 × 4px dots, 3px gap, 1.2s loop, delays 0 / 0.16s / 0.32s,
- * opacity 0.35 → 1 with a 2px rise at 30% (tokens.css `.thinking-dots`).
+ * Smooth thinking-dots indicator: 3 × 5px dots with staggered sinusoidal
+ * opacity and gentle rise, matching the web pill feel without choppy linear jumps.
  */
 import { useEffect } from 'react';
 import { AccessibilityInfo, Platform, StyleSheet, View } from 'react-native';
 import Animated, {
+  Easing,
   useAnimatedStyle,
   useSharedValue,
   withDelay,
@@ -14,36 +15,33 @@ import Animated, {
 } from 'react-native-reanimated';
 
 const DOTS = [0, 1, 2] as const;
-const LOOP_MS = 1200;
-const HALF_MS = LOOP_MS / 2;
 
 function Dot({ index, color }: { index: number; color: string }) {
-  // Web: static mid state instead of a repeating loop, so the dots are
-  // visible even if the Reanimated web runtime never runs animations.
-  const progress = useSharedValue(Platform.OS === 'web' ? 0.6 : 0);
+  const progress = useSharedValue(Platform.OS === 'web' ? 0.65 : 0);
 
   useEffect(() => {
-    // Web: keep the static mid state; schedule no repeating animation.
     if (Platform.OS === 'web') return;
     let mounted = true;
-    AccessibilityInfo.isReduceMotionEnabled().then((reduced) => {
-      if (!mounted) return;
-      if (reduced) {
-        progress.value = 0.6;
-        return;
-      }
-      progress.value = withDelay(
-        index * 160,
-        withRepeat(
-          withSequence(
-            withTiming(1, { duration: HALF_MS * 0.6 }),
-            withTiming(0, { duration: HALF_MS * 1.4 }),
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then((reduced) => {
+        if (!mounted) return;
+        if (reduced) {
+          progress.value = 0.65;
+          return;
+        }
+        progress.value = withDelay(
+          index * 150,
+          withRepeat(
+            withSequence(
+              withTiming(1, { duration: 420, easing: Easing.inOut(Easing.sin) }),
+              withTiming(0, { duration: 540, easing: Easing.inOut(Easing.sin) }),
+            ),
+            -1,
+            false,
           ),
-          -1,
-          false,
-        ),
-      );
-    }).catch(() => false);
+        );
+      })
+      .catch(() => {});
     return () => {
       mounted = false;
     };
@@ -51,8 +49,11 @@ function Dot({ index, color }: { index: number; color: string }) {
   }, [index]);
 
   const style = useAnimatedStyle(() => ({
-    opacity: 0.35 + progress.value * 0.65,
-    transform: [{ translateY: -2 * progress.value }],
+    opacity: 0.32 + progress.value * 0.68,
+    transform: [
+      { translateY: -2 * progress.value },
+      { scale: 0.9 + progress.value * 0.18 },
+    ],
     backgroundColor: color,
   }));
 
@@ -73,12 +74,12 @@ const styles = StyleSheet.create({
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 3,
-    height: 12,
+    gap: 4,
+    height: 14,
   },
   dot: {
-    width: 4,
-    height: 4,
+    width: 5,
+    height: 5,
     borderRadius: 9999,
   },
 });

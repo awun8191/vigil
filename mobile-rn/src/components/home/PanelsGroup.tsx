@@ -1,7 +1,8 @@
 /** Left group: Your panels, Today stats, Memory & Compaction (home.md §2.1–2.4). */
 import type { ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { ChevronDown, Plus } from 'lucide-react-native';
+import { useRouter } from 'expo-router';
+import { ChevronRight, Plus } from 'lucide-react-native';
 
 import { useTheme } from '@/theme/tokens';
 import type { MemoryTileFixture, PanelFixture, StatFixture } from './fixtures';
@@ -50,12 +51,19 @@ export function PanelsGroup({
   memoryTiles,
 }: PanelsGroupProps) {
   const { colors } = useTheme();
+  const router = useRouter();
+  const totalOpen = stats.reduce((sum, s) => sum + (Number.parseInt(s.value, 10) || 0), 0);
+
   return (
     <View style={styles.group}>
       <SectionLabel
         label="Panels"
         action={
-          <ChromePill accessibilityLabel="Create a new panel" style={styles.createPill}>
+          <ChromePill
+            accessibilityLabel="Create a new panel"
+            onPress={() => router.replace('/chat')}
+            style={styles.createPill}
+          >
             <View style={styles.createRow}>
               <Plus size={13} strokeWidth={1.75} color={colors.text} />
               <Text style={[styles.createLabel, { color: colors.text }]}>Create a new panel</Text>
@@ -115,7 +123,14 @@ export function PanelsGroup({
         <HomeCard>
           <View style={styles.cardHeader}>
             <Text style={[styles.cardTitle, { color: colors.text }]}>Today</Text>
-            <Text style={[styles.cardAction, { color: colors.text }]}>Open Tasks</Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Open Tasks"
+              onPress={() => router.replace('/tasks')}
+              style={({ pressed }) => (pressed ? { opacity: 0.7 } : null)}
+            >
+              <Text style={[styles.cardAction, { color: colors.text }]}>Open Tasks</Text>
+            </Pressable>
           </View>
           <View style={styles.stats}>
             {stats.map((stat) => (
@@ -123,13 +138,18 @@ export function PanelsGroup({
                 key={stat.label}
                 accessibilityRole="button"
                 accessibilityLabel={stat.label}
-                style={[styles.stat, { backgroundColor: colors['panel-inset-strong'] }]}
+                onPress={() => router.replace('/tasks')}
+                style={({ pressed }) => [
+                  styles.stat,
+                  { backgroundColor: colors['panel-inset-strong'] },
+                  pressed ? { opacity: 0.8 } : null,
+                ]}
               >
                 <View style={styles.statRow}>
                   <Text style={[styles.statLabel, { color: colors['text-muted'] }]}>
                     {stat.label}
                   </Text>
-                  <ChevronDown size={13} strokeWidth={1.75} color={colors['text-muted']} />
+                  <ChevronRight size={13} strokeWidth={1.75} color={colors['text-muted']} />
                 </View>
                 <Text style={[styles.statValue, { color: colors.text }]}>{stat.value}</Text>
                 <Text style={[styles.statCaption, { color: colors['text-muted'] }]}>
@@ -138,9 +158,11 @@ export function PanelsGroup({
               </Pressable>
             ))}
           </View>
-          <Text style={[styles.empty, { color: colors['text-muted'] }]}>
-            No open tasks in your personal queue right now.
-          </Text>
+          {totalOpen === 0 ? (
+            <Text style={[styles.empty, { color: colors['text-muted'] }]}>
+              No open tasks in your personal queue right now.
+            </Text>
+          ) : null}
         </HomeCard>
       </CardEntrance>
 
@@ -167,7 +189,14 @@ export function PanelsGroup({
             <Text style={[styles.footerText, { color: colors['text-muted'] }]}>
               Embedder: bge-small-en-v1.5
             </Text>
-            <Text style={[styles.cardAction, { color: colors.text }]}>Inspect Memory</Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Inspect Memory"
+              onPress={() => router.push('/settings/memory')}
+              style={({ pressed }) => (pressed ? { opacity: 0.7 } : null)}
+            >
+              <Text style={[styles.cardAction, { color: colors.text }]}>Inspect Memory</Text>
+            </Pressable>
           </View>
         </HomeCard>
       </CardEntrance>
