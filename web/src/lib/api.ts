@@ -31,6 +31,8 @@ import type {
   RunSteerResponse,
   RunStep,
   RunUploadResponse,
+  SessionResponse,
+  SignupResponse,
   SubagentRun,
   AgentConfigResponse,
   SkillInstallRequest,
@@ -67,7 +69,12 @@ import { idempotencyKey } from './idempotency';
 import { createEventStream } from './sse';
 import { mockApi } from './mock';
 
-const BASE = (import.meta.env['VITE_API_BASE'] as string | undefined) ?? '/api/v1';
+/** Hosted Vigil API. Self-host and Docker override this with `VITE_API_BASE=/api/v1`. */
+export const LIVE_API_BASE =
+  'https://nasirdaud2015--vigil-vigil-api.us-east.modal.run/api/v1';
+
+const configuredBase = (import.meta.env['VITE_API_BASE'] as string | undefined)?.trim();
+const BASE = (configuredBase || LIVE_API_BASE).replace(/\/$/, '');
 
 /** Base path for the few callers that need raw fetch (voice upload). */
 export const API_BASE = BASE;
@@ -208,6 +215,30 @@ const liveApi: VigilApi = {
       method: 'POST',
       body: { pairing_code: pairingCode, device_name: deviceName },
       scope: 'auth:pair',
+    });
+  },
+
+  login(email, password) {
+    return request<SessionResponse>('/auth/login', {
+      method: 'POST',
+      body: { email, password },
+      scope: 'auth:login',
+    });
+  },
+
+  signup(email, password) {
+    return request<SignupResponse>('/auth/signup', {
+      method: 'POST',
+      body: { email, password },
+      scope: 'auth:signup',
+    });
+  },
+
+  refreshSession(refreshToken) {
+    return request<SessionResponse>('/auth/refresh', {
+      method: 'POST',
+      body: { refresh_token: refreshToken },
+      scope: 'auth:refresh',
     });
   },
 

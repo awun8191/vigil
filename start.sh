@@ -494,16 +494,26 @@ if [[ "$ENABLE_WEB" == true ]]; then
     fi
 
     proxy_target="http://${CHECK_HOST}:${API_PORT}"
+    # A local API keeps the website on the same-origin proxy. Website-only
+    # mode uses the hosted API baked into the client, unless the caller
+    # already set VITE_API_BASE.
+    if [[ "$ENABLE_API" == true ]]; then
+        export VITE_API_BASE="/api/v1"
+    elif [[ "$MOCK_MODE" != true && -z "${VITE_API_BASE:-}" ]]; then
+        export VITE_API_BASE="https://nasirdaud2015--vigil-vigil-api.us-east.modal.run/api/v1"
+    fi
     if [[ "$RAW_LOGS" == true ]]; then
         (
             cd "$PROJECT_ROOT/web"
             export VITE_API_PROXY="$proxy_target"
+            export VITE_API_BASE
             exec npm run "$web_script" -- --port "$WEB_PORT"
         ) &
     else
         (
             cd "$PROJECT_ROOT/web"
             export VITE_API_PROXY="$proxy_target"
+            export VITE_API_BASE
             exec npm run "$web_script" -- --port "$WEB_PORT"
         ) > >(prefix_stream "web" "$C_GREEN") 2>&1 &
     fi

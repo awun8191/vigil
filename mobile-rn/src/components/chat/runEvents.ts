@@ -58,6 +58,8 @@ export interface ChatRunState {
   steps: CapsuleStep[];
   approvals: LiveApproval[];
   failureMessage: string | null;
+  /** Machine code from the `run_failed` payload (e.g. `budget_exceeded`). */
+  failureCode: string | null;
   lastStepNumber: number;
 }
 
@@ -69,6 +71,7 @@ export function createInitialRunState(): ChatRunState {
     steps: [],
     approvals: [],
     failureMessage: null,
+    failureCode: null,
     lastStepNumber: 0,
   };
 }
@@ -263,14 +266,27 @@ export function applyRunFrame(
       };
     }
     case 'run_failed': {
+      const code = asText(payload['code']);
       const message =
         asText(payload['message']) ??
         asText(payload['reason']) ??
         asText(payload['error']) ??
         'The run failed.';
+      // Budget trips read as a stop, not a crash: match the machine code so
+      // copy stays stable while the diagnostic micros message stays server-side.
+      if (code === 'budget_exceeded') {
+        return {
+          ...base,
+          status: 'failed',
+          failureCode: code,
+          failureMessage: 'Stopped: this run hit its cost cap. Retry starts a fresh run.',
+          steps: markRunningError(state.steps),
+        };
+      }
       return {
         ...base,
         status: 'failed',
+        failureCode: code,
         failureMessage: message,
         steps: markRunningError(state.steps),
       };

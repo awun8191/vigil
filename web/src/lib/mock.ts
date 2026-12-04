@@ -26,6 +26,8 @@ import type {
   RunSteerResponse,
   RunStep,
   RunUploadResponse,
+  SessionResponse,
+  SignupResponse,
   SubagentRun,
   SkillResponse,
   SyncTrigger,
@@ -576,6 +578,39 @@ export const mockApi: VigilApi = {
       device_id: 'd-1',
       device_name: 'Browser (simulation)',
       user_id: 'u-1',
+    });
+  },
+
+  login(email): Promise<SessionResponse> {
+    return later({
+      access_token: 'mock_supabase_access_token',
+      refresh_token: 'mock_supabase_refresh_token',
+      expires_in: 3600,
+      token_type: 'bearer',
+      user: { id: 'u-1', email },
+    });
+  },
+
+  signup(email): Promise<SignupResponse> {
+    return later({
+      confirmation_required: false,
+      session: {
+        access_token: 'mock_supabase_access_token',
+        refresh_token: 'mock_supabase_refresh_token',
+        expires_in: 3600,
+        token_type: 'bearer',
+        user: { id: 'u-1', email },
+      },
+    });
+  },
+
+  refreshSession(): Promise<SessionResponse> {
+    return later({
+      access_token: 'mock_supabase_access_token',
+      refresh_token: 'mock_supabase_refresh_token',
+      expires_in: 3600,
+      token_type: 'bearer',
+      user: { id: 'u-1', email: 'mock@vigil.local' },
     });
   },
 

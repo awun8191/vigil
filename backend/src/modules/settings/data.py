@@ -166,3 +166,12 @@ class SystemLimitsResponse(BaseModel):
     max_cost_usd_per_run: float = 0.50
     run_timeout_seconds: int = 900
     docker_memory_limit: str = "1024m"
+
+
+class MonthlySpendResponse(BaseModel):
+    """Accumulated LLM spend for the current UTC month, plus the caps it reads against."""
+
+    spent_usd_monthly: float = Field(..., description="Summed run cost_micros since month start, in USD.")
+    monthly_cap_usd: float = Field(..., description="User monthly LLM spend cap in USD.")
+    per_run_cap_usd: float = Field(..., description="System per-run cost cap in USD.")
+    month_start: datetime = Field(..., description="UTC start of the month the sum covers.")

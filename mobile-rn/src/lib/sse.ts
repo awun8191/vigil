@@ -58,6 +58,9 @@ export async function streamSse(url: string, options: SseStreamOptions): Promise
   const { fetch: expoFetch } = await import('expo/fetch');
   const headers: Record<string, string> = {
     Accept: 'text/event-stream',
+    // Android TransparentCompressionInterceptor advertises br and buffers
+    // small SSE chunks until close; pin to gzip/identity so deltas flush.
+    'Accept-Encoding': 'gzip, identity',
     ...(options.headers ?? {}),
   };
   if (options.lastEventId) headers['Last-Event-ID'] = options.lastEventId;

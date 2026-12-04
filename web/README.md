@@ -14,7 +14,7 @@ From the repository root, start the web client, the agents API, and the worker t
 ### Standalone Web Client
 ```sh
 npm install
-npm run dev          # live mode: proxies /api to 127.0.0.1:8000
+npm run dev          # talks to the hosted API unless VITE_API_BASE is set
 ```
 
 The app requires a paired device. Pairing codes are printed by the backend as an ASCII QR on boot

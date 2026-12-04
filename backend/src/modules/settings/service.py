@@ -13,7 +13,7 @@ from src.modules.audit.service import (
     AuditService,
     record_event,
 )
-from src.modules.settings.data import SystemLimitsResponse
+from src.modules.settings.data import MonthlySpendResponse, SystemLimitsResponse
 from src.modules.settings.repository import (
     AuditLogCreateDTO,
     AuditLogDTO,
@@ -524,6 +524,35 @@ class SettingsService:
     def get_system_limits(self) -> SystemLimitsResponse:
         """Return configured system-wide safety caps."""
         return SystemLimitsResponse()
+
+    async def get_monthly_spend(self, user_id: UUID) -> MonthlySpendResponse:
+        """Sum this user's run cost_micros since the UTC month start.
+
+        Reads the runs table, not the per-run cap: this is money already
+        spent, so the home Usage card can stop rendering the cap as spend.
+        """
+        from sqlalchemy import func, select
+
+        from src.schemas.runtime import RunModel
+
+        now = datetime.now(timezone.utc)
+        month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        total_micros = (
+            await self.session.execute(
+                select(func.coalesce(func.sum(RunModel.cost_micros), 0)).where(
+                    RunModel.user_id == user_id,
+                    RunModel.started_at >= month_start,
+                )
+            )
+        ).scalar_one()
+        user_settings = await self.get_user_settings(user_id)
+        monthly_cap = user_settings.spending_cap_usd_monthly if user_settings else 50.0
+        return MonthlySpendResponse(
+            spent_usd_monthly=int(total_micros) / 1_000_000,
+            monthly_cap_usd=monthly_cap,
+            per_run_cap_usd=self.get_system_limits().max_cost_usd_per_run,
+            month_start=month_start,
+        )
 
     async def get_model_catalog(
         self,

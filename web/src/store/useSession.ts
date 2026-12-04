@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { AuthMe, PairingResponse } from '@/types';
+import type { AuthMe, PairingResponse, SessionResponse } from '@/types';
 import { getBearerToken, IS_MOCK, setBearerToken } from '@/lib/api';
 import { AuthError } from '@/lib/errors';
 
@@ -19,6 +19,7 @@ interface StoredSession {
   token: string;
   deviceId: string;
   deviceName: string;
+  refreshToken?: string;
 }
 
 function openDb(): Promise<IDBDatabase> {
@@ -96,8 +97,12 @@ const MOCK_DEVICE: AuthMe = {
 interface SessionState {
   status: SessionStatus;
   device: AuthMe | null;
-  hydrate: (me: () => Promise<AuthMe>) => Promise<void>;
+  hydrate: (
+    me: () => Promise<AuthMe>,
+    refresh?: (refreshToken: string) => Promise<SessionResponse>,
+  ) => Promise<void>;
   signIn: (pairing: PairingResponse, me: () => Promise<AuthMe>) => Promise<void>;
+  signInWithSession: (session: SessionResponse, me: () => Promise<AuthMe>) => Promise<void>;
   signOut: () => Promise<void>;
   expire: () => void;
   setDisplayName: (displayName: string) => void;
@@ -107,7 +112,7 @@ export const useSession = create<SessionState>((set) => ({
   status: 'loading',
   device: null,
 
-  async hydrate(me) {
+  async hydrate(me, refresh) {
     if (IS_MOCK) {
       set({ status: 'authed', device: MOCK_DEVICE });
       return;
@@ -126,6 +131,23 @@ export const useSession = create<SessionState>((set) => ({
       set({ status: 'authed', device });
     } catch (cause) {
       if (cause instanceof AuthError) {
+        if (stored.refreshToken && refresh) {
+          try {
+            const renewed = await refresh(stored.refreshToken);
+            setBearerToken(renewed.access_token);
+            const device = await me();
+            await writeStoredSession({
+              token: renewed.access_token,
+              deviceId: device.device_id,
+              deviceName: device.device_name,
+              refreshToken: renewed.refresh_token,
+            });
+            set({ status: 'authed', device });
+            return;
+          } catch {
+            // Refresh failed — fall through to clear session.
+          }
+        }
         // A stored token that the server explicitly rejected (401) is revoked or invalid.
         await clearStoredSession();
         setBearerToken(null);
@@ -173,6 +195,40 @@ export const useSession = create<SessionState>((set) => ({
           device_name: pairing.device_name,
           user_id: pairing.user_id,
           user_display_name: '',
+          created_at: new Date().toISOString(),
+          last_seen_at: new Date().toISOString(),
+        },
+      });
+    }
+  },
+
+  async signInWithSession(session, me) {
+    setBearerToken(session.access_token);
+    await writeStoredSession({
+      token: session.access_token,
+      deviceId: '',
+      deviceName: 'Web browser',
+      refreshToken: session.refresh_token,
+    });
+
+    try {
+      const device = await me();
+      await writeStoredSession({
+        token: session.access_token,
+        deviceId: device.device_id,
+        deviceName: device.device_name,
+        refreshToken: session.refresh_token,
+      });
+      set({ status: 'authed', device });
+    } catch {
+      setBearerToken(session.access_token);
+      set({
+        status: 'authed',
+        device: {
+          device_id: '',
+          device_name: 'Web browser',
+          user_id: session.user.id ?? '',
+          user_display_name: session.user.email ?? '',
           created_at: new Date().toISOString(),
           last_seen_at: new Date().toISOString(),
         },

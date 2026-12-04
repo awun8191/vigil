@@ -361,6 +361,24 @@ export interface PairingResponse {
   user_id: string;
 }
 
+export interface SessionUser {
+  id: string | null;
+  email: string | null;
+}
+
+export interface SessionResponse {
+  access_token: string;
+  refresh_token: string;
+  expires_in: number;
+  token_type: string;
+  user: SessionUser;
+}
+
+export interface SignupResponse {
+  confirmation_required: boolean;
+  session: SessionResponse | null;
+}
+
 export type BrowserDriverChoice = 'auto' | 'cdp' | 'firecrawl' | 'mcp' | 'disabled';
 
 export type ReasoningEffortChoice = 'low' | 'medium' | 'high';

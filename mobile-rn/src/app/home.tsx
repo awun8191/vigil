@@ -1,5 +1,6 @@
 /**
- * Home screen: greeting, mobile view switcher, panels / usage groups.
+ * Home screen: greeting, always-visible cost strip, then panels and usage
+ * stacked on one scroll (no view switcher).
  * Copy and card markup from docs/mobile-rn-ui-inventory/home.md; live data
  * arrives through src/lib/api.ts and flows down as typed props. Fixtures in
  * ./fixtures.ts are read-only fallbacks used only when a query fails or a
@@ -13,15 +14,14 @@ import { useQuery } from '@tanstack/react-query';
 
 import { GreetingRow } from '@/components/home/GreetingRow';
 import { PanelsGroup } from '@/components/home/PanelsGroup';
+import { CostStrip } from '@/components/home/CostStrip';
 import { UsageGroup, type ProviderSummary, type UsageSummary } from '@/components/home/UsageGroup';
-import { ViewSwitcher } from '@/components/home/ViewSwitcher';
 import {
   HOME_FIXTURES,
   dateKicker,
   firstNameOf,
   timeOfDayGreeting,
   type ConfigRowFixture,
-  type HomeView,
   type PanelFixture,
   type ProactivityFixture,
   type StatFixture,
@@ -32,6 +32,7 @@ import {
   apiRequest,
   getContextUsage,
   getLimits,
+  getMonthlySpend,
   getSettings,
   getToday,
   isAuthError,
@@ -261,7 +262,6 @@ function HomeErrorCard({ message, onRetry }: { message: string; onRetry: () => v
 }
 
 export default function HomeScreen() {
-  const [view, setView] = useState<HomeView>('panels');
   const [refreshing, setRefreshing] = useState(false);
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -309,6 +309,11 @@ export default function HomeScreen() {
   const contextQuery = useQuery({
     queryKey: ['runs', 'context'],
     queryFn: getContextUsage,
+    enabled: authed,
+  });
+  const spendQuery = useQuery({
+    queryKey: ['settings', 'spend'],
+    queryFn: getMonthlySpend,
     enabled: authed,
   });
 
@@ -406,24 +411,51 @@ export default function HomeScreen() {
       }
     }
 
-    // Settings + limits → usage card + configs.
+    // Settings + limits + spend → usage card + configs.
     const s = settingsQuery.data;
     const l = limitsQuery.data;
+    const spend = spendQuery.data;
+    const spendValid =
+      spend !== undefined &&
+      typeof spend.spent_usd_monthly === 'number' &&
+      Number.isFinite(spend.spent_usd_monthly) &&
+      typeof spend.monthly_cap_usd === 'number' &&
+      Number.isFinite(spend.monthly_cap_usd) &&
+      spend.monthly_cap_usd > 0;
+    if (spend !== undefined && !spendValid) {
+      mismatches.push('settings/spend: shape mismatch (expected spent_usd_monthly/monthly_cap_usd numbers)');
+    }
     if (s && l) {
       if (typeof s.spending_cap_usd_monthly !== 'number' || typeof l.max_cost_usd_per_run !== 'number') {
         mismatches.push('settings/limits: cap fields are not numbers');
       } else {
-        const monthlyCap = s.spending_cap_usd_monthly ?? 15;
+        const monthlyCap = spendValid && spend ? spend.monthly_cap_usd : (s.spending_cap_usd_monthly ?? 15);
         const dailyCap = l.max_cost_usd_per_run ?? 0.5;
         const maxSteps = s.main_agent_max_iterations ?? l.max_steps_per_run ?? 40;
         const subMaxSteps = s.subagent_max_iterations ?? 15;
-        out.usage = {
-          spent: `$${dailyCap.toFixed(2)}`,
-          capSuffix: `/ $${monthlyCap.toFixed(2)} monthly cap`,
-          progressPct: Math.min(100, Math.max(8, Math.round((dailyCap / Math.max(1, monthlyCap)) * 100 * 6))),
-          monthlyCap: `$${monthlyCap.toFixed(2)} / mo`,
-          runLimits: `Main ${maxSteps} · Sub ${subMaxSteps}`,
-        };
+        if (spendValid && spend) {
+          const spent = Math.max(0, spend.spent_usd_monthly);
+          out.usage = {
+            spent: `$${spent.toFixed(2)}`,
+            capSuffix: `spent this month of $${monthlyCap.toFixed(2)} cap`,
+            progressPct:
+              spent <= 0
+                ? 0
+                : Math.min(100, Math.max(4, Math.round((spent / monthlyCap) * 100))),
+            monthlyCap: `$${monthlyCap.toFixed(2)} / mo`,
+            runLimits: `Main ${maxSteps} · Sub ${subMaxSteps}`,
+          };
+        } else {
+          out.usage = {
+            // Fallback until the spend endpoint resolves: the value is the
+            // per-run cap, not money gone. Bar pinned at the floor, no ratio.
+            spent: `$${dailyCap.toFixed(2)}`,
+            capSuffix: `per-run cap · $${monthlyCap.toFixed(2)} monthly cap`,
+            progressPct: 8,
+            monthlyCap: `$${monthlyCap.toFixed(2)} / mo`,
+            runLimits: `Main ${maxSteps} · Sub ${subMaxSteps}`,
+          };
+        }
         const providers = catalogQuery.data?.providers;
         const activeSlug = catalogQuery.data?.active_provider;
         const activeProv = Array.isArray(providers) ? providers.find((p) => p.slug === activeSlug) : undefined;
@@ -527,6 +559,7 @@ export default function HomeScreen() {
     mcpQuery.data,
     chunksQuery.data,
     contextQuery.data,
+    spendQuery.data,
   ]);
 
   const panelsError = errorMessage(widgetsQuery.error);
@@ -542,7 +575,8 @@ export default function HomeScreen() {
     errorMessage(catalogQuery.error) ??
     errorMessage(mcpQuery.error) ??
     errorMessage(chunksQuery.error) ??
-    errorMessage(contextQuery.error);
+    errorMessage(contextQuery.error) ??
+    errorMessage(spendQuery.error);
 
   const retryAll = async () => {
     setRefreshing(true);
@@ -557,6 +591,7 @@ export default function HomeScreen() {
         mcpQuery.refetch(),
         chunksQuery.refetch(),
         contextQuery.refetch(),
+        spendQuery.refetch(),
       ]);
     } finally {
       setRefreshing(false);
@@ -577,6 +612,24 @@ export default function HomeScreen() {
       : HOME_FIXTURES.memory.tiles.map((tile) =>
           tile.kicker === 'Indexed Chunks' ? { ...tile, value: live.indexedChunks as string } : tile,
         );
+
+  const spendData = spendQuery.data;
+  const spendOk =
+    spendData !== undefined &&
+    typeof spendData.spent_usd_monthly === 'number' &&
+    Number.isFinite(spendData.spent_usd_monthly) &&
+    typeof spendData.monthly_cap_usd === 'number' &&
+    Number.isFinite(spendData.monthly_cap_usd) &&
+    spendData.monthly_cap_usd > 0;
+  const spendKicker = spendOk ? 'Spent this month' : 'Monthly cap';
+  const spendValue = spendOk
+    ? `$${Math.max(0, (spendData as { spent_usd_monthly: number }).spent_usd_monthly).toFixed(2)} of $${(spendData as { monthly_cap_usd: number }).monthly_cap_usd.toFixed(2)}`
+    : (live.usage ?? HOME_FIXTURES.usage).monthlyCap;
+  const spendRatio =
+    spendOk && spendData
+      ? Math.max(0, (spendData as { spent_usd_monthly: number }).spent_usd_monthly) /
+        (spendData as { monthly_cap_usd: number }).monthly_cap_usd
+      : null;
 
   return (
     <ScrollView
@@ -603,33 +656,43 @@ export default function HomeScreen() {
           onPressProactivity={() => router.replace('/chat')}
         />
       </SectionEntrance>
-      {/* Mobile view switcher on its own row (home.md §1.5), above the
-          section header rows. */}
-      <View style={styles.switcherRow}>
-        <ViewSwitcher value={view} onChange={setView} />
-      </View>
       {topError ? <HomeErrorCard message={topError} onRetry={() => void retryAll()} /> : null}
-      {view === 'panels' ? (
-        <SectionEntrance delay={40}>
-          <PanelsGroup
-            panels={live.panels}
-            panelsStatus={panelsStatus}
-            panelsError={panelsError}
-            onRetryPanels={() => void widgetsQuery.refetch()}
-            stats={live.stats}
-            memoryMeta={HOME_FIXTURES.memory.meta}
-            memoryTiles={memoryTiles}
-          />
-        </SectionEntrance>
-      ) : (
-        <SectionEntrance delay={80}>
-          <UsageGroup
-            usage={live.usage ?? HOME_FIXTURES.usage}
-            provider={live.provider ?? HOME_FIXTURES.provider}
-            configs={live.configs ?? HOME_FIXTURES.configs}
-          />
-        </SectionEntrance>
-      )}
+      <SectionEntrance delay={40}>
+        <CostStrip
+          model={(live.provider ?? HOME_FIXTURES.provider).model}
+          usageLabel={`${(live.provider ?? HOME_FIXTURES.provider).used} ${(live.provider ?? HOME_FIXTURES.provider).limitSuffix}`}
+          usagePct={(live.provider ?? HOME_FIXTURES.provider).progressPct}
+          lastCall={(live.provider ?? HOME_FIXTURES.provider).lastCall}
+          compactLeft={(live.provider ?? HOME_FIXTURES.provider).compactLeft}
+          spendKicker={spendKicker}
+          spendValue={spendValue}
+          spendRatio={spendRatio}
+          runLimits={(live.usage ?? HOME_FIXTURES.usage).runLimits}
+        />
+      </SectionEntrance>
+      <SectionEntrance delay={40}>
+        <PanelsGroup
+          panels={live.panels}
+          panelsStatus={panelsStatus}
+          panelsError={panelsError}
+          onRetryPanels={() => void widgetsQuery.refetch()}
+          stats={live.stats}
+          memoryMeta={HOME_FIXTURES.memory.meta}
+          memoryTiles={memoryTiles}
+        />
+      </SectionEntrance>
+      <SectionEntrance delay={80}>
+        <View style={styles.stackGap}>
+          <Text style={[styles.sectionLabel, { color: colors['text-muted'] }]}>
+            Usage and Runtime
+          </Text>
+        </View>
+        <UsageGroup
+          usage={live.usage ?? HOME_FIXTURES.usage}
+          provider={live.provider ?? HOME_FIXTURES.provider}
+          configs={live.configs ?? HOME_FIXTURES.configs}
+        />
+      </SectionEntrance>
     </ScrollView>
   );
 }
@@ -643,11 +706,15 @@ const styles = StyleSheet.create({
     paddingTop: 112,
     paddingBottom: 48,
   },
-  switcherRow: {
-    // Own row for the mobile view switcher: keeps the trigger clear of the
-    // greeting pill above and the section kicker row below.
-    marginBottom: 16,
-    zIndex: 10,
+  stackGap: {
+    marginBottom: 12,
+    paddingHorizontal: 4,
+  },
+  sectionLabel: {
+    fontSize: 11.5,
+    fontWeight: '500',
+    textTransform: 'uppercase',
+    letterSpacing: 0.92,
   },
   errorWrap: {
     marginBottom: 16,

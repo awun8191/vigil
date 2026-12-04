@@ -8,6 +8,7 @@ state machine and the journal in :mod:`state`, and the barrier invariant in
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, AsyncIterator, Mapping, Sequence
@@ -127,6 +128,64 @@ class MCPToolRegistryExecutor:
         return getattr(self.inner, name)
 
 
+#: A turn that needs no tools: short, no question, no task verbs. These run
+#: the loop with an empty tool list so a "hi" costs the system prompt plus the
+#: greeting instead of ~11k tokens of tool schemas on every model call.
+TRIVIAL_GREETING_RE = re.compile(
+    r"^(hi+|hey+|hello+|yo|sup|howdy|hiya|namaste|good\s?(morning|afternoon|evening|day))"
+    r"[!.,\s]*$",
+    re.IGNORECASE,
+)
+
+#: Upper bound on characters for the fast path; anything longer can hide a task.
+TRIVIAL_GREETING_MAX_CHARS = 40
+
+
+#: Tool names shipped on the factory ``vigil-default`` config. Search, the
+#: browser, memory, ask_user, and skill loading cover simple turns; the cohort
+#: expansion in ``_expand_declared_tools`` stays off for this set so subagent,
+#: card, widget, and task tools do not bill their schemas on every call.
+#: Existing rows are never narrowed: only new factory rows and untouched
+#: factory-default rows carry this list.
+CURATED_DEFAULT_TOOLS: tuple[str, ...] = (
+    "web_search",
+    "web_fetch",
+    "browser_navigate",
+    "browser_snapshot",
+    "browser_click",
+    "browser_type",
+    "browser_scroll",
+    "browser_press_key",
+    "browser_extract",
+    "browser_cua_task",
+    "memory",
+    "memory_search",
+    "ask_user",
+    "skill_load",
+)
+
+#: Marker key inside ``AgentConfigDTO.limits``. False keeps the legacy cohort
+#: expansion off for curated rows; absent or true preserves legacy behavior.
+TOOL_COHORT_EXPANSION_LIMIT_KEY = "expand_tool_cohort"
+
+#: Enforced per-run budget on the factory default, in micro-USD ($0.50).
+#: ``record_cost_micros`` hard-fails the run past this; 0 still means no
+#: ceiling, but no factory row ships 0 anymore.
+DEFAULT_RUN_BUDGET_MICROS = 500_000
+
+
+def is_trivial_greeting(text: str | None) -> bool:
+    """Return True when a turn is small talk with no actionable content."""
+    if not text:
+        return False
+    stripped = text.strip()
+    if not stripped or len(stripped) > TRIVIAL_GREETING_MAX_CHARS:
+        return False
+    if "?" in stripped:
+        return False
+    return TRIVIAL_GREETING_RE.match(stripped) is not None
+
+
 class RunsService:
     """Agent execution harness that satisfies RunsRepository through duck typing.
 
@@ -222,18 +281,20 @@ class RunsService:
                 )
         return schemas
 
-    def _expand_declared_tools(self, raw_declared: Sequence[str]) -> list[str]:
+    def _expand_declared_tools(
+        self, raw_declared: Sequence[str], *, expand_cohort: bool = True
+    ) -> list[str]:
         """Expand legacy default browser/memory tool lists and append registered MCP tools."""
         declared = list(raw_declared)
         seen = set(declared)
-        if "browser_navigate" in seen:
+        if expand_cohort and "browser_navigate" in seen:
             from src.modules.runs.tools.browser import BROWSER_TOOLS
 
             for btool in BROWSER_TOOLS:
                 if btool.name not in seen:
                     declared.append(btool.name)
                     seen.add(btool.name)
-        if "manage_tasks" in seen or "skill_load" in seen:
+        if expand_cohort and ("manage_tasks" in seen or "skill_load" in seen):
             for core_tool in (
                 "memory",
                 "memory_search",
@@ -1198,11 +1259,12 @@ class RunsService:
         return micros
 
     async def record_cost_micros(self, run_id: UUID, amount_micros: int) -> RunDTO:
-        """Charge one run and fail any ancestor whose budget is exceeded.
+        """Charge one run and fail it or any ancestor whose budget is exceeded.
 
         A child charges its parent: the cost counts toward every ancestor
-        budget up to the root. When the subtree sum of an ancestor exceeds
-        its ``limits.max_cost_micros``, that ancestor fails.
+        budget up to the root. The run itself is checked first against its own
+        subtree total, then each ancestor up the chain, so a root run with a
+        bound cap fails on its own spend. A limit of 0 or less means no ceiling.
 
         Args:
             run_id: Run that spent the amount.
@@ -1218,18 +1280,25 @@ class RunsService:
         if run is None:
             raise NotFoundError(f"Run {run_id} not found")
         await self.journal.add_cost_micros(run_id, amount_micros)
-        for ancestor_id in await self._ancestor_ids(run_id):
+        # The run itself first: a root run has no ancestors, so checking only
+        # ancestors would leave its own cap unenforced on its own spend.
+        for ancestor_id in [run_id, *await self._ancestor_ids(run_id)]:
             limit = await self._budget_limit_micros(ancestor_id)
             if limit <= 0:
                 continue
             total = await self._subtree_cost_micros(ancestor_id)
             if total > limit:
+                budget_error = RuntimeError(
+                    f"run budget exceeded: subtree cost {total} micros "
+                    f"is above max_cost_micros {limit}"
+                )
+                # Stable machine code for clients: the copy layer binds the
+                # "hit its cost cap" message and retry affordance to this,
+                # while `message` stays the diagnostic record.
+                budget_error.code = "budget_exceeded"  # type: ignore[attr-defined]
                 await self._fail_run(
                     ancestor_id,
-                    RuntimeError(
-                        f"run budget exceeded: subtree cost {total} micros "
-                        f"is above max_cost_micros {limit}"
-                    ),
+                    budget_error,
                 )
         updated = await self.journal.get_run(run_id)
         assert updated is not None
@@ -1315,6 +1384,27 @@ class RunsService:
         """Return the messages of a run in chronological order."""
         return await self.journal.list_messages(run_id)
 
+    async def is_greeting_only_run(self, run_id: UUID) -> bool:
+        """Return True when the run's only user turn is trivial small talk.
+
+        A greeting-only run executes the loop with no tool schemas: the model
+        answers directly, so "hi" costs one short call instead of the full
+        ~11k-token tool preamble on every iteration. Any second user turn, any
+        attachment-flavoured prompt, or any read failure keeps the full tools.
+        """
+        try:
+            messages = await self.get_messages_for_run(run_id)
+        except Exception:  # noqa: BLE001 - a greeting must never fail a run
+            return False
+        user_texts = [
+            message.content
+            for message in messages
+            if message.role == "user" and (message.content or "").strip()
+        ]
+        if len(user_texts) != 1:
+            return False
+        return is_trivial_greeting(user_texts[0])
+
     async def save_run_step(self, data: RunStepCreateDTO) -> RunStepDTO:
         """Record one step event."""
         return await self.journal.append_step(data)
@@ -1348,21 +1438,42 @@ class RunsService:
     ) -> AgentConfigDTO:
         """Return the default Vigil agent configuration, creating it once.
 
-        The read path calls this, so it never rewrites a row that exists: a
-        client that edited the ``approval_policy`` or the ``system_prompt`` of
-        ``vigil-default`` keeps its edit, and a GET has no write side effect.
-        Only an absent row is inserted. Its ``system_prompt`` carries the
-        conversational voice and writing style rules, the Karpathy engineering
-        guidelines, and the skill catalog, with the 9 bundled skills and all 11
-        harness tools. The ``proactivity`` skill body is background-only and is
-        not in a run prompt yet: it loads only when a caller passes
+        The read path creates an absent row, and it upgrades a row that is
+        still exactly what the old factory wrote (every tool, ``max_cost_micros``
+        0): that row carries the curated tool list, the bound per-run budget,
+        and the expansion marker. Anything else is left alone, so a client that
+        edited the ``approval_policy``, the ``system_prompt``, the tool list,
+        or the limits keeps every edit, and a GET otherwise has no write side
+        effect. Its ``system_prompt`` carries the conversational voice and
+        writing style rules, the Karpathy engineering guidelines, and the
+        skill catalog, with the 9 bundled skills and the curated harness tools.
+        The ``proactivity`` skill body is background-only and is not in a run
+        prompt yet: it loads only when a caller passes
         ``include_proactivity=True`` to
         :func:`~src.modules.runs.core_context.build_core_system_prompt`.
         """
         existing = await self.journal.get_config_by_name(name)
         if existing is not None:
+            if self._is_untouched_factory_default(existing):
+                upgraded = AgentConfigDTO(
+                    id=existing.id,
+                    name=existing.name,
+                    system_prompt=existing.system_prompt,
+                    model=existing.model,
+                    tools=list(CURATED_DEFAULT_TOOLS),
+                    skills=list(existing.skills),
+                    memory_scopes=list(existing.memory_scopes),
+                    approval_policy=dict(existing.approval_policy),
+                    limits={
+                        **dict(existing.limits or {}),
+                        "max_cost_micros": DEFAULT_RUN_BUDGET_MICROS,
+                        TOOL_COHORT_EXPANSION_LIMIT_KEY: False,
+                    },
+                )
+                await self.journal.save_config(upgraded)
+                return upgraded
             return existing
-        tools = list(TOOLS.keys())
+        tools = list(CURATED_DEFAULT_TOOLS)
         skills = list(DEFAULT_BUNDLED_SKILLS)
         expected_prompt = await build_core_system_prompt(
             custom_instructions,
@@ -1379,11 +1490,29 @@ class RunsService:
             skills=skills,
             memory_scopes=["global"],
             approval_policy=approval_policy,
-            # The agent_configs check constraint requires the max_cost_micros key;
-            # 0 means no budget ceiling (see record_cost_micros, limit <= 0 skips).
-            limits={"max_cost_micros": 0},
+            # The agent_configs check constraint requires the max_cost_micros key.
+            # The factory default binds $0.50 per run (see DEFAULT_RUN_BUDGET_MICROS).
+            limits={
+                "max_cost_micros": DEFAULT_RUN_BUDGET_MICROS,
+                TOOL_COHORT_EXPANSION_LIMIT_KEY: False,
+            },
         )
         return await self.journal.save_config(config)
+
+    @staticmethod
+    def _is_untouched_factory_default(config: AgentConfigDTO) -> bool:
+        """Return True when a row is exactly what the old factory wrote.
+
+        The old factory wrote every registered tool with ``max_cost_micros`` 0
+        (no ceiling). Only such a row is safe to upgrade in place: any edit to
+        the tool list or the limits means a human or client owns the row.
+        """
+        try:
+            if int((config.limits or {}).get("max_cost_micros", 0)) != 0:
+                return False
+        except (TypeError, ValueError):
+            return False
+        return set(config.tools or []) == set(TOOLS.keys())
 
     # -- domain orchestration ---------------------------------------------
 
@@ -1638,9 +1767,17 @@ class RunsService:
         # empty tool list and the model refuses work it could do.
         config = await self.journal.get_config(run.config_id)
         raw_declared = list(config.tools) if config is not None and config.tools is not None else []
-        declared = self._expand_declared_tools(raw_declared)
+        expand_cohort = True
+        if config is not None and config.limits is not None:
+            expand_cohort = config.limits.get(TOOL_COHORT_EXPANSION_LIMIT_KEY, True) is not False
+        declared = self._expand_declared_tools(raw_declared, expand_cohort=expand_cohort)
         policy = self.resolve_partition_policy(config)
         schemas = self.resolve_tool_schemas(declared)
+        if await self.is_greeting_only_run(run.id):
+            # Small talk needs no tools: skip the ~11k-token schema preamble so
+            # a "hi" costs one short model call. The loop, SSE stream, steps,
+            # and history are unchanged, and any non-greeting keeps full tools.
+            schemas = []
         system_prompt_override = await self._build_personalized_run_prompt(run, config)
         main_max, sub_max, _ = await self._resolve_user_runtime_limits(run)
         is_subagent = run.parent_run_id is not None

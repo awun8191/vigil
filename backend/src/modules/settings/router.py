@@ -12,6 +12,7 @@ from src.modules.auth.repository import UserDTO
 from src.modules.settings.data import (
     AuditLogResponse,
     ModelCatalogResponse,
+    MonthlySpendResponse,
     SystemLimitsResponse,
     UserSettingsResponse,
     UserSettingsUpdateRequest,
@@ -36,6 +37,7 @@ def build_settings_router(settings: Settings) -> APIRouter:
       - GET /api/v1/settings
       - PATCH /api/v1/settings
       - GET /api/v1/settings/limits
+      - GET /api/v1/settings/spend
       - GET /api/v1/settings/audit-logs
     """
     router = APIRouter(prefix="/settings", tags=["Settings"])
@@ -81,6 +83,18 @@ def build_settings_router(settings: Settings) -> APIRouter:
         _user: UserDTO = Depends(get_current_user),
     ) -> SystemLimitsResponse:
         return service.get_system_limits()  # type: ignore[attr-defined]
+
+    @router.get(
+        "/spend",
+        response_model=MonthlySpendResponse,
+        status_code=status.HTTP_200_OK,
+        summary="Get Accumulated Monthly Spend",
+    )
+    async def get_monthly_spend(
+        service: SettingsRepository = Depends(get_settings_service),
+        user: UserDTO = Depends(get_current_user),
+    ) -> MonthlySpendResponse:
+        return await service.get_monthly_spend(user.id)  # type: ignore[attr-defined]
 
     @router.get(
         "/audit-logs",

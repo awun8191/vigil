@@ -40,8 +40,9 @@ function AppShell() {
 
 /**
  * The shell must never render unauthenticated. A 401 anywhere lands here exactly once, because
- * `setAuthFailureHandler` is debounced per token in `lib/api.ts`. `/pair` and `/landing` stay
- * accessible when unpaired; every authenticated route ejects unauthenticated visitors to `/pair`.
+ * `setAuthFailureHandler` is debounced per token in `lib/api.ts`. `/`, `/landing`, `/pair`, and
+ * `/login` stay accessible when unpaired; every authenticated `/agent` route ejects unauthenticated
+ * visitors to `/pair`.
  */
 function AuthGate({ children }: { children: ReactNode }) {
   const status = useSession((state) => state.status);
@@ -54,7 +55,7 @@ function AuthGate({ children }: { children: ReactNode }) {
       queryClient.clear();
       expire();
     });
-    void hydrate(() => api.me());
+    void hydrate(() => api.me(), api.refreshSession);
     return () => setAuthFailureHandler(null);
   }, [hydrate, expire]);
 
@@ -73,14 +74,19 @@ function AuthGate({ children }: { children: ReactNode }) {
   }
 
   if (status === 'unauthed') {
-    if (location.pathname === '/pair' || location.pathname === '/landing') {
+    if (
+      location.pathname === '/' ||
+      location.pathname === '/landing' ||
+      location.pathname === '/pair' ||
+      location.pathname === '/login'
+    ) {
       return <>{children}</>;
     }
     return <Navigate to="/pair" replace />;
   }
 
-  if (location.pathname === '/pair') {
-    return <Navigate to="/" replace />;
+  if (location.pathname === '/pair' || location.pathname === '/login') {
+    return <Navigate to="/agent" replace />;
   }
 
   return <>{children}</>;
@@ -94,11 +100,12 @@ export default function App() {
         <AuthGate>
           <Suspense fallback={null}>
             <Routes>
-              <Route path="/pair" element={<PairRoute />} />
-              <Route path="/landing" element={<LandingRoute />} />
+              <Route path="/" element={<LandingRoute />} />
+              <Route path="/landing" element={<Navigate to="/" replace />} />
+              <Route path="/pair" element={<PairRoute defaultMode="pair" />} />
+              <Route path="/login" element={<PairRoute defaultMode="signin" />} />
 
               <Route element={<AppShell />}>
-                <Route path="/" element={<HomeRoute />} />
                 <Route path="/agent" element={<HomeRoute />} />
                 <Route path="/agent/chat" element={<ChatRoute />} />
                 <Route path="/agent/chat/:sessionId" element={<ChatRoute />} />

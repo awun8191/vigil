@@ -10,7 +10,7 @@ Vigil watches your inbox, tasks, and deadlines. It triages each event with a che
 sends you an action card, and runs the long jobs inside a Docker sandbox.
 Every action that leaves your machine waits for your approval.
 
-[Quickstart](#quickstart) · [Documentation](#documentation) · [Configuration](#configuration) · [Development](#development)
+[Live](https://nasirdaud2015--vigil-vigil-api.us-east.modal.run/api/v1/health) · [Quickstart](#quickstart) · [Documentation](#documentation) · [Configuration](#configuration) · [Development](#development)
 
 [![CI](https://github.com/awun8191/vigil/actions/workflows/ci.yml/badge.svg)](https://github.com/awun8191/vigil/actions/workflows/ci.yml)
 ![License](https://img.shields.io/badge/license-Apache--2.0-blue)

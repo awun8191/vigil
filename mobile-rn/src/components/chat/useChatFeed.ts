@@ -126,6 +126,7 @@ export interface ChatFeed {
   busy: boolean;
   streamedText: string;
   runState: ChatRunState | null;
+  activeRunId: string | null;
   capsuleSummary: string | null;
   error: string | null;
   send: (text: string) => void;
@@ -160,18 +161,6 @@ function extractMessageRows(value: unknown): unknown[] | null {
     }
   }
   return null;
-}
-
-function extractSingleMessage(value: unknown): unknown {
-  if (isApiChatMessage(value)) return value;
-  if (Array.isArray(value) && value.length > 0) return value[0];
-  if (value !== null && typeof value === 'object') {
-    const record = value as Record<string, unknown>;
-    for (const key of ['message', 'item', 'data']) {
-      if (isApiChatMessage(record[key])) return record[key];
-    }
-  }
-  return value;
 }
 
 function foldStepRecords(
@@ -233,13 +222,27 @@ export function useChatFeed(): ChatFeed {
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const finalizedRef = useRef<string | null>(null);
   const lastPromptRef = useRef<string | null>(null);
+  const sendInFlightRef = useRef(false);
   const mountedRef = useRef(true);
+  const lastDeltaAtRef = useRef(0);
+  const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Render-path trace: proves stall (no frames, watchdog rescues) versus
+  // chunky render (frames flowing, UI batching). Read via adb logcat with
+  // tag `VigilStream`. Lines are terse and transition-only, no per-token spam.
+  const streamStatsRef = useRef({
+    frames: 0,
+    deltas: 0,
+    syncs: 0,
+    stepsSeen: 0,
+    openedAt: 0,
+  });
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
       if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
+      if (flushTimerRef.current) clearTimeout(flushTimerRef.current);
       streamAbortRef.current?.abort();
     };
   }, []);
@@ -347,6 +350,8 @@ export function useChatFeed(): ChatFeed {
    */
   const syncRunFromServer = useCallback(
     async (runId: string): Promise<string | null> => {
+      const streamStats = streamStatsRef.current;
+      streamStats.syncs += 1;
       try {
         const [runRaw, stepsRaw] = await Promise.all([
           apiRequest<unknown>(`/runs/${runId}`, { timeoutMs: 10_000 }),
@@ -358,6 +363,14 @@ export function useChatFeed(): ChatFeed {
         let current = runStateRef.current ?? createInitialRunState();
         if (stepsRaw !== null) {
           current = foldStepRecords(current, runId, stepsRaw);
+          if (current.steps.length !== streamStats.stepsSeen) {
+            streamStats.stepsSeen = current.steps.length;
+            console.log(
+              `[VigilStream] run ${runId} sync #${streamStats.syncs}: ` +
+                `${streamStats.stepsSeen} steps folded, ` +
+                `${streamStats.frames} frames / ${streamStats.deltas} deltas so far`,
+            );
+          }
           // Preserve locally submitted decision markers so an answered card never flickers back to pending.
           const prevApprovals = runStateRef.current?.approvals ?? [];
           if (prevApprovals.length > 0 && current.approvals.length > 0) {
@@ -413,6 +426,13 @@ export function useChatFeed(): ChatFeed {
       const token = useSessionStore.getState().token;
       const headers: Record<string, string> = {};
       if (token) headers['Authorization'] = `Bearer ${token}`;
+      const stats = streamStatsRef.current;
+      stats.frames = 0;
+      stats.deltas = 0;
+      stats.syncs = 0;
+      stats.stepsSeen = runStateRef.current?.steps.length ?? 0;
+      stats.openedAt = Date.now();
+      console.log(`[VigilStream] run ${runId} stream open (cursor ${lastEventId})`);
 
       const handleDisconnect = () => {
         if (!mountedRef.current || controller.signal.aborted) return;
@@ -458,6 +478,39 @@ export function useChatFeed(): ChatFeed {
           });
           if (!frame) return;
           if (frame.run_id && frame.run_id !== runId) return;
+          const trace = streamStatsRef.current;
+          trace.frames += 1;
+          if (frame.event_type === 'message_delta') trace.deltas += 1;
+          // Heartbeat every 25 deltas: deltas flowing means the backend emits
+          // and the socket is alive, so a blank screen is render, not stall.
+          if (trace.deltas > 0 && trace.deltas % 25 === 0) {
+            console.log(
+              `[VigilStream] run ${runId}: ${trace.frames} frames / ` +
+                `${trace.deltas} deltas in ${Date.now() - trace.openedAt}ms`,
+            );
+          }
+          // Throttle incremental deltas: fold into ref now, flush UI at most
+          // every 80ms so a 48-char/0.08s batch burst does not setState per token.
+          if (frame.event_type === 'message_delta') {
+            const next = applyRunFrame(
+              runStateRef.current ?? createInitialRunState(),
+              frame,
+            );
+            runStateRef.current = next;
+            lastDeltaAtRef.current = Date.now();
+            if (flushTimerRef.current) return;
+            flushTimerRef.current = setTimeout(() => {
+              flushTimerRef.current = null;
+              if (!mountedRef.current) return;
+              if (activeRunIdRef.current !== runId) return;
+              setRunStateBoth(runStateRef.current);
+            }, 80);
+            return;
+          }
+          if (flushTimerRef.current) {
+            clearTimeout(flushTimerRef.current);
+            flushTimerRef.current = null;
+          }
           const next = applyRunFrame(
             runStateRef.current ?? createInitialRunState(),
             frame,
@@ -467,9 +520,21 @@ export function useChatFeed(): ChatFeed {
             void finalizeRun(runId, next);
           }
         },
-        onDone: handleDisconnect,
+        onDone: () => {
+          const done = streamStatsRef.current;
+          console.log(
+            `[VigilStream] run ${runId} stream closed after ` +
+              `${done.frames} frames / ${done.deltas} deltas / ${done.syncs} syncs`,
+          );
+          handleDisconnect();
+        },
         onError: (streamError) => {
           if (!mountedRef.current || controller.signal.aborted) return;
+          const failed = streamStatsRef.current;
+          console.log(
+            `[VigilStream] run ${runId} stream error after ` +
+              `${failed.frames} frames / ${failed.deltas} deltas: ${streamError.message}`,
+          );
           if (/401/.test(streamError.message)) {
             void useSessionStore.getState().expireSession();
             return;
@@ -482,11 +547,13 @@ export function useChatFeed(): ChatFeed {
   );
 
   // Watchdog poll while a run is active so buffered/half-open mobile SSE sockets
-  // always catch completion or step progress within ~2.5s.
+  // always catch completion or step progress within ~2.5s. Skipped while
+  // deltas are flowing so SSE remains the single driver during streaming.
   useEffect(() => {
     if (!activeRunId) return undefined;
     const interval = setInterval(() => {
       if (activeRunIdRef.current === activeRunId) {
+        if (Date.now() - lastDeltaAtRef.current < 3000) return;
         void syncRunFromServer(activeRunId);
       }
     }, 2_500);
@@ -719,7 +786,10 @@ export function useChatFeed(): ChatFeed {
   const send = useCallback(
     (text: string) => {
       const content = text.trim();
-      if (!content || sending) return;
+      // Ref guard, not the `sending` state closure: two taps inside one render
+      // frame both see `sending === false` and would post twice.
+      if (!content || sending || sendInFlightRef.current) return;
+      sendInFlightRef.current = true;
 
       // If an `ask_user` prompt is currently waiting for an answer and the user
       // types directly into the bottom composer, treat their message as the answer!
@@ -731,6 +801,8 @@ export function useChatFeed(): ChatFeed {
         void decideApproval(pendingAsk.approvalId, 'approved', {
           answers,
           decisionNote: JSON.stringify({ answers }),
+        }).finally(() => {
+          sendInFlightRef.current = false;
         });
         return;
       }
@@ -748,6 +820,7 @@ export function useChatFeed(): ChatFeed {
           } catch (cause) {
             failWith(cause);
           } finally {
+            sendInFlightRef.current = false;
             if (mountedRef.current) setSending(false);
           }
         })();
@@ -762,6 +835,7 @@ export function useChatFeed(): ChatFeed {
         try {
           target = await ensureSession();
         } catch {
+          sendInFlightRef.current = false;
           if (mountedRef.current) setSending(false);
           return;
         }
@@ -775,41 +849,12 @@ export function useChatFeed(): ChatFeed {
           createdAt: iso,
           sending: true,
         });
+        // Single-writer contract (web parity): the run owns the persisted user
+        // row via `initial_prompt` (backend `start_run` appends it). Posting to
+        // `/chat/sessions/{id}/messages` as well wrote the same turn twice and
+        // the history reload after finalize rendered two identical bubbles.
+        // The optimistic local carries the turn until that reload swaps it.
         try {
-          const echo = extractSingleMessage(
-            await apiRequest<unknown>(
-              `/chat/sessions/${target}/messages`,
-              { method: 'POST', body: { content } },
-            ),
-          );
-          if (mountedRef.current) {
-            if (isApiChatMessage(echo)) {
-              const [mapped] = toUiMessages([echo]);
-              setMessages((current) =>
-                current
-                  ? current.map((message) =>
-                      message.id === localId
-                        ? {
-                            ...message,
-                            id: mapped?.id ?? localId,
-                            sending: undefined,
-                          }
-                        : message,
-                    )
-                  : current,
-              );
-            } else {
-              setMessages((current) =>
-                current
-                  ? current.map((message) =>
-                      message.id === localId
-                        ? { ...message, sending: undefined }
-                        : message,
-                    )
-                  : current,
-              );
-            }
-          }
           const config = await apiRequest<unknown>('/runs/configs/default');
           const configId = isAgentConfig(config) ? config.id : null;
           if (!configId) throw new Error('The agent configuration is unavailable.');
@@ -822,6 +867,17 @@ export function useChatFeed(): ChatFeed {
             },
           });
           if (!isRun(run)) throw new Error('The run did not start.');
+          if (mountedRef.current) {
+            setMessages((current) =>
+              current
+                ? current.map((message) =>
+                    message.id === localId
+                      ? { ...message, sending: undefined }
+                      : message,
+                  )
+                : current,
+            );
+          }
           finalizedRef.current = null;
           setActiveRunIdBoth(run.id);
           setRunStateBoth(createInitialRunState());
@@ -846,6 +902,7 @@ export function useChatFeed(): ChatFeed {
           }
           failWith(cause);
         } finally {
+          sendInFlightRef.current = false;
           if (mountedRef.current) setSending(false);
         }
       })();
@@ -930,6 +987,7 @@ export function useChatFeed(): ChatFeed {
     busy: sending || streaming,
     streamedText: runState?.streamedText ?? '',
     runState,
+    activeRunId,
     capsuleSummary,
     error,
     send,

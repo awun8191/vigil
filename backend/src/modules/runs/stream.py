@@ -65,10 +65,11 @@ def parse_last_event_id(raw_value: str | None, fallback: int = 0) -> int:
 
 
 #: Event types a client renders as content. Everything else is internal
-#: play-by-play: thoughts, individual tool calls and their results, and token
-#: deltas. A measured turn wrote 37 steps, of which only these carried content
-#: the screen shows. Recording keeps every step for history; the live stream
-#: sends only these, so a phone receives about three frames per turn.
+#: play-by-play: individual tool calls and their results. Deltas stream
+#: incrementally so the phone renders reply text while the model is still
+#: generating; recording keeps every step for history. The loop batches
+#: deltas (48 chars / 0.08s), so a turn sends a bounded burst, not one
+#: commit per fragment.
 STREAMED_EVENT_TYPES: frozenset[str] = frozenset(
     {
         "run_completed",      # final text, rendered output, attachments
@@ -77,6 +78,7 @@ STREAMED_EVENT_TYPES: frozenset[str] = frozenset(
         "run_failed",         # an error the user must see
         "run_paused",         # the run stopped and the stream may end
         "thought",            # single progress marker, replaces step detail
+        "message_delta",      # incremental assistant text, batched by the loop
     }
 )
 

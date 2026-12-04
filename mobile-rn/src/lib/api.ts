@@ -217,6 +217,13 @@ export interface TodayResponse {
   recommended_move_status?: string | null;
 }
 
+export interface MonthlySpendResponse {
+  spent_usd_monthly: number;
+  monthly_cap_usd: number;
+  per_run_cap_usd: number;
+  month_start: string;
+}
+
 export interface ContextUsageResponse {
   session_id: string;
   model: string;
@@ -420,4 +427,28 @@ export function getToday(): Promise<TodayResponse> {
 
 export function getContextUsage(): Promise<ContextUsageResponse> {
   return apiRequest<ContextUsageResponse>('/runs/context');
+}
+
+export function getMonthlySpend(): Promise<MonthlySpendResponse> {
+  return apiRequest<MonthlySpendResponse>('/settings/spend');
+}
+
+/** Public stream URL for one artifact (caller adds auth headers for expo-image). */
+export function artifactStreamUrl(artifactId: string): string {
+  return buildUrl(`/artifacts/${encodeURIComponent(artifactId)}/stream`);
+}
+
+/** Current bearer headers for native image loading (expo-image `headers`). */
+export function getArtifactAuthHeaders(): Record<string, string> {
+  const token = tokenProvider?.() ?? null;
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+export interface RunArtifactRow {
+  id: string;
+  path: string;
+}
+
+export function listRunArtifacts(runId: string): Promise<RunArtifactRow[]> {
+  return apiRequest<RunArtifactRow[]>(`/artifacts/run/${encodeURIComponent(runId)}`);
 }

@@ -75,8 +75,8 @@ export const HOME_FIXTURES = {
   },
   usage: {
     spent: '$0.50',
-    capSuffix: '/ $15.00 monthly cap',
-    progressPct: 20,
+    capSuffix: 'per-run cap · $15.00 monthly cap',
+    progressPct: 8,
     monthlyCap: '$15.00 / mo',
     runLimits: 'Main 40 · Sub 15',
   },

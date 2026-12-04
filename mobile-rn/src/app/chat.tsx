@@ -26,6 +26,10 @@ import { useAppearanceStore } from '@/components/settings/appearanceStore';
 import { AssistantMessage, DayDivider, StreamingRow, UserMessage } from '@/components/chat/MessageRow';
 import { ThinkingCapsule } from '@/components/chat/ThinkingCapsule';
 import { InlineApprovalCard } from '@/components/chat/InlineApprovalCard';
+import { LiveBrowserCard } from '@/components/chat/LiveBrowserCard';
+import type { BrowserPreview } from '@/components/chat/LiveBrowserCard';
+import { buildBrowserPreviews } from '@/components/chat/browserPreviews';
+import { apiRequest, artifactStreamUrl, getArtifactAuthHeaders, listRunArtifacts } from '@/lib/api';
 import { Composer } from '@/components/chat/Composer';
 import { EmptyState } from '@/components/chat/EmptyState';
 import { chatToken } from '@/components/chat/chatTokens';
@@ -48,10 +52,76 @@ export default function ChatScreen() {
   const [showJump, setShowJump] = useState(false);
   const [reduceMotion, setReduceMotion] = useState(false);
   const feed = useChatFeed();
+  const [browserPreviews, setBrowserPreviews] = useState<BrowserPreview[]>([]);
+  const [takeOverBusy, setTakeOverBusy] = useState(false);
 
   useEffect(() => {
     AccessibilityInfo.isReduceMotionEnabled().then(setReduceMotion).catch(() => {});
   }, []);
+
+  // Resolve browser tool steps to screenshot previews for the active run.
+  // Polls steps + artifacts while streaming so the preview appears alongside
+  // incremental text; screenshotUri is the authenticated artifact stream URL,
+  // headers come from the session token (no secrets in the view layer).
+  useEffect(() => {
+    const runId = feed.activeRunId;
+    if (!runId) {
+      setBrowserPreviews([]);
+      return;
+    }
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const [stepsRaw, artifactsRaw] = await Promise.all([
+          apiRequest<unknown>(`/runs/${runId}/steps`, { timeoutMs: 10_000 }).catch(() => null),
+          listRunArtifacts(runId).catch(() => []),
+        ]);
+        if (cancelled || stepsRaw === null) return;
+        const steps = Array.isArray(stepsRaw)
+          ? stepsRaw
+              .filter((s): s is Record<string, unknown> => typeof s === 'object' && s !== null)
+              .map((s) => ({
+                step_number: typeof s['step_number'] === 'number' ? (s['step_number'] as number) : 0,
+                event_type: typeof s['event_type'] === 'string' ? (s['event_type'] as string) : '',
+                payload:
+                  s['payload'] !== null && typeof s['payload'] === 'object'
+                    ? (s['payload'] as Record<string, unknown>)
+                    : {},
+              }))
+          : [];
+        const artifacts = artifactsRaw.map((a) => ({
+          id: a.id,
+          path: a.path ?? '',
+        }));
+        const built = buildBrowserPreviews(steps, artifacts);
+        if (!cancelled && built.length > 0) {
+          setBrowserPreviews(
+            built.map((p) => ({
+              ...p,
+              screenshotUri: p.screenshotArtifactId ? artifactStreamUrl(p.screenshotArtifactId) : null,
+              history: p.history.map((h) => ({
+                ...h,
+                screenshotUri: h.screenshotArtifactId
+                  ? artifactStreamUrl(h.screenshotArtifactId)
+                  : null,
+              })),
+            })),
+          );
+        }
+      } catch {
+        // Preview is best-effort; streaming text still renders without it.
+      }
+    };
+    void load();
+    // Preview poll stays on a slow 5s cadence even while streaming so SSE
+    // deltas remain the single fast driver and we avoid a 2s poll stacking
+    // setState on top of every token flush.
+    const timer = setInterval(load, 5000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [feed.activeRunId, feed.streaming]);
 
   const isNearBottom = () => {
     const { y, height, content } = metrics.current;
@@ -72,6 +142,47 @@ export default function ChatScreen() {
 
   const jumpToLatest = (animated = !reduceMotion) => {
     scrollRef.current?.scrollToEnd({ animated });
+  };
+
+  const handleElementTap = (target: { selector: string; x: number; y: number; label: string }) => {
+    const runId = feed.activeRunId;
+    if (!runId) return;
+    const instruction = target.selector
+      ? `Click ${target.selector} (${target.label}) at (${target.x}, ${target.y})`
+      : `Click at (${target.x}, ${target.y})`;
+    void apiRequest(`/runs/${runId}/steer`, {
+      method: 'POST',
+      body: { instruction, priority: 'urgent' },
+    }).catch(() => {});
+  };
+
+  const handleTakeOver = (url: string) => {
+    const runId = feed.activeRunId;
+    if (!runId || takeOverBusy) return;
+    setTakeOverBusy(true);
+    void (async () => {
+      try {
+        await apiRequest(`/runs/${runId}/steer`, {
+          method: 'POST',
+          body: {
+            instruction:
+              'Pause browser actions, the user is taking over the live browser. Do not click or type until the user hands control back.',
+            priority: 'urgent',
+          },
+        }).catch(() => {});
+        const { openBrowserAsync } = await import('expo-web-browser');
+        await openBrowserAsync(url).catch(() => {});
+      } finally {
+        await apiRequest(`/runs/${runId}/steer`, {
+          method: 'POST',
+          body: {
+            instruction: 'The user closed the live browser takeover, resume from the current page snapshot.',
+            priority: 'normal',
+          },
+        }).catch(() => {});
+        setTakeOverBusy(false);
+      }
+    })();
   };
 
   const messages = feed.messages;
@@ -200,6 +311,7 @@ export default function ChatScreen() {
             summary={activeSummary}
             active
             defaultOpen={showReasoning && (feed.runState?.steps.length ?? 0) > 0}
+            progressKey={`${feed.streamedText.length}:${feed.runState?.steps.length ?? 0}:${activeSummary}`}
           />
         ) : null}
 
@@ -209,6 +321,24 @@ export default function ChatScreen() {
             palette={{ theme, colors }}
             reduced={reduceMotion}
           />
+        ) : null}
+
+        {browserPreviews.length > 0 ? (
+          <View style={{ width: '100%', gap: 8 }}>
+            {browserPreviews.map((preview) => (
+              <LiveBrowserCard
+                key={preview.id}
+                preview={preview}
+                live={feed.streaming}
+                colors={colors}
+                theme={theme}
+                imageHeaders={getArtifactAuthHeaders()}
+                onElementTap={handleElementTap}
+                onTakeOver={handleTakeOver}
+                takeOverBusy={takeOverBusy}
+              />
+            ))}
+          </View>
         ) : null}
 
         {/* Approvals and A2UI question cards render inline inside the conversation stream */}

@@ -32,6 +32,8 @@ import type {
   RunSteerResponse,
   RunStep,
   RunUploadResponse,
+  SessionResponse,
+  SignupResponse,
   SubagentRun,
   SseEvent,
   SkillInstallRequest,
@@ -78,6 +80,9 @@ export interface VigilApi {
   readonly mode: 'live' | 'mock';
 
   pair(pairingCode: string, deviceName: string): Promise<PairingResponse>;
+  login(email: string, password: string): Promise<SessionResponse>;
+  signup(email: string, password: string): Promise<SignupResponse>;
+  refreshSession(refreshToken: string): Promise<SessionResponse>;
   me(): Promise<AuthMe>;
   revokeDevice(deviceId: string): Promise<void>;
 

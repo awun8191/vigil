@@ -3,7 +3,7 @@
  * (while active) or check mark (when completed), plus an optional expandable
  * timeline of reasoning and tool steps.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, {
   Easing,
@@ -140,6 +140,7 @@ export function ThinkingCapsule({
   summary,
   active = false,
   defaultOpen = false,
+  progressKey,
 }: {
   steps: CapsuleStep[];
   colors: ThemeTokens;
@@ -147,15 +148,55 @@ export function ThinkingCapsule({
   /** True while the run is actively thinking/streaming. */
   active?: boolean;
   defaultOpen?: boolean;
+  /**
+   * Opaque progress marker (e.g. streamed length plus step count). While
+   * active, the capsule watches it: no change for 2.5s shows a
+   * reconnecting note instead of going blank, with elapsed run time.
+   */
+  progressKey?: string | number;
 }) {
   const hasSteps = steps.length > 0;
   const [open, setOpen] = useState(defaultOpen && hasSteps);
   const [reduced, setReduced] = useState(false);
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [stalled, setStalled] = useState(false);
+  const activeSinceRef = useRef<number | null>(null);
+  const lastKeyRef = useRef<string | number | null>(null);
+  const lastProgressAtRef = useRef<number | null>(null);
   const fade = useSharedValue(defaultOpen && hasSteps ? 1 : 0);
+
+  // The capsule mounts fresh for each run (parent renders it only while a
+  // run is active), so the clock starts at mount and resets on its own.
+  // This effect only writes refs; the ticking interval below owns state.
+  useEffect(() => {
+    if (!active) return;
+    const now = Date.now();
+    if (activeSinceRef.current === null) {
+      activeSinceRef.current = now;
+      lastKeyRef.current = progressKey ?? null;
+      lastProgressAtRef.current = now;
+    } else if (progressKey !== undefined && progressKey !== lastKeyRef.current) {
+      lastKeyRef.current = progressKey;
+      lastProgressAtRef.current = now;
+    }
+  }, [active, progressKey]);
 
   useEffect(() => {
     AccessibilityInfo.isReduceMotionEnabled().then(setReduced).catch(() => {});
   }, []);
+
+  useEffect(() => {
+    if (!active) return;
+    const timer = setInterval(() => {
+      const since = activeSinceRef.current;
+      const lastProgress = lastProgressAtRef.current;
+      if (since !== null) {
+        setElapsedSec(Math.floor((Date.now() - since) / 1000));
+        setStalled(lastProgress !== null && Date.now() - lastProgress > 2500);
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [active]);
 
   useEffect(() => {
     if (!hasSteps) {
@@ -173,8 +214,13 @@ export function ThinkingCapsule({
     opacity: fade.value,
   }));
 
+  const pillLabel =
+    summary +
+    (active ? ` · ${elapsedSec}s` : '') +
+    (active && stalled ? ' · Reconnecting...' : '');
+
   return (
-    <View style={styles.root} accessibilityRole="summary" aria-label={summary}>
+    <View style={styles.root} accessibilityRole="summary" aria-label={pillLabel}>
       <Pressable
         accessibilityRole={hasSteps ? 'button' : undefined}
         disabled={!hasSteps}
@@ -194,7 +240,7 @@ export function ThinkingCapsule({
           <Check size={13} strokeWidth={2.2} color={colors['text-secondary']} />
         )}
         <Text style={[styles.pillText, { color: colors.text }]} numberOfLines={1}>
-          {summary}
+          {pillLabel}
         </Text>
         {hasSteps ? (
           <ChevronDown

@@ -1,9 +1,9 @@
-"""The live stream carries results, not play-by-play.
+"""The live stream carries content frames plus incremental text deltas.
 
 A measured turn recorded 37 steps: 10 thoughts, 9 tool calls, 9 tool results,
-8 message deltas and one completion. The phone received every one of them,
-which is expensive and is not what the screen shows. Only content frames are
-streamed now; the rest stay recorded for history.
+8 message deltas and one completion. Tool calls and results stay recorded
+for history; thoughts, deltas and the completion stream so the phone renders
+incrementally without replaying play-by-play.
 """
 from __future__ import annotations
 
@@ -24,15 +24,16 @@ MEASURED_TURN = (
 def test_a_measured_turn_collapses_to_a_handful_of_frames() -> None:
     streamed = [t for t in MEASURED_TURN if should_stream(t)]
     assert len(MEASURED_TURN) == 37
-    # Ten thoughts become progress markers; the rest is the single completion.
+    # Ten thoughts become progress markers, deltas render incrementally,
+    # the rest is the single completion.
     assert streamed.count("run_completed") == 1
+    assert streamed.count("message_delta") == 8
     assert "tool_call" not in streamed
     assert "tool_result" not in streamed
-    assert "message_delta" not in streamed
 
 
 def test_content_frames_are_streamed() -> None:
-    for name in ("run_completed", "approval_required", "run_failed"):
+    for name in ("run_completed", "approval_required", "run_failed", "message_delta"):
         assert should_stream(name), name
 
 
@@ -69,13 +70,13 @@ def test_the_final_message_payload_is_preserved() -> None:
 
 
 def test_progress_detail_is_not_a_streamed_type() -> None:
-    for name in ("tool_call", "tool_result", "message_delta", "steering_applied"):
+    for name in ("tool_call", "tool_result", "steering_applied"):
         assert not should_stream(name), name
 
 
 def test_the_allowlist_stays_small() -> None:
     # A guard against re-adding play-by-play by accident.
-    assert len(STREAMED_EVENT_TYPES) <= 6
+    assert len(STREAMED_EVENT_TYPES) <= 7
 
 
 @pytest.mark.parametrize("event_type", ["", "unknown_type", "TOOL_CALL"])
