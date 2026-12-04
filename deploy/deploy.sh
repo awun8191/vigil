@@ -35,7 +35,7 @@ done
 
 left=$(
   env -u PYTHONPATH "$MODAL" container list 2>/dev/null \
-    | awk '/ta-/{print $1}' | grep -E '^ta-' | wc -l | tr -d ' '
+    | awk '/^ta-/{c++} END{print c+0}'
 )
 echo "    containers left: $left"
 echo "==> Done. Verify the change is live before you report it."
