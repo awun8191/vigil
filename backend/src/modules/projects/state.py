@@ -50,40 +50,40 @@ def resolve_project_workspace_dir(
     settings: object,
     user_id: UUID,
     slug: str,
+    agent_id: UUID | None = None,
 ) -> Path:
-    """Resolve and create `<WORKSPACE_BASE_PATH>/projects/<user_id>/<slug>` safely."""
-    configured = Path(getattr(settings, "WORKSPACE_BASE_PATH", "/tmp/vigil/workspaces"))
-    candidates = [
-        configured / "projects" / str(user_id) / slug,
-        Path("/tmp/vigil/workspaces") / "projects" / str(user_id) / slug,
-    ]
-    for candidate in candidates:
-        try:
-            candidate.mkdir(parents=True, exist_ok=True)
-            return candidate.resolve()
-        except OSError:
-            continue
-    return candidates[-1]
+    """Resolve and create a project directory inside its agent's workspace.
+
+    Scoped by agent, not by user: two agents can belong to one user and must
+    still not read each other's files. ``agent_id`` defaults to the user id so
+    a caller without an agent still gets a private root, never a shared one.
+    The path is built through ``safe_join``, so a slug cannot climb out.
+    """
+    from src.modules.projects.paths import ensure_agent_dir
+
+    owner = agent_id or user_id
+    return ensure_agent_dir(settings, owner, "projects", slug)
 
 
 def resolve_session_workspace_dir(
     settings: object,
     session_id: UUID | str,
+    agent_id: UUID | str | None = None,
 ) -> Path:
-    """Resolve and create `<WORKSPACE_BASE_PATH>/sessions/<session_id>` safely."""
-    configured = Path(getattr(settings, "WORKSPACE_BASE_PATH", "/tmp/vigil/workspaces"))
+    """Resolve a session directory inside its agent's workspace.
+
+    A bare ``sessions/<session_id>`` had no owner, so any caller holding the id
+    landed in the same directory. The session directory now sits under the
+    agent root: ``agents/<agent_id>/sessions/<session_id>``.
+
+    Without an ``agent_id`` the session is placed under a ``_sessions`` root of
+    its own rather than the shared base, so no unowned tree can be written into.
+    """
+    from src.modules.projects.paths import ensure_agent_dir
+
     sid = str(session_id).strip() or "default"
-    candidates = [
-        configured / "sessions" / sid,
-        Path("/tmp/vigil/workspaces") / "sessions" / sid,
-    ]
-    for candidate in candidates:
-        try:
-            candidate.mkdir(parents=True, exist_ok=True)
-            return candidate.resolve()
-        except OSError:
-            continue
-    return candidates[-1]
+    owner = str(agent_id).strip() if agent_id else "_sessions"
+    return ensure_agent_dir(settings, owner, "sessions", sid)
 
 
 class InMemoryProjectsRepository:

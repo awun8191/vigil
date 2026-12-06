@@ -41,7 +41,16 @@ class AgentConfigModel(Base):
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
     )
-    name: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
+    #: Who owns this agent. Null is a system template, shared by design.
+    #: A configured agent is owned, and its name is unique per owner, so two
+    #: users can each have an agent called "vigil-default" without collision.
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
     system_prompt: Mapped[str] = mapped_column(Text, nullable=False)
     model: Mapped[str] = mapped_column(String(255), nullable=False)
     tools: Mapped[list[str]] = mapped_column(
