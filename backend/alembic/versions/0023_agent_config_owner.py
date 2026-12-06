@@ -38,9 +38,9 @@ def upgrade() -> None:
         "ix_agent_configs_user_id", "agent_configs", ["user_id"], unique=False
     )
 
-    # The old constraint was a plain unique on the name. Drop it by its
-    # auto-generated name, then scope the name to the owner.
-    op.drop_constraint("agent_configs_name_key", "agent_configs", type_="unique")
+    # The shipped constraint is uq_agent_configs_name, a plain unique on the
+    # name. Drop it, then scope the name to the owner.
+    op.drop_constraint("uq_agent_configs_name", "agent_configs", type_="unique")
     op.create_unique_constraint(
         "uq_agent_configs_user_id_name",
         "agent_configs",
@@ -54,7 +54,7 @@ def downgrade() -> None:
         "uq_agent_configs_user_id_name", "agent_configs", type_="unique"
     )
     op.create_unique_constraint(
-        "agent_configs_name_key", "agent_configs", ["name"]
+        "uq_agent_configs_name", "agent_configs", ["name"]
     )
     op.drop_index("ix_agent_configs_user_id", table_name="agent_configs")
     op.drop_constraint(
