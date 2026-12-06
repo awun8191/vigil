@@ -147,6 +147,11 @@ TRIVIAL_GREETING_MAX_CHARS = 40
 #: card, widget, and task tools do not bill their schemas on every call.
 #: Existing rows are never narrowed: only new factory rows and untouched
 #: factory-default rows carry this list.
+#:
+#: The document tools are part of the base set. Without them the agent answers
+#: "I can't make that PDF, I have no file tool", which is the state a user hit
+#: when asking for a report: the tools existed, but the curated list omitted
+#: them. Reading is included so a delivered file can be checked before sending.
 CURATED_DEFAULT_TOOLS: tuple[str, ...] = (
     "web_search",
     "web_fetch",
@@ -162,6 +167,11 @@ CURATED_DEFAULT_TOOLS: tuple[str, ...] = (
     "memory_search",
     "ask_user",
     "skill_load",
+    "read",
+    "read_document",
+    "view_image",
+    "deliver_file",
+    "generate_document",
 )
 
 #: Marker key inside ``AgentConfigDTO.limits``. False keeps the legacy cohort
