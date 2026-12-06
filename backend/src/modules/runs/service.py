@@ -174,6 +174,32 @@ CURATED_DEFAULT_TOOLS: tuple[str, ...] = (
     "generate_document",
 )
 
+#: Curated lists that earlier builds shipped. A row whose tools match one of
+#: these, with the expansion marker off and the factory budget, is still owned
+#: by the factory and is widened to the current list. Without this a row that
+#: was upgraded once could never receive a later addition, which is how the
+#: default agent ended up without the document tools.
+FACTORY_CURATED_HISTORY: tuple[frozenset[str], ...] = (
+    frozenset(
+        {
+            "web_search",
+            "web_fetch",
+            "browser_navigate",
+            "browser_snapshot",
+            "browser_click",
+            "browser_type",
+            "browser_scroll",
+            "browser_press_key",
+            "browser_extract",
+            "browser_cua_task",
+            "memory",
+            "memory_search",
+            "ask_user",
+            "skill_load",
+        }
+    ),
+)
+
 #: Marker key inside ``AgentConfigDTO.limits``. False keeps the legacy cohort
 #: expansion off for curated rows; absent or true preserves legacy behavior.
 TOOL_COHORT_EXPANSION_LIMIT_KEY = "expand_tool_cohort"
@@ -1464,7 +1490,7 @@ class RunsService:
         """
         existing = await self.journal.get_config_by_name(name)
         if existing is not None:
-            if self._is_untouched_factory_default(existing):
+            if self._is_untouched_factory_default(existing) or self._is_factory_curated(existing):
                 upgraded = AgentConfigDTO(
                     id=existing.id,
                     name=existing.name,
@@ -1523,6 +1549,31 @@ class RunsService:
         except (TypeError, ValueError):
             return False
         return set(config.tools or []) == set(TOOLS.keys())
+
+    @staticmethod
+    def _is_factory_curated(config: AgentConfigDTO) -> bool:
+        """Return True when a factory-shipped curated row needs widening.
+
+        The old factory wrote every tool with no budget. The next build wrote
+        the curated list with a budget. Both are factory-owned, so a later
+        build may widen the list; anything that differs is left alone.
+
+        A row already carrying the current list returns False: there is nothing
+        to change, and a plain GET must not write the row.
+        """
+        limits = dict(config.limits or {})
+        if limits.get(TOOL_COHORT_EXPANSION_LIMIT_KEY) is not False:
+            return False
+        try:
+            budget = int(limits.get("max_cost_micros", 0))
+        except (TypeError, ValueError):
+            return False
+        if budget != DEFAULT_RUN_BUDGET_MICROS:
+            return False
+        current = frozenset(config.tools or [])
+        if current == frozenset(CURATED_DEFAULT_TOOLS):
+            return False
+        return any(current == earlier for earlier in FACTORY_CURATED_HISTORY)
 
     # -- domain orchestration ---------------------------------------------
 
