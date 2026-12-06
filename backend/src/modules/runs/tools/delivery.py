@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from src.modules.runs.tools import Tool, ToolContext, ToolResult
 
-DocumentFormat = Literal["markdown", "text", "html", "csv", "docx", "xlsx"]
+DocumentFormat = Literal["markdown", "text", "html", "csv", "docx", "xlsx", "pdf"]
 
 #: File extension for each document format.
 FORMAT_EXTENSIONS: dict[str, str] = {
@@ -28,6 +28,7 @@ FORMAT_EXTENSIONS: dict[str, str] = {
     "csv": ".csv",
     "docx": ".docx",
     "xlsx": ".xlsx",
+    "pdf": ".pdf",
 }
 
 
@@ -309,7 +310,84 @@ def _render_bytes(args: GenerateDocumentArgs) -> bytes:
         return _render_docx_bytes(args)
     if args.format == "xlsx":
         return _render_xlsx_bytes(args)
+    if args.format == "pdf":
+        return _render_pdf_bytes(args)
     return _render(args).encode("utf-8")
+
+
+def _render_pdf_bytes(args: GenerateDocumentArgs) -> bytes:
+    """Lay the document out as a real PDF.
+
+    reportlab is used rather than pypdf because pypdf cannot place text on a
+    page, and rather than a headless browser because the API image has no
+    rendering service. Lines are taken as light markdown: ``#`` is a heading,
+    ``- `` is a bullet, and everything else is a paragraph.
+    """
+    try:
+        from reportlab.lib.pagesizes import A4
+        from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+        from reportlab.lib.units import mm
+        from reportlab.platypus import ListFlowable, ListItem, Paragraph, SimpleDocTemplate, Spacer
+    except ImportError as exc:  # pragma: no cover - install-time failure
+        raise RuntimeError("install reportlab to generate PDF documents") from exc
+
+    buffer = io.BytesIO()
+    doc = SimpleDocTemplate(
+        buffer,
+        pagesize=A4,
+        leftMargin=20 * mm,
+        rightMargin=20 * mm,
+        topMargin=18 * mm,
+        bottomMargin=18 * mm,
+        title=_leaf(args.filename),
+    )
+    base = getSampleStyleSheet()
+    body = ParagraphStyle(
+        "VigilBody", parent=base["BodyText"], fontSize=11, leading=15
+    )
+    heading = ParagraphStyle(
+        "VigilHeading", parent=base["Heading2"], fontSize=15, leading=19, spaceAfter=6
+    )
+
+    story: list[Any] = []
+    bullets: list[str] = []
+
+    def flush_bullets() -> None:
+        if not bullets:
+            return
+        story.append(
+            ListFlowable(
+                [ListItem(Paragraph(escape(b), body)) for b in bullets],
+                bulletType="bullet",
+                start="circle",
+            )
+        )
+        story.append(Spacer(1, 4))
+        bullets.clear()
+
+    for raw_line in _render(args).splitlines():
+        line = raw_line.rstrip()
+        if not line.strip():
+            flush_bullets()
+            story.append(Spacer(1, 6))
+            continue
+        if line.startswith("#"):
+            flush_bullets()
+            text = line.lstrip("#").strip()
+            story.append(Paragraph(escape(text), heading))
+            continue
+        if line.lstrip().startswith(("- ", "* ")):
+            bullets.append(line.lstrip()[2:].strip())
+            continue
+        flush_bullets()
+        story.append(Paragraph(escape(line), body))
+
+    flush_bullets()
+    if not story:
+        story.append(Paragraph("(empty document)", body))
+
+    doc.build(story)
+    return buffer.getvalue()
 
 
 async def deliver_file(args: DeliverFileArgs, context: ToolContext) -> ToolResult:
@@ -358,7 +436,7 @@ DELIVERY_TOOLS: tuple[Tool, ...] = (
     Tool.define(
         name="generate_document",
         description=(
-            "Render a standalone markdown, text, html, csv, docx or xlsx document or page prototype and "
+            "Render a standalone markdown, text, html, csv, docx, xlsx or pdf document or page prototype and "
             "deliver it directly to chat. Never use this for dashboard panels or widgets (use create_widget instead)."
         ),
         level="local",

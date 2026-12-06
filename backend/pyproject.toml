@@ -37,6 +37,9 @@ dependencies = [
     "pypdf>=4.2.0",
     "openpyxl>=3.1.0",
     "python-docx>=1.1.0",
+    # PDF output. pypdf can only read and merge; reportlab lays out pages,
+    # and it is pure Python so the slim image needs no system libraries.
+    "reportlab>=4.2.0",
     "python-multipart>=0.0.33",
     "modal>=1.7.0",
 ]
