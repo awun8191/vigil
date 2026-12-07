@@ -19,7 +19,7 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.dialects.postgresql import ENUM, JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from src.schemas.base import Base
 
@@ -220,6 +220,28 @@ class RunModel(Base):
         server_default=sa.text("0"),
     )
     workspace_ref: Mapped[str | None] = mapped_column(Text, nullable=True)
+    origin: Mapped[str] = mapped_column(
+        ENUM(
+            "user_chat",
+            "escalation_subagent",
+            "background_task",
+            "subagent",
+            name="run_origin",
+            create_type=False,
+        ),
+        nullable=False,
+        default="user_chat",
+        server_default=sa.text("'user_chat'"),
+    )
+    thread_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("threads.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    current_stage: Mapped[str | None] = mapped_column(
+        String(120), nullable=True
+    )
 
     user: Mapped[UserModel | None] = relationship("UserModel", back_populates="runs")
     card: Mapped[CardModel | None] = relationship("CardModel", back_populates="runs")

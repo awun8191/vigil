@@ -65,6 +65,7 @@ EXPECTED_TABLES = [
     "system_heartbeats",
     "errata_entries",
     "task_recommendations",
+    "pairing_codes",
 ]
 
 
@@ -201,6 +202,40 @@ async def test_alembic_live_upgrade_downgrade_lifecycle(alembic_config: Config) 
             assert "cost_micros" in run_columns
             assert "workspace_ref" in run_columns
             assert "cost_usd" not in run_columns
+            assert "origin" in run_columns
+            assert "thread_id" in run_columns
+            assert "current_stage" in run_columns
+
+            # Verify the run_origin enum carries all four origins
+            enum_res = await conn.execute(
+                sa.text(
+                    "SELECT enumlabel FROM pg_enum e "
+                    "JOIN pg_type t ON t.oid = e.enumtypid "
+                    "WHERE t.typname = 'run_origin' ORDER BY e.enumsortorder;"
+                )
+            )
+            assert [row[0] for row in enum_res.fetchall()] == [
+                "user_chat",
+                "escalation_subagent",
+                "background_task",
+                "subagent",
+            ]
+
+            # Verify origin defaults to user_chat and thread_id stays nullable
+            origin_res = await conn.execute(
+                sa.text(
+                    "SELECT column_name, column_default, is_nullable, "
+                    "character_maximum_length "
+                    "FROM information_schema.columns "
+                    "WHERE table_schema = 'public' AND table_name = 'runs' "
+                    "AND column_name IN ('origin', 'thread_id', 'current_stage');"
+                )
+            )
+            run_new_cols = {row[0]: row for row in origin_res.fetchall()}
+            assert run_new_cols["origin"][1] == "'user_chat'::run_origin"
+            assert run_new_cols["thread_id"][2] == "YES"
+            assert run_new_cols["current_stage"][2] == "YES"
+            assert run_new_cols["current_stage"][3] == 120
 
             # Verify the queue and chunking columns
             jobs_res = await conn.execute(
