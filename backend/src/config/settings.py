@@ -308,19 +308,22 @@ class Settings(BaseSettings):
     R2_SECRET_ACCESS_KEY: str = ""
     R2_BUCKET: str = "vigil-artifacts"
 
-    # --- Delivered artifacts (immutable, outside the sandbox) ---
-    # Host directory for delivered files. A delivery lands at
-    # ``<root>/users/<user_id>/<artifact_id>/<name>``. The sandbox never
-    # mounts this tree, so a run cannot read or change a delivered file.
-    DELIVERABLES_ROOT: str = "/var/vigil/deliverables"
+    # --- Delivered artifacts (immutable, outside the run workspace) ---
+    # Host directory for delivered files. It sits inside the workspace mount,
+    # because that mount is the only path backed by the persistent Modal
+    # Volume. A run only syncs its own project directory, so it cannot see
+    # this tree. A delivery lands at
+    # ``<root>/users/<user_id>/<artifact_id>/<name>``.
+    DELIVERABLES_ROOT: str = "/var/vigil/workspaces/.deliverables"
 
 
     @model_validator(mode="after")
-    def reject_deliverables_inside_workspace(self) -> "Settings":
-        """Refuse a deliverables root inside the workspace base path.
+    def reject_deliverables_over_workspace(self) -> "Settings":
+        """Refuse a deliverables root that contains the workspace.
 
-        The sandbox syncs the workspace tree. A deliverables root at or
-        below the workspace base would expose delivered files to the run.
+        The root must be below the workspace base, because the Modal Volume
+        is mounted there. A root above the base would put the workspace
+        inside the deliverables tree.
         """
         from pathlib import Path
 
@@ -329,10 +332,10 @@ class Settings(BaseSettings):
             dl = Path(str(self.DELIVERABLES_ROOT)).resolve(strict=False)
         except Exception:
             return self
-        if dl == ws or dl in ws.parents or ws in dl.parents:
+        if dl == ws or dl in ws.parents:
             raise ValueError(
-                "DELIVERABLES_ROOT must not be the workspace base or share "
-                "a parent-child path with WORKSPACE_BASE_PATH"
+                "DELIVERABLES_ROOT must be below WORKSPACE_BASE_PATH, not the base "
+                "itself and not one of its parents"
             )
         return self
 

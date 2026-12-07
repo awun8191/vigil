@@ -1185,10 +1185,10 @@ class RunToolExecutor:
         sha256: str | None = None
         preview: str | None = None
         if is_file and size_bytes > 0:
-            import hashlib
+            from src.integrations.sandbox.archive import sha256_file
 
             try:
-                sha256 = hashlib.sha256(path.read_bytes()).hexdigest()
+                sha256 = sha256_file(path)
             except OSError:
                 sha256 = None
             preview = _build_artifact_preview(path)

@@ -41,22 +41,33 @@ def test_deliverables_container_path_is_not_mounted() -> None:
     assert_deliverables_not_mounted(DELIVERABLES_CONTAINER_PATH)
 
 
-def test_deliverables_inside_workspace_is_rejected(tmp_path: Path) -> None:
+def test_deliverables_inside_workspace_is_allowed(tmp_path: Path) -> None:
+    """The volume is mounted at the workspace base, so the root must be below it."""
+    base = tmp_path / "workspaces"
+    settings = Settings(
+        APP_ENV="test",
+        WORKSPACE_BASE_PATH=str(base),
+        DELIVERABLES_ROOT=str(base / "delivery"),
+    )
+    assert settings.DELIVERABLES_ROOT == str(base / "delivery")
+
+
+def test_deliverables_above_workspace_is_rejected(tmp_path: Path) -> None:
     base = tmp_path / "workspaces"
     with pytest.raises(ValueError):
         Settings(
             APP_ENV="test",
             WORKSPACE_BASE_PATH=str(base),
-            DELIVERABLES_ROOT=str(base / "delivery"),
+            DELIVERABLES_ROOT=str(base.parent),
         )
 
 
-def test_deliverables_root_defaults_outside_workspace() -> None:
+def test_deliverables_root_defaults_on_the_workspace_mount() -> None:
     settings = Settings(APP_ENV="test")
     ws = Path(settings.WORKSPACE_BASE_PATH).resolve(strict=False)
     dl = Path(settings.DELIVERABLES_ROOT).resolve(strict=False)
     assert dl != ws
-    assert dl not in ws.parents
+    assert ws in dl.parents
 
 
 @pytest.mark.asyncio
