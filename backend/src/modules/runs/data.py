@@ -169,6 +169,9 @@ class RunResponse(BaseModel):
     ] = Field(..., description="Current execution state.")
     started_at: datetime = Field(..., description="Execution start timestamp.")
     ended_at: datetime | None = Field(default=None, description="Completion timestamp.")
+    current_stage: str | None = Field(
+        default=None, description="Latest fixed stage label of the run."
+    )
     cancel_requested_at: datetime | None = Field(
         default=None, description="Timestamp when hard interrupt/cancellation was requested."
     )

@@ -262,7 +262,6 @@ export const MessageItem = memo(function MessageItem({
   const hasSemanticSteps = mappedSteps.some(
     (step) => step.event_type !== 'run_completed' && step.event_type !== 'run_failed',
   );
-  const hasApproval = mappedSteps.some((step) => step.event_type === 'approval_required');
 
   const handleCopy = async () => {
     const textToCopy = mine ? userDisplayText || message.content : message.content;
@@ -344,7 +343,6 @@ export const MessageItem = memo(function MessageItem({
                 <ThinkingCapsule
                   active={runStepsQuery.isLoading}
                   steps={mappedSteps}
-                  defaultOpen={hasApproval}
                 />
               </div>
             ) : null}

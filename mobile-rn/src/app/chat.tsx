@@ -22,7 +22,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AlertCircle, ArrowDown, X } from 'lucide-react-native';
 
 import { useTheme } from '@/theme/tokens';
-import { useAppearanceStore } from '@/components/settings/appearanceStore';
 import { AssistantMessage, DayDivider, StreamingRow, UserMessage } from '@/components/chat/MessageRow';
 import { ThinkingCapsule } from '@/components/chat/ThinkingCapsule';
 import { InlineApprovalCard } from '@/components/chat/InlineApprovalCard';
@@ -45,7 +44,6 @@ function timeOfDayGreeting(hour: number): string {
 export default function ChatScreen() {
   const { theme, colors } = useTheme();
   const insets = useSafeAreaInsets();
-  const showReasoning = useAppearanceStore((s) => s.showReasoning);
   const scrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
   const metrics = useRef({ y: 0, height: 0, content: 0 });
   const initialScrolledRef = useRef(false);
@@ -297,11 +295,9 @@ export default function ChatScreen() {
                   >
                     {stepCount > 0 && message.steps ? (
                       <ThinkingCapsule
-                        steps={message.steps}
                         colors={colors}
                         summary={`Executed ${stepCount} action${stepCount === 1 ? '' : 's'}`}
                         active={false}
-                        defaultOpen={false}
                       />
                     ) : null}
                   </AssistantMessage>
@@ -313,12 +309,9 @@ export default function ChatScreen() {
 
         {activeSummary ? (
           <ThinkingCapsule
-            steps={feed.runState?.steps ?? []}
             colors={colors}
             summary={activeSummary}
             active
-            defaultOpen={showReasoning && (feed.runState?.steps.length ?? 0) > 0}
-            progressKey={`${feed.streamedText.length}:${feed.runState?.steps.length ?? 0}:${activeSummary}`}
           />
         ) : null}
 

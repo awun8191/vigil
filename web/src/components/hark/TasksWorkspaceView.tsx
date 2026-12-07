@@ -202,7 +202,6 @@ function VigilTaskInspector({
         <ThinkingCapsule
           active={isRunLive}
           steps={runSub.steps}
-          defaultOpen={isRunLive || task.status === 'awaiting_approval'}
           paused={effectiveRunStatus === 'paused_by_user' || task.status === 'paused'}
           onPause={() => onPauseToggle(task)}
           onResume={() => onPauseToggle(task)}

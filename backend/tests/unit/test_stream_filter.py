@@ -79,6 +79,14 @@ def test_the_allowlist_stays_small() -> None:
     assert len(STREAMED_EVENT_TYPES) <= 7
 
 
+def test_reasoning_thoughts_are_not_streamed() -> None:
+    """Old rows with the retired reasoning stage stay out of the stream."""
+    assert should_stream("thought", {"stage": "reasoning"}) is False
+    assert should_stream("thought", {"stage": "compact_check"}) is True
+    assert should_stream("thought", {"content": "summary"}) is True
+    assert should_stream("thought") is True
+
+
 @pytest.mark.parametrize("event_type", ["", "unknown_type", "TOOL_CALL"])
 def test_unknown_types_are_not_streamed(event_type: str) -> None:
     assert should_stream(event_type) is False

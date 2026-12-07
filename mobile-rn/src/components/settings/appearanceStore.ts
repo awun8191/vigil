@@ -1,9 +1,8 @@
 /**
  * Settings-owned appearance state.
  *
- * Holds the explicit surface-polarity choice (Light / Dark), the reasoning
- * toggle, and the preferred name. The polarity is persisted with
- * expo-secure-store. The effective theme is resolved through the shared
+ * Holds the explicit surface-polarity choice (Light / Dark) and the
+ * preferred name. The polarity is persisted with expo-secure-store. The effective theme is resolved through the shared
  * `useTheme` hook in `src/theme/tokens.ts`: an explicit choice wins,
  * otherwise the system scheme applies.
  *
@@ -46,10 +45,8 @@ const secureStorage: StateStorage = {
 type AppearanceState = {
   /** Explicit choice; `null` follows the system colour scheme. */
   polarity: ThemeName | null;
-  showReasoning: boolean;
   preferredName: string;
   setPolarity: (polarity: ThemeName) => void;
-  setShowReasoning: (value: boolean) => void;
   setPreferredName: (value: string) => void;
 };
 
@@ -62,13 +59,11 @@ export const useAppearanceStore = create<AppearanceState>()(
   persist(
     (set) => ({
       polarity: null,
-      showReasoning: true,
       preferredName: '',
       setPolarity: (polarity) => {
         setThemeOverride(polarity);
         set({ polarity });
       },
-      setShowReasoning: (showReasoning) => set({ showReasoning }),
       setPreferredName: (preferredName) => set({ preferredName }),
     }),
     {
@@ -79,7 +74,6 @@ export const useAppearanceStore = create<AppearanceState>()(
       },
       partialize: (state) => ({
         polarity: state.polarity,
-        showReasoning: state.showReasoning,
         preferredName: state.preferredName,
       }),
     },

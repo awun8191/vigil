@@ -307,8 +307,8 @@ async def test_llm_client_stream_complete_emits_reasoning_deltas() -> None:
 
 
 @pytest.mark.asyncio
-async def test_run_loop_streams_reasoning_deltas_before_content() -> None:
-    """RunLoop._infer_streaming flushes reasoning deltas as live thought steps."""
+async def test_run_loop_drops_reasoning_deltas_before_content() -> None:
+    """RunLoop._infer_streaming ignores reasoning deltas and keeps content."""
     from src.integrations.repositories import LLMStreamChunkDTO
     from src.modules.runs.repository import RunCreateDTO
     from src.modules.runs.state import InMemoryRunJournal
@@ -348,10 +348,9 @@ async def test_run_loop_streams_reasoning_deltas_before_content() -> None:
         s for s in steps if s.event_type == "thought" and s.payload.get("stage") == "reasoning"
     ]
     delta_steps = [s for s in steps if s.event_type == "message_delta"]
-    assert len(reasoning_steps) >= 1
-    assert "Thinking through step one." in "".join(s.payload["delta"] for s in reasoning_steps)
+    assert reasoning_steps == []
     assert len(delta_steps) >= 1
-    assert reasoning_steps[0].step_number < delta_steps[0].step_number
+    assert "Final answer." in "".join(s.payload["delta"] for s in delta_steps)
 
 
 @pytest.mark.asyncio

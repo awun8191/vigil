@@ -41,6 +41,14 @@ from src.modules.runs.repository import (
     RunDTO,
     RunStepCreateDTO,
 )
+from src.modules.runs.stages import (
+    STAGE_THINKING,
+    STAGE_WORKSPACE_STARTING,
+    STAGE_WRITING,
+    set_run_stage,
+    stage_for_status,
+    stage_for_tool,
+)
 from src.modules.runs.state import (
     AWAITING_RUN_STATUSES,
     TERMINAL_RUN_STATUSES,
@@ -588,6 +596,7 @@ class RunLoop:
             # The stage ends only after the assistant message is a row, so a kill
             # after this stage never loses a paid model response.
             assert_run_barrier(messages)
+            run = await self._set_stage(run, STAGE_THINKING)
             try:
                 response = await self._infer_streaming(run, assembled.model_messages)
                 break
@@ -676,6 +685,9 @@ class RunLoop:
                     "partition": partitions[call.id],
                 },
             )
+        run = await self._set_stage(
+            run, stage_for_tool(calls[0].name, calls[0].arguments)
+        )
         stages.append("partition")
         await self.observer.on_stage(run_id, "partition")
 
@@ -710,8 +722,13 @@ class RunLoop:
         """Move the run to ``running`` through the state machine."""
         if run.status == "running":
             return run
+        first_entry = run.status == "queued"
         RunStateMachine.require(run.status, "running", run.id)
-        return await self.journal.update_run(run.id, status="running")
+        updated = await self.journal.update_run(run.id, status="running")
+        return await self._set_stage(
+            updated,
+            STAGE_WORKSPACE_STARTING if first_entry else STAGE_THINKING,
+        )
 
     def _assemble(
         self,
@@ -1139,6 +1156,7 @@ class RunLoop:
             "tool_result",
             result_payload,
         )
+        await self._set_stage(run, stage_for_tool(call.name, call.arguments))
         return row
 
     async def _infer_streaming(
@@ -1184,36 +1202,30 @@ class RunLoop:
         parts: list[str] = []
         pending: list[str] = []
         pending_chars = 0
-        reasoning_pending: list[str] = []
-        reasoning_chars = 0
         pending_since: float | None = None
+        writing_announced = False
         tool_calls: list[LLMToolCallDTO] = []
         usage: dict[str, Any] = {}
         finish_reason = "stop"
 
         async def flush() -> None:
-            """Write the buffered content/reasoning fragments as step events.
+            """Write the buffered content fragments as one step event.
 
-            The helper is idempotent: empty batches are a no-op, so every exit
-            path may call it without checking.
+            The helper is idempotent: an empty batch is a no-op, so every exit
+            path may call it without checking. The first write of a stream
+            also moves the run stage to writing, once per stream.
             """
-            nonlocal pending, pending_chars, reasoning_pending, reasoning_chars, pending_since
-            if not pending and not reasoning_pending:
+            nonlocal pending, pending_chars, pending_since, writing_announced
+            if not pending:
                 return
-            if reasoning_pending:
-                r_delta = "".join(reasoning_pending)
-                reasoning_pending = []
-                reasoning_chars = 0
-                await self._record_step(
-                    run.id,
-                    "thought",
-                    {"stage": "reasoning", "delta": r_delta},
-                )
             if pending:
                 delta = "".join(pending)
                 pending = []
                 pending_chars = 0
                 await self._record_step(run.id, "message_delta", {"delta": delta})
+                if not writing_announced:
+                    writing_announced = True
+                    await self._set_stage(run, STAGE_WRITING)
             pending_since = None
 
         def batch_timeout() -> float:
@@ -1288,17 +1300,7 @@ class RunLoop:
                 if item is end_of_stream:
                     break
                 chunk = item
-                delta_reasoning = getattr(chunk, "delta_reasoning", None)
-                if delta_reasoning:
-                    reasoning_pending.append(delta_reasoning)
-                    reasoning_chars += len(delta_reasoning)
-                    if pending_since is None:
-                        pending_since = time.monotonic()
-                    if reasoning_chars >= STREAM_DELTA_BATCH_CHARS:
-                        await flush()
                 if chunk.delta_content:
-                    if reasoning_pending:
-                        await flush()
                     parts.append(chunk.delta_content)
                     pending.append(chunk.delta_content)
                     pending_chars += len(chunk.delta_content)
@@ -1336,7 +1338,7 @@ class RunLoop:
                 raise producer_error
 
         if interrupted_reason is not None:
-            discarded = sum(len(p) for p in parts) + pending_chars + reasoning_chars
+            discarded = sum(len(p) for p in parts) + pending_chars
             raise _StreamInterrupted(interrupted_reason, discarded_chars=discarded)
 
         content = "".join(parts) or None
@@ -1425,6 +1427,8 @@ class RunLoop:
         run = await self.journal.update_run(
             run.id, status=status, token_usage=token_usage
         )
+        if run.status in ("awaiting_approval", "awaiting_background_job"):
+            run = await self._set_stage(run, stage_for_status(run.status))
         return run
 
     async def _next_status(self, run: RunDTO, outcome: DispatchOutcome) -> str:
@@ -1467,6 +1471,16 @@ class RunLoop:
         return run
 
     # -- helpers ----------------------------------------------------------
+
+    async def _set_stage(self, run: RunDTO, label: str | None) -> RunDTO:
+        """Write a stage label, but only when the label changes.
+
+        Returns the fresh run row so callers never keep a stale stage.
+        """
+        if label is None:
+            return run
+        updated = await set_run_stage(self.journal, run.id, label)
+        return updated if updated is not None else run
 
     @staticmethod
     def _calls_by_id(assistant: MessageDTO) -> list[ToolCall]:

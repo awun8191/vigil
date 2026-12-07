@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Mapping
 from typing import Any, AsyncIterator
 from uuid import UUID
 
@@ -25,8 +26,16 @@ KEEPALIVE_INTERVAL_SECONDS = 15.0
 KEEPALIVE_COMMENT = ": keepalive\n\n"
 """SSE comment that keeps an idle connection open. Clients ignore it."""
 
-TERMINAL_RUN_STATUSES = frozenset({"completed", "failed"})
-"""The stream closes after the run reaches one of these statuses."""
+TERMINAL_RUN_STATUSES = frozenset(
+    {"completed", "failed", "awaiting_approval", "awaiting_background_job"}
+)
+"""The stream closes after the run reaches one of these statuses.
+
+``awaiting_approval`` and ``awaiting_background_job`` park the run until
+another actor writes a row, so holding the connection open only burns a
+worker. The client polls the run row and reconnects after it resumes.
+``paused_by_user`` is handled separately below.
+"""
 
 SSE_HEADERS = {
     "Cache-Control": "no-cache",
@@ -69,7 +78,9 @@ def parse_last_event_id(raw_value: str | None, fallback: int = 0) -> int:
 #: incrementally so the phone renders reply text while the model is still
 #: generating; recording keeps every step for history. The loop batches
 #: deltas (48 chars / 0.08s), so a turn sends a bounded burst, not one
-#: commit per fragment.
+#: commit per fragment. ``thought`` rows whose payload carries
+#: ``stage="reasoning"`` are never streamed: the loop stopped writing them
+#: and old rows stay readable through the steps endpoint instead.
 STREAMED_EVENT_TYPES: frozenset[str] = frozenset(
     {
         "run_completed",      # final text, rendered output, attachments
@@ -82,10 +93,28 @@ STREAMED_EVENT_TYPES: frozenset[str] = frozenset(
     }
 )
 
+REASONING_STAGE = "reasoning"
+"""Payload stage the stream skips. Old rows keep it; new rows never set it."""
 
-def should_stream(event_type: str) -> bool:
-    """Return True when a recorded step belongs on the live stream."""
-    return event_type in STREAMED_EVENT_TYPES
+
+def should_stream(
+    event_type: str, payload: Mapping[str, Any] | None = None
+) -> bool:
+    """Return True when a recorded step belongs on the live stream.
+
+    A ``thought`` row that still carries the retired ``reasoning`` stage is
+    history, not live content, so it never streams even though the ``thought``
+    type itself stays in the allowlist.
+    """
+    if event_type not in STREAMED_EVENT_TYPES:
+        return False
+    if (
+        event_type == "thought"
+        and isinstance(payload, Mapping)
+        and payload.get("stage") == REASONING_STAGE
+    ):
+        return False
+    return True
 
 
 def format_sse_event(step: RunStepDTO) -> str:
@@ -166,7 +195,7 @@ async def stream_run_events(
                 # Advance the cursor for every step, streamed or not, so a
                 # dropped frame never replays on reconnect.
                 cursor = step.step_number
-                if not should_stream(step.event_type):
+                if not should_stream(step.event_type, step.payload):
                     continue
                 written += 1
                 yield format_sse_event(step)

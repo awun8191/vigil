@@ -262,8 +262,6 @@ function ToggleSwitch({
 export function AppearanceSection() {
   const theme = useTheme((state) => state.theme);
   const setTheme = useTheme((state) => state.setTheme);
-  const showReasoningDetails = useTheme((state) => state.showReasoningDetails);
-  const setShowReasoningDetails = useTheme((state) => state.setShowReasoningDetails);
 
   return (
     <div>
@@ -300,24 +298,6 @@ export function AppearanceSection() {
             })}
           </div>
         </fieldset>
-
-        <div className="border-t border-[var(--border)] pt-5">
-          <div className="flex items-center justify-between gap-4">
-            <div className="min-w-0">
-              <div id="reasoning-details-label" className="text-[13px] font-semibold text-[var(--text)]">
-                Show reasoning details
-              </div>
-              <p className="mt-0.5 text-[12px] leading-[1.45] text-[var(--text-muted)]">
-                Expand the live thought process and tool steps in chat. When off, only the status heading updates live.
-              </p>
-            </div>
-            <ToggleSwitch
-              checked={showReasoningDetails}
-              ariaLabelledBy="reasoning-details-label"
-              onToggle={() => setShowReasoningDetails(!showReasoningDetails)}
-            />
-          </div>
-        </div>
       </div>
     </div>
   );

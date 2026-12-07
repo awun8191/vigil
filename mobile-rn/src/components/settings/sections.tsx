@@ -190,32 +190,6 @@ function SurfacePolarityCard({ colors, theme }: { colors: ThemeTokens; theme: Th
   );
 }
 
-function ReasoningCard({ colors, theme }: { colors: ThemeTokens; theme: ThemeName }) {
-  const showReasoning = useAppearanceStore((state) => state.showReasoning);
-  const setShowReasoning = useAppearanceStore((state) => state.setShowReasoning);
-  return (
-    <HarkCard>
-      <View style={styles.toggleRow}>
-        <Text style={[styles.toggleLabel, { color: colors.text }]}>
-          Show reasoning details
-        </Text>
-        <ToggleSwitch
-          label="Show reasoning details"
-          value={showReasoning}
-          onValueChange={setShowReasoning}
-          colors={colors}
-          theme={theme}
-        />
-      </View>
-      <View style={styles.smallGap} />
-      <Helper colors={colors}>
-        Expand the live thought process and tool steps in chat. When off, only the
-        status heading updates live.
-      </Helper>
-    </HarkCard>
-  );
-}
-
 function ProfileCard({ colors }: { colors: ThemeTokens }) {
   const me = useLive(fetchMe, 'me');
   const personalization = useLive(fetchPersonalization, 'personalization');
@@ -328,7 +302,6 @@ export function SystemPreferencesBody() {
   return (
     <View style={styles.sectionStack}>
       <SurfacePolarityCard colors={colors} theme={theme} />
-      <ReasoningCard colors={colors} theme={theme} />
       <ProfileCard colors={colors} />
       <NotificationsCard colors={colors} />
     </View>

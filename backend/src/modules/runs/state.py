@@ -428,6 +428,7 @@ class RunJournal(Protocol):
         token_usage: dict[str, int] | None = None,
         cost_usd: float | None = None,
         cancel_requested_at: datetime | None = None,
+        current_stage: str | None = None,
     ) -> RunDTO:
         """Write the given run fields and return the new row."""
         ...
@@ -704,6 +705,7 @@ class InMemoryRunJournal:
         token_usage: dict[str, int] | None = None,
         cost_usd: float | None = None,
         cancel_requested_at: datetime | None = None,
+        current_stage: str | None = None,
     ) -> RunDTO:
         run = self.runs.get(run_id)
         if run is None:
@@ -729,6 +731,9 @@ class InMemoryRunJournal:
             cancel_requested_at=cancel_requested_at
             if cancel_requested_at is not None
             else run.cancel_requested_at,
+            current_stage=current_stage
+            if current_stage is not None
+            else run.current_stage,
         )
         self.runs[run_id] = updated
         return updated
@@ -971,6 +976,7 @@ class InMemoryRunJournal:
             cost_micros=total,
             project_id=run.project_id,
             cancel_requested_at=run.cancel_requested_at,
+            current_stage=run.current_stage,
         )
         return total
 
@@ -1281,6 +1287,7 @@ class SqlRunJournal:
             cancel_requested_at=_as_utc(model.cancel_requested_at)
             if getattr(model, "cancel_requested_at", None) is not None
             else None,
+            current_stage=getattr(model, "current_stage", None),
         )
 
     @staticmethod
@@ -1425,6 +1432,7 @@ class SqlRunJournal:
         token_usage: dict[str, int] | None = None,
         cost_usd: float | None = None,
         cancel_requested_at: datetime | None = None,
+        current_stage: str | None = None,
     ) -> RunDTO:
         result = await self.session.execute(
             select(RunModel).where(RunModel.id == run_id).with_for_update()
@@ -1446,6 +1454,8 @@ class SqlRunJournal:
             model.cost_micros = int(round(cost_usd * 1_000_000))
         if cancel_requested_at is not None:
             model.cancel_requested_at = cancel_requested_at
+        if current_stage is not None:
+            model.current_stage = current_stage
         await self.session.flush()
         return self._run_dto(model)
 

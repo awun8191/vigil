@@ -37,6 +37,7 @@ class RunDTO:
     cost_micros: int = 0
     project_id: UUID | None = None
     cancel_requested_at: datetime | None = None
+    current_stage: str | None = None
 
 
 @dataclass(frozen=True)
