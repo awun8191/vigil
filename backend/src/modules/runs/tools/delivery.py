@@ -390,9 +390,49 @@ def _render_pdf_bytes(args: GenerateDocumentArgs) -> bytes:
     return buffer.getvalue()
 
 
+def resolve_deliverables_root(context: ToolContext) -> Path | None:
+    """Return the host deliverables root for one tool call, or None for legacy."""
+    root = getattr(context, "deliverables_root", None)
+    if root is not None:
+        return Path(root)
+    return None
+
+
+def deliverable_dir_for(root: Path, user_id: object, artifact_id: object) -> Path:
+    """Return ``<root>/users/<user_id>/<artifact_id>/`` for one delivery."""
+    user_part = str(user_id) if user_id is not None else "anonymous"
+    if not user_part.strip() or user_part.strip() in (".", ".."):
+        user_part = "anonymous"
+    return Path(root) / "users" / str(user_part) / str(artifact_id)
+
+
+async def sync_workspace_volume() -> bool:
+    """Refresh the shared volume so the next read sees committed files.
+
+    Outside Modal this is a fast no-op. The indirection exists so a test
+    can fake the volume and prove the copy happens after the sync.
+    """
+    from src.integrations.workspace_volume import reload_workspace_volume
+
+    try:
+        return bool(await reload_workspace_volume())
+    except Exception:
+        return False
+
+
 async def deliver_file(args: DeliverFileArgs, context: ToolContext) -> ToolResult:
-    """Copy one workspace file to the delivery directory."""
+    """Copy one workspace file to the immutable deliverables tree."""
+    from uuid import uuid4
+
+    from src.integrations.sandbox.contract import assert_deliverables_not_mounted
     from src.modules.runs.tools.files import read_workspace_bytes
+
+    try:
+        assert_deliverables_not_mounted()
+    except ValueError as exc:
+        return ToolResult.failure(str(exc))
+
+    await sync_workspace_volume()
 
     try:
         payload = await read_workspace_bytes(args.path, context)
@@ -400,8 +440,21 @@ async def deliver_file(args: DeliverFileArgs, context: ToolContext) -> ToolResul
         return ToolResult.failure(f"file not found: {args.path}: {exc}")
     data = payload if isinstance(payload, bytes) else payload.encode("utf-8")
     name = _leaf(args.name or args.path)
-    target = _write(context.delivery_dir, name, data)
-    return ToolResult.success(_summary(target, data), artifact_ref=str(target))
+    digest = hashlib.sha256(data).hexdigest()
+    artifact_id = uuid4()
+    root = resolve_deliverables_root(context)
+    if root is None:
+        target = _write(context.delivery_dir, name, data)
+        summary = _summary(target, data)
+        summary["artifact_id"] = str(artifact_id)
+        return ToolResult.success(summary, artifact_ref=str(target))
+    user_part = str(context.user_id) if context.user_id is not None else "anonymous"
+    dest_dir = deliverable_dir_for(root, user_part, artifact_id)
+    target = _write(dest_dir, name, data)
+    summary = _summary(target, data)
+    summary["artifact_id"] = str(artifact_id)
+    assert summary["sha256"] == digest
+    return ToolResult.success(summary, artifact_ref=str(target))
 
 
 async def generate_document(
@@ -453,5 +506,8 @@ __all__ = [
     "DocumentFormat",
     "GenerateDocumentArgs",
     "deliver_file",
+    "deliverable_dir_for",
     "generate_document",
+    "resolve_deliverables_root",
+    "sync_workspace_volume",
 ]

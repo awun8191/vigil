@@ -90,6 +90,8 @@ class ToolContext:
     """Database session for tools that persist rows. Set by the executor."""
     workspace_dir: Path | None = None
     """Optional host workspace directory backing /workspace for uploaded and project files."""
+    deliverables_root: Path | None = None
+    """Optional host deliverables root. When set, deliver_file copies there."""
 
 
 Handler = Callable[[Any, ToolContext], Awaitable[ToolResult]]

@@ -46,6 +46,8 @@ TMPFS_SIZE_MB = 64
 WORKSPACE_SIZE_MB = 2048
 WORKSPACE_PATH = "/workspace"
 TMP_PATH = "/tmp"
+#: Container path that would expose delivered files. It is never mounted.
+DELIVERABLES_CONTAINER_PATH = "/deliverables"
 ALLOWLIST_ENV_VAR = "SANDBOX_IMAGE_ALLOWLIST"
 SANDBOX_CONTAINER_ENV: tuple[tuple[str, str], ...] = (
     ("HOME", f"{WORKSPACE_PATH}/.home"),
@@ -145,6 +147,24 @@ def container_path(path: str) -> str:
     if normalized in ("", ".", "..") or normalized.startswith("../"):
         raise ValueError(f"path must stay inside {WORKSPACE_PATH}: {path!r}")
     return f"{WORKSPACE_PATH}/{normalized}"
+
+
+def sandbox_mount_targets() -> tuple[str, ...]:
+    """Return every container path the sandbox mounts."""
+    return (WORKSPACE_PATH, TMP_PATH)
+
+
+def assert_deliverables_not_mounted(
+    deliverables_container_path: str = DELIVERABLES_CONTAINER_PATH,
+) -> None:
+    """Raise when the deliverables tree would be visible inside the sandbox."""
+    mounts = sandbox_mount_targets()
+    candidate = posixpath.normpath(deliverables_container_path)
+    for mount in mounts:
+        if candidate == mount or candidate.startswith(mount + "/"):
+            raise ValueError(f"deliverables path is mounted in the sandbox: {candidate!r}")
+    if candidate == WORKSPACE_PATH or candidate.startswith(WORKSPACE_PATH + "/"):
+        raise ValueError(f"deliverables path is inside the workspace: {candidate!r}")
 
 
 class SandboxSpec(BaseModel):

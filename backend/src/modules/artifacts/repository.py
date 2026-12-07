@@ -18,6 +18,7 @@ class ArtifactDTO:
     preview: str | None
     created_at: datetime
     user_id: UUID | None = None
+    sha256: str | None = None
 
 
 @dataclass(frozen=True)
@@ -29,6 +30,8 @@ class ArtifactCreateDTO:
     size_bytes: int
     preview: str | None = None
     user_id: UUID | None = None
+    sha256: str | None = None
+    id: UUID | None = None
 
 
 @runtime_checkable

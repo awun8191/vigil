@@ -303,6 +303,34 @@ class Settings(BaseSettings):
     R2_SECRET_ACCESS_KEY: str = ""
     R2_BUCKET: str = "vigil-artifacts"
 
+    # --- Delivered artifacts (immutable, outside the sandbox) ---
+    # Host directory for delivered files. A delivery lands at
+    # ``<root>/users/<user_id>/<artifact_id>/<name>``. The sandbox never
+    # mounts this tree, so a run cannot read or change a delivered file.
+    DELIVERABLES_ROOT: str = "/var/vigil/deliverables"
+
+
+    @model_validator(mode="after")
+    def reject_deliverables_inside_workspace(self) -> "Settings":
+        """Refuse a deliverables root inside the workspace base path.
+
+        The sandbox syncs the workspace tree. A deliverables root at or
+        below the workspace base would expose delivered files to the run.
+        """
+        from pathlib import Path
+
+        try:
+            ws = Path(str(self.WORKSPACE_BASE_PATH)).resolve(strict=False)
+            dl = Path(str(self.DELIVERABLES_ROOT)).resolve(strict=False)
+        except Exception:
+            return self
+        if dl == ws or dl in ws.parents or ws in dl.parents:
+            raise ValueError(
+                "DELIVERABLES_ROOT must not be the workspace base or share "
+                "a parent-child path with WORKSPACE_BASE_PATH"
+            )
+        return self
+
 
 @lru_cache
 def get_settings() -> Settings:

@@ -97,6 +97,7 @@ class MCPToolRegistryExecutor:
             user_id=getattr(self.inner, "user_id", None),
             session=getattr(self.inner, "session", None),
             workspace_dir=getattr(self.inner, "workspace_dir", None),
+            deliverables_root=getattr(self.inner, "deliverables_root", None),
         )
         res = await tool.invoke(arguments, ctx)
         artifact_id: UUID | None = None

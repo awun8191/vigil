@@ -11,6 +11,7 @@ class ArtifactCreateRequest(BaseModel):
     kind: Literal["document", "diff", "log", "export", "micro_app", "screenshot", "attachment"] = Field(..., description="Artifact category.")
     path: str = Field(..., description="Relative file path within the sandbox or workspace.")
     size_bytes: int = Field(..., ge=0, description="File size in bytes.")
+    sha256: str | None = Field(default=None, description="SHA-256 of the file bytes.")
     preview: str | None = Field(default=None, max_length=500, description="First 200-500 characters preview.")
 
 
@@ -23,6 +24,7 @@ class ArtifactResponse(BaseModel):
     kind: str = Field(..., description="Artifact category.")
     path: str = Field(..., description="File path.")
     size_bytes: int = Field(..., description="File size in bytes.")
+    sha256: str | None = Field(default=None, description="SHA-256 of the file bytes.")
     preview: str | None = Field(default=None, description="Text preview.")
     created_at: datetime = Field(..., description="Registration timestamp.")
 

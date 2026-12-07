@@ -1096,6 +1096,9 @@ class RunToolExecutor:
             user_id=await self._owner_id_or_none(),
             session=self.session,
             workspace_dir=await self._resolve_workspace_dir(),
+            deliverables_root=Path(str(self.settings.DELIVERABLES_ROOT))
+            if str(getattr(self.settings, "DELIVERABLES_ROOT", "") or "").strip()
+            else None,
         )
         result = await invoke_tool(name, dict(arguments), context)
         artifact_id: UUID | None = None
@@ -1179,9 +1182,37 @@ class RunToolExecutor:
         path = Path(str(result.artifact_ref))
         is_file = path.is_file()
         size_bytes = path.stat().st_size if is_file else 0
+        sha256: str | None = None
         preview: str | None = None
         if is_file and size_bytes > 0:
+            import hashlib
+
+            try:
+                sha256 = hashlib.sha256(path.read_bytes()).hexdigest()
+            except OSError:
+                sha256 = None
             preview = _build_artifact_preview(path)
+        else:
+            content = getattr(result, "content", None)
+            if isinstance(content, dict):
+                reported = content.get("sha256")
+                if isinstance(reported, str) and len(reported) == 64:
+                    sha256 = reported
+                reported_size = content.get("size_bytes")
+                if isinstance(reported_size, int) and reported_size >= 0:
+                    size_bytes = reported_size
+
+        content = getattr(result, "content", None)
+        reuse_id = None
+        if isinstance(content, dict):
+            raw_id = content.get("artifact_id")
+            if isinstance(raw_id, str) and raw_id.strip():
+                try:
+                    from uuid import UUID as _UUID
+
+                    reuse_id = _UUID(raw_id.strip())
+                except ValueError:
+                    reuse_id = None
 
         service = ArtifactsService(session=self.session, settings=self.settings)
 
@@ -1217,6 +1248,8 @@ class RunToolExecutor:
                 path=stored_path,
                 size_bytes=size_bytes,
                 preview=preview,
+                sha256=sha256,
+                id=reuse_id,
             )
         )
         if is_file:

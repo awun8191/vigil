@@ -117,6 +117,7 @@ class ArtifactsService:
             size_bytes=model.size_bytes,
             preview=model.preview,
             created_at=model.created_at,
+            sha256=getattr(model, "sha256", None),
         )
 
     async def get_artifact_by_id(self, artifact_id: UUID) -> ArtifactDTO | None:
@@ -172,9 +173,10 @@ class ArtifactsService:
 
     async def save_artifact(self, data: ArtifactCreateDTO) -> ArtifactDTO:
         now = datetime.now(timezone.utc)
+        artifact_id = data.id if data.id is not None else uuid4()
         if not self._is_db_session_active:
             artifact = ArtifactDTO(
-                id=uuid4(),
+                id=artifact_id,
                 run_id=data.run_id,
                 kind=data.kind,
                 path=data.path,
@@ -182,15 +184,17 @@ class ArtifactsService:
                 preview=data.preview,
                 created_at=now,
                 user_id=data.user_id,
+                sha256=data.sha256,
             )
             self._artifacts[artifact.id] = artifact
             return artifact
         model = ArtifactModel(
-            id=uuid4(),
+            id=artifact_id,
             run_id=data.run_id,
             kind=data.kind,
             path=data.path,
             size_bytes=data.size_bytes,
+            sha256=data.sha256,
             preview=data.preview,
             created_at=now,
         )
