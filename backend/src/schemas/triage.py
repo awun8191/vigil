@@ -8,6 +8,7 @@ import uuid
 import sqlalchemy as sa
 from sqlalchemy import (
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -68,6 +69,50 @@ class TriageDecisionModel(Base):
 
     item: Mapped[ConnectorItemModel] = relationship(
         "ConnectorItemModel", back_populates="triage_decision"
+    )
+
+
+class TriagedEventModel(Base):
+    """Dedupe ledger for inbound events claimed before any model call.
+
+    One row per (user_id, source, external_id). A worker claims the row
+    with INSERT ... ON CONFLICT DO NOTHING RETURNING id. The winner runs
+    the triage pipeline. The loser sees no id and skips all model calls.
+    """
+
+    __tablename__ = "triaged_events"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    source: Mapped[str] = mapped_column(String(64), nullable=False)
+    external_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    received_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+        server_default=func.now(),
+    )
+    verdict: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    relevance_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    processed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id",
+            "source",
+            "external_id",
+            name="uq_triaged_events_user_source_external",
+        ),
+        Index("ix_triaged_events_user_received", "user_id", "received_at"),
     )
 
 

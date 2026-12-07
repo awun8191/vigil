@@ -38,7 +38,7 @@ from src.schemas.system import (
     ModelPriceModel,
 )
 from src.schemas.tasks import SystemHeartbeatModel, TaskModel
-from src.schemas.triage import CardActionModel, CardModel, TriageDecisionModel
+from src.schemas.triage import CardActionModel, CardModel, TriageDecisionModel, TriagedEventModel
 from src.schemas.vault import VaultSecretModel
 from src.schemas.widgets import WidgetModel
 
@@ -56,6 +56,7 @@ __all__ = [
     "MCPServerModel",
     # triage.py
     "TriageDecisionModel",
+    "TriagedEventModel",
     "CardModel",
     "CardActionModel",
     # runtime.py

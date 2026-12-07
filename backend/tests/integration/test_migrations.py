@@ -66,6 +66,7 @@ EXPECTED_TABLES = [
     "errata_entries",
     "task_recommendations",
     "pairing_codes",
+    "triaged_events",
 ]
 
 

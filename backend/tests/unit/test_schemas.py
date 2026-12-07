@@ -1,4 +1,4 @@
-"""Unit tests validating all 25 SQLAlchemy 2.0 declarative models and metadata contracts."""
+"""Unit tests validating all 26 SQLAlchemy 2.0 declarative models and metadata contracts."""
 from __future__ import annotations
 
 import uuid
@@ -45,6 +45,7 @@ from src.schemas import (
     TaskRecommendationModel,
     ThreadModel,
     TriageDecisionModel,
+    TriagedEventModel,
     UserModel,
     UserSkillModel,
     VaultSecretModel,
@@ -59,6 +60,7 @@ EXPECTED_TABLES = {
     "connector_items",
     "connector_sync_state",
     "triage_decisions",
+    "triaged_events",
     "cards",
     "card_actions",
     "threads",
@@ -95,10 +97,10 @@ EXPECTED_TABLES = {
 
 
 def test_central_schema_exports_all_tables() -> None:
-    """Verify that all 39 tables are registered in the centralized Base metadata."""
+    """Verify that all 40 tables are registered in the centralized Base metadata."""
     registered_tables = set(Base.metadata.tables.keys())
     assert registered_tables == EXPECTED_TABLES
-    assert len(registered_tables) == 39
+    assert len(registered_tables) == 40
 
 
 def test_models_map_to_expected_table_names() -> None:
@@ -111,6 +113,7 @@ def test_models_map_to_expected_table_names() -> None:
         ConnectorItemModel: "connector_items",
         ConnectorSyncStateModel: "connector_sync_state",
         TriageDecisionModel: "triage_decisions",
+        TriagedEventModel: "triaged_events",
         CardModel: "cards",
         CardActionModel: "card_actions",
         ThreadModel: "threads",

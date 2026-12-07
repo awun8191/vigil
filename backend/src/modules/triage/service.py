@@ -1,12 +1,14 @@
 """Triage service implementing two-stage proactive classification pipeline."""
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timezone
 import json
 import re
 from typing import Any, ClassVar
 from uuid import UUID, uuid4
 
+import sqlalchemy as sa
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,7 +17,7 @@ from src.config.settings import Settings
 from src.integrations.repositories import JevClientProtocol, LLMClientProtocol
 from src.modules.cards.repository import CardActionDTO, CardCreateDTO, CardsRepository
 from src.modules.triage.repository import TriageResultCreateDTO, TriageResultDTO
-from src.schemas.triage import TriageDecisionModel
+from src.schemas.triage import TriageDecisionModel, TriagedEventModel
 
 
 class TriageService:
@@ -27,6 +29,8 @@ class TriageService:
 
     _triage_results: ClassVar[dict[UUID, TriageResultDTO]] = {}
     _item_to_result: ClassVar[dict[UUID, UUID]] = {}
+    _triaged_event_keys: ClassVar[dict[tuple[str, str, str], UUID]] = {}
+    _triaged_event_lock: ClassVar[asyncio.Lock] = asyncio.Lock()
 
     def __init__(
         self,
@@ -44,6 +48,76 @@ class TriageService:
 
     def _is_db_session_active(self) -> bool:
         return isinstance(self.session, AsyncSession)
+
+    @staticmethod
+    def build_claim_statement(
+        user_id: UUID, source: str, external_id: str
+    ) -> Any:
+        """Build the atomic claim insert for one inbound event.
+
+        The statement uses INSERT ... ON CONFLICT DO NOTHING RETURNING id
+        so two workers that race on one event leave exactly one row. The
+        winner gets the id. The loser gets no row.
+        """
+        return (
+            pg_insert(TriagedEventModel)
+            .values(
+                id=uuid4(),
+                user_id=user_id,
+                source=source,
+                external_id=external_id,
+                received_at=datetime.now(timezone.utc),
+            )
+            .on_conflict_do_nothing(
+                constraint="uq_triaged_events_user_source_external"
+            )
+            .returning(TriagedEventModel.id)
+        )
+
+    async def claim_triaged_event(
+        self, user_id: UUID, source: str, external_id: str
+    ) -> UUID | None:
+        """Claim one inbound event before any model call.
+
+        Returns the new row id when this worker wins the race, else None
+        when another worker already claimed the same event.
+        """
+        if self._is_db_session_active():
+            assert self.session is not None
+            stmt = self.build_claim_statement(user_id, source, external_id)
+            claimed_id = (await self.session.execute(stmt)).scalar_one_or_none()
+            if claimed_id is not None:
+                await self.session.flush()
+            return claimed_id
+
+        key = (str(user_id), source, external_id)
+        async with self._triaged_event_lock:
+            if key in self._triaged_event_keys:
+                return None
+            claimed_id = uuid4()
+            self._triaged_event_keys[key] = claimed_id
+            return claimed_id
+
+    async def _finalize_triaged_event(
+        self,
+        claimed_id: UUID | None,
+        verdict: str,
+        relevance_score: float | None,
+    ) -> None:
+        """Write the verdict onto the claimed ledger row, best effort."""
+        if claimed_id is None or not self._is_db_session_active():
+            return
+        assert self.session is not None
+        await self.session.execute(
+            sa.update(TriagedEventModel)
+            .where(TriagedEventModel.id == claimed_id)
+            .values(
+                verdict=verdict[:32],
+                relevance_score=relevance_score,
+                processed_at=datetime.now(timezone.utc),
+            )
+        )
+        await self.session.flush()
 
     @staticmethod
     def _to_dto(model: TriageDecisionModel) -> TriageResultDTO:
@@ -192,6 +266,32 @@ class TriageService:
         4. Persist triage result and return.
         """
         state = item_data or {"subject": "Urgent Action Required", "body": "Please review pull request."}
+
+        # Claim the dedupe ledger row before any model call. The loser
+        # skips the Jev and LLM calls and returns the existing result.
+        claim_user = user_id or UUID("00000000-0000-0000-0000-000000000001")
+        claim_source = str(state.get("source") or "unknown")[:64]
+        claim_external = str(
+            state.get("external_id") or state.get("id") or item_id
+        )[:255]
+        claimed_id = await self.claim_triaged_event(
+            claim_user, claim_source, claim_external
+        )
+        if claimed_id is None:
+            existing = await self.get_triage_result_by_item(item_id)
+            if existing is not None:
+                return existing
+            now = datetime.now(timezone.utc)
+            return TriageResultDTO(
+                id=uuid4(),
+                item_id=item_id,
+                answers={},
+                probabilities={},
+                decision="duplicate",
+                model_version="dedupe",
+                created_at=now,
+            )
+
         questions = {
             "action_required": "Does this message require user action or decision?",
             "is_bulk": "Is this automated marketing, newsletter, or receipt?",
@@ -338,5 +438,8 @@ class TriageService:
                 decision=decision,
                 model_version=model_ver,
             )
+        )
+        await self._finalize_triaged_event(
+            claimed_id, dto.decision, probs.get("action_required")
         )
         return dto
