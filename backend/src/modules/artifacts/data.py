@@ -25,3 +25,18 @@ class ArtifactResponse(BaseModel):
     size_bytes: int = Field(..., description="File size in bytes.")
     preview: str | None = Field(default=None, description="Text preview.")
     created_at: datetime = Field(..., description="Registration timestamp.")
+
+
+class ArtifactSignRequest(BaseModel):
+    """Inbound request for a short-lived artifact link."""
+
+    disposition: Literal["inline", "attachment"] = Field(
+        default="inline", description="How the client should present the file."
+    )
+
+
+class ArtifactSignResponse(BaseModel):
+    """A signed, expiring artifact content URL."""
+
+    url: str = Field(..., description="Relative content URL with the signed token.")
+    expires_at: int = Field(..., description="Expiry as a Unix timestamp.")

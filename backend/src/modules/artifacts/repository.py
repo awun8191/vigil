@@ -17,6 +17,7 @@ class ArtifactDTO:
     size_bytes: int
     preview: str | None
     created_at: datetime
+    user_id: UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -27,6 +28,7 @@ class ArtifactCreateDTO:
     path: str
     size_bytes: int
     preview: str | None = None
+    user_id: UUID | None = None
 
 
 @runtime_checkable
@@ -34,14 +36,19 @@ class ArtifactsRepository(Protocol):
     """Protocol contract for artifact tracking and metadata retrieval."""
 
     async def get_artifact_by_id(self, artifact_id: UUID) -> ArtifactDTO | None:
+        """Retrieve artifact metadata by primary key."""
+        ...
+
+    async def get_owned_artifact(self, artifact_id: UUID, user_id: UUID) -> ArtifactDTO | None:
         """
-        Retrieve artifact metadata by primary key.
+        Retrieve an artifact only when its run belongs to the user.
 
         Args:
             artifact_id: UUID of the artifact.
+            user_id: UUID of the requesting user.
 
         Returns:
-            ArtifactDTO if found, None otherwise.
+            ArtifactDTO if found and owned, None otherwise.
         """
         ...
 
