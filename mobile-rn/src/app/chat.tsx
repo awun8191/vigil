@@ -52,7 +52,14 @@ export default function ChatScreen() {
   const [showJump, setShowJump] = useState(false);
   const [reduceMotion, setReduceMotion] = useState(false);
   const feed = useChatFeed();
-  const [browserPreviews, setBrowserPreviews] = useState<BrowserPreview[]>([]);
+  // Preview rows are tagged with the run that produced them, so a run change
+  // empties the view by derivation instead of a setState inside an effect.
+  const [previewState, setPreviewState] = useState<{
+    runId: string | null;
+    items: BrowserPreview[];
+  }>({ runId: null, items: [] });
+  const browserPreviews =
+    previewState.runId === feed.activeRunId ? previewState.items : [];
   const [takeOverBusy, setTakeOverBusy] = useState(false);
 
   useEffect(() => {
@@ -66,7 +73,6 @@ export default function ChatScreen() {
   useEffect(() => {
     const runId = feed.activeRunId;
     if (!runId) {
-      setBrowserPreviews([]);
       return;
     }
     let cancelled = false;
@@ -95,8 +101,9 @@ export default function ChatScreen() {
         }));
         const built = buildBrowserPreviews(steps, artifacts);
         if (!cancelled && built.length > 0) {
-          setBrowserPreviews(
-            built.map((p) => ({
+          setPreviewState({
+            runId,
+            items: built.map((p) => ({
               ...p,
               screenshotUri: p.screenshotArtifactId ? artifactStreamUrl(p.screenshotArtifactId) : null,
               history: p.history.map((h) => ({
@@ -106,7 +113,7 @@ export default function ChatScreen() {
                   : null,
               })),
             })),
-          );
+          });
         }
       } catch {
         // Preview is best-effort; streaming text still renders without it.

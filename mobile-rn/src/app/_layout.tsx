@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { usePathname, Slot } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
@@ -14,7 +14,7 @@ import {
   Newsreader_500Medium,
 } from '@expo-google-fonts/newsreader';
 import { useFonts } from 'expo-font';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 
 import { BackgroundCanvas } from '@/components/BackgroundCanvas';
 import { TopChrome } from '@/components/TopChrome';
@@ -97,6 +97,36 @@ function AuthedShell() {
   );
 }
 
+/**
+ * Keeps the query cache tied to the signed-in identity.
+ *
+ * The cache outlives a screen, so without this a new account can read the
+ * previous account's cached home, chat and task data after a sign-out.
+ * A token refresh keeps the same identity and must not clear the cache.
+ */
+function SessionCacheSync() {
+  const queryClient = useQueryClient();
+  const status = useSessionStore((s) => s.status);
+  const identity = useSessionStore((s) => s.email ?? s.deviceId ?? null);
+  const lastIdentity = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (status !== 'unauthed') return;
+    lastIdentity.current = null;
+    queryClient.clear();
+  }, [status, queryClient]);
+
+  useEffect(() => {
+    if (status !== 'authed' || identity === null) return;
+    if (lastIdentity.current !== null && lastIdentity.current !== identity) {
+      queryClient.clear();
+    }
+    lastIdentity.current = identity;
+  }, [status, identity, queryClient]);
+
+  return null;
+}
+
 export default function RootLayout() {
   const [queryClient] = useState(
     () =>
@@ -105,10 +135,19 @@ export default function RootLayout() {
           queries: {
             staleTime: 60_000,
             gcTime: 10 * 60_000,
-            retry: 1,
-            refetchOnMount: false,
+            // Retry a network or server error twice. Never retry a 4xx:
+            // a rejected request fails the same way on every attempt.
+            retry: (failureCount, error) => {
+              const status = (error as { status?: unknown } | null)?.status;
+              if (typeof status === 'number' && status >= 400 && status < 500) return false;
+              return failureCount < 2;
+            },
+            retryDelay: (attempt) => Math.min(1000 * 2 ** attempt, 8000),
             refetchOnWindowFocus: false,
             refetchOnReconnect: true,
+          },
+          mutations: {
+            retry: 0,
           },
         },
       }),
@@ -134,6 +173,7 @@ export default function RootLayout() {
 
   return (
     <QueryClientProvider client={queryClient}>
+      <SessionCacheSync />
       <AuthGate>
         <AuthedShell />
       </AuthGate>

@@ -9,7 +9,7 @@
  * Props intentionally match the web preview shape (`url/title/screenshot/live`)
  * so the same run frame drives web, Flutter, and RN.
  */
-import { useState } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { openBrowserAsync } from 'expo-web-browser';
@@ -23,6 +23,23 @@ import {
 
 import { chatToken } from './chatTokens';
 import type { ThemeName, ThemeTokens } from '@/theme/tokens';
+
+/**
+ * Current time, refreshed once per interval bucket.
+ *
+ * useSyncExternalStore keeps the clock read out of render: the snapshot stays
+ * the same inside one bucket, so a re-render cannot return an unstable value.
+ */
+function useNow(intervalMs: number): number {
+  return useSyncExternalStore(
+    (onChange) => {
+      const id = setInterval(onChange, intervalMs);
+      return () => clearInterval(id);
+    },
+    () => Math.floor(Date.now() / intervalMs) * intervalMs,
+    () => 0,
+  );
+}
 
 export interface BrowserElement {
   id: string;
@@ -195,10 +212,11 @@ export function LiveBrowserCard({
       : preview.liveViewUrl && isHttps(preview.liveViewUrl)
         ? preview.liveViewUrl
         : null;
+  const now = useNow(30_000);
   const expired = (() => {
     if (!preview.expiresAt) return true;
     const at = Date.parse(preview.expiresAt);
-    return Number.isNaN(at) || at <= Date.now();
+    return Number.isNaN(at) || at <= now;
   })();
   const canTakeOver = Boolean(takeoverUrl && !expired && onTakeOver);
 
