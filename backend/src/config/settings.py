@@ -47,6 +47,7 @@ class Settings(BaseSettings):
         description="Master secret key for AES-256-GCM credential encryption (32 bytes or 64 hex characters)",
     )
     PAIRING_CODE_TTL_SECONDS: int = 300
+    ARTIFACT_URL_TTL_SECONDS: int = 300
     DEVICE_TOKEN_SECRET: str = "vigil-device-token-secret-change-in-production"
     # --- Authentication Mode (device pairing or Supabase Auth) ---
     # "device" keeps the local pairing-code flow. "supabase" verifies a

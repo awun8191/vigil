@@ -21,7 +21,7 @@ from src.modules.artifacts.repository import (
     ArtifactCreateDTO,
     ArtifactDTO,
 )
-from src.schemas.runtime import ArtifactModel
+from src.schemas.runtime import ArtifactModel, RunModel
 
 ARTIFACT_MEDIA_TYPES: dict[str, str] = {
     ".md": "text/markdown; charset=utf-8",
@@ -127,6 +127,21 @@ class ArtifactsService:
             return None
         return self._to_dto(model)
 
+    async def get_owned_artifact(self, artifact_id: UUID, user_id: UUID) -> ArtifactDTO | None:
+        """Return the artifact only when its run belongs to the user."""
+        if not self._is_db_session_active:
+            artifact = self._artifacts.get(artifact_id)
+            if artifact is None or artifact.user_id != user_id:
+                return None
+            return artifact
+        res = await self._require_session().execute(
+            select(ArtifactModel)
+            .join(RunModel, RunModel.id == ArtifactModel.run_id)
+            .where(ArtifactModel.id == artifact_id, RunModel.user_id == user_id)
+        )
+        model = res.scalar_one_or_none()
+        return self._to_dto(model) if model is not None else None
+
     async def list_artifacts_by_run(self, run_id: UUID) -> list[ArtifactDTO]:
         if not self._is_db_session_active:
             return [a for a in self._artifacts.values() if a.run_id == run_id]
@@ -148,6 +163,7 @@ class ArtifactsService:
                 size_bytes=data.size_bytes,
                 preview=data.preview,
                 created_at=now,
+                user_id=data.user_id,
             )
             self._artifacts[artifact.id] = artifact
             return artifact

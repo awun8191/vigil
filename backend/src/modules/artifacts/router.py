@@ -1,13 +1,24 @@
 """Artifacts router factory providing file metadata, registration, and downloads."""
+from typing import Literal
 from uuid import UUID
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import PlainTextResponse, StreamingResponse
 
 from src.config.exceptions import NotFoundError
 from src.config.settings import Settings
 from src.dependencies import get_artifacts_service, get_current_device
-from src.modules.artifacts.data import ArtifactCreateRequest, ArtifactResponse
+from src.modules.artifacts.data import (
+    ArtifactCreateRequest,
+    ArtifactResponse,
+    ArtifactSignRequest,
+    ArtifactSignResponse,
+)
 from src.modules.artifacts.repository import ArtifactCreateDTO, ArtifactsRepository
+from src.modules.artifacts.signing import (
+    InvalidArtifactToken,
+    issue_artifact_token,
+    verify_artifact_token,
+)
 from src.modules.auth.repository import DeviceDTO
 
 
@@ -115,5 +126,57 @@ def build_artifacts_router(settings: Settings) -> APIRouter:
     ) -> list[ArtifactResponse]:
         artifacts = await service.list_artifacts_by_run(run_id)
         return [ArtifactResponse.model_validate(a) for a in artifacts]
+
+    @router.post(
+        "/{artifact_id}/sign",
+        response_model=ArtifactSignResponse,
+        status_code=status.HTTP_200_OK,
+        summary="Sign Artifact Content URL",
+    )
+    async def sign_artifact(
+        artifact_id: UUID,
+        payload: ArtifactSignRequest,
+        service: ArtifactsRepository = Depends(get_artifacts_service),
+        device: DeviceDTO = Depends(get_current_device),
+    ) -> ArtifactSignResponse:
+        artifact = await service.get_owned_artifact(artifact_id, device.user_id)  # type: ignore[attr-defined]
+        if artifact is None:
+            raise NotFoundError(f"Artifact {artifact_id} not found")
+        token, expires_at = issue_artifact_token(
+            settings.SECRET_KEY,
+            artifact_id,
+            device.user_id,
+            payload.disposition,
+            settings.ARTIFACT_URL_TTL_SECONDS,
+        )
+        url = (
+            f"/api/v1/artifacts/{artifact_id}/content"
+            f"?token={token}&disposition={payload.disposition}"
+        )
+        return ArtifactSignResponse(url=url, expires_at=expires_at)
+
+    @router.get(
+        "/{artifact_id}/content",
+        summary="Read Artifact Content From A Signed URL",
+    )
+    async def artifact_content(
+        artifact_id: UUID,
+        token: str = Query(..., description="Signed token from the sign endpoint."),
+        disposition: Literal["inline", "attachment"] = Query(default="inline"),
+        service: ArtifactsRepository = Depends(get_artifacts_service),
+    ) -> StreamingResponse:
+        try:
+            verify_artifact_token(settings.SECRET_KEY, token, artifact_id, disposition)
+        except InvalidArtifactToken as exc:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Invalid or expired artifact link",
+            ) from exc
+        stream, filename, media_type, _size = await service.get_artifact_stream(artifact_id)  # type: ignore[attr-defined]
+        headers = {
+            "Content-Disposition": f'{disposition}; filename="{filename}"',
+            "Cache-Control": "private, max-age=3600",
+        }
+        return StreamingResponse(stream, media_type=media_type, headers=headers)
 
     return router
