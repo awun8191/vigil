@@ -239,18 +239,18 @@ def get_memory_service(
     session: AsyncSession = Depends(get_db_session),
     settings: Settings = Depends(get_settings),
 ) -> Any:
-    """Build the memory service with the process-wide local embedder.
+    """Build the memory service with the configured embedder.
 
-    The embedder is a lazy singleton. A request and an index job share one ONNX
-    session, so the process loads the model once.
+    The local embedder is a lazy singleton. A request and an index job share one
+    session, so the process loads the model once. Workers AI holds no session.
     """
-    from src.integrations.embedding import get_local_embedder
+    from src.integrations.embedding import get_embedder
     from src.modules.memory.service import MemoryService
 
     return MemoryService(
         session=session,
         settings=settings,
-        embedder=get_local_embedder(settings),
+        embedder=get_embedder(settings),
     )
 
 

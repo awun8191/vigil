@@ -123,8 +123,13 @@ class Settings(BaseSettings):
     VISION_LLM_API_KEY: str = ""
     VISION_LLM_MODEL: str = ""
 
-    # --- Local Embedding Model (bge-small-en-v1.5, int8 ONNX) ---
-    # The embedding path is local and offline. No embedding API is called.
+    # --- Embedding Model (bge-small-en-v1.5, local int8 ONNX or Workers AI) ---
+    # The default path is local and offline. Set EMBEDDING_PROVIDER=workers_ai
+    # to call Workers AI with EMBEDDING_API_KEY. Both stay at 384 dimensions.
+    EMBEDDING_PROVIDER: Literal["local", "workers_ai"] = "local"
+    EMBEDDING_WORKERS_AI_ACCOUNT_ID: str = ""
+    EMBEDDING_WORKERS_AI_MODEL: str = "@cf/baai/bge-small-en-v1.5"
+    EMBEDDING_WORKERS_AI_TIMEOUT_SECONDS: float = 30.0
     EMBEDDING_BASE_URL: str = ""
     EMBEDDING_API_KEY: str = ""
     EMBEDDING_MODEL: str = "bge-small-en-v1.5"

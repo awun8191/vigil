@@ -12,7 +12,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config.settings import Settings
-from src.integrations.embedding import EmbeddingModel, get_local_embedder
+from src.integrations.embedding import EmbeddingModel, get_embedder
 from src.integrations.repositories import LLMClientProtocol
 from src.modules.jobs.repository import JobCreateDTO, JobDTO, JobsRepository
 from src.modules.jobs.service import JobsService
@@ -285,9 +285,9 @@ class MemoryService:
 
     @property
     def embedder(self) -> EmbeddingModel:
-        """Return the process-wide local encoder. It loads on first use only."""
+        """Return the configured embedder. It loads on first use only."""
         if self._embedder is None:
-            self._embedder = get_local_embedder(self.settings)
+            self._embedder = get_embedder(self.settings)
         return self._embedder
 
     def _chunker_for(self, embedder: EmbeddingModel) -> Chunker:
