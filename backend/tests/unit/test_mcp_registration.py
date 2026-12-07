@@ -91,7 +91,7 @@ async def test_register_stdio_server(tmp_path: Path) -> None:
     service = make_service()
     server = await service.register_mcp_server(
         name="fake-stdio-register", transport="stdio", command=command
-    )
+    , _allow_stdio=True)
     assert server.name == "fake-stdio-register"
     assert server.transport == "stdio"
     assert server.enabled is True
@@ -114,7 +114,7 @@ async def test_failed_handshake_not_stored() -> None:
     with pytest.raises(MCPHandshakeError, match="exited"):
         await service.register_mcp_server(
             name="fake-stdio-broken", transport="stdio", command=command
-        )
+        , _allow_stdio=True)
     assert await service.get_mcp_server("fake-stdio-broken") is None
     assert "fake-stdio-broken" not in [
         server.name for server in await service.list_mcp_servers()
@@ -137,12 +137,47 @@ async def test_tool_name_collision_rejected(tmp_path: Path) -> None:
     with pytest.raises(MCPToolCollisionError, match="bash"):
         await service.register_mcp_server(
             name="fake-stdio-collision", transport="stdio", command=command
-        )
+        , _allow_stdio=True)
     assert await service.get_mcp_server("fake-stdio-collision") is None
 
 
 async def test_discovery_is_a_job() -> None:
     """The register route returns 202 and enqueues a discover_mcp_tools job."""
+    settings = Settings(APP_ENV="test")
+    app = create_app(settings)
+    jobs_service = JobsService(session=None, settings=settings)
+    app.dependency_overrides[get_jobs_service] = lambda: jobs_service
+    auth_headers = {"Authorization": "Bearer vgt_testtoken"}
+    payload = {
+        "name": "fake-sse-route",
+        "transport": "sse",
+        "command": None,
+        "url": "https://mcp.example.com/mcp",
+    }
+    transport = ASGITransport(app=app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://test"
+    ) as client:
+        response = await client.post(
+            "/api/v1/connectors/mcp-servers", json=payload, headers=auth_headers
+        )
+    assert response.status_code == 202
+    body = response.json()
+    assert body["server_name"] == "fake-sse-route"
+    assert body["status"] == "queued"
+
+    jobs = [
+        job
+        for job in JobsService._jobs.values()
+        if job.type == "discover_mcp_tools"
+        and job.payload.get("name") == "fake-sse-route"
+    ]
+    assert len(jobs) >= 1
+    assert str(jobs[-1].id) == body["job_id"]
+
+
+async def test_stdio_route_rejected() -> None:
+    """The register route no longer accepts stdio servers."""
     settings = Settings(APP_ENV="test")
     app = create_app(settings)
     jobs_service = JobsService(session=None, settings=settings)
@@ -161,28 +196,144 @@ async def test_discovery_is_a_job() -> None:
         response = await client.post(
             "/api/v1/connectors/mcp-servers", json=payload, headers=auth_headers
         )
-    assert response.status_code == 202
-    body = response.json()
-    assert body["server_name"] == "fake-stdio-route"
-    assert body["status"] == "queued"
+    assert response.status_code == 422
 
-    jobs = [
-        job
-        for job in JobsService._jobs.values()
-        if job.type == "discover_mcp_tools"
-        and job.payload.get("name") == "fake-stdio-route"
-    ]
-    assert len(jobs) >= 1
-    assert str(jobs[-1].id) == body["job_id"]
+
+async def test_stdio_command_rejected() -> None:
+    """A stdio command is rejected even when the transport names SSE."""
+    settings = Settings(APP_ENV="test")
+    app = create_app(settings)
+    jobs_service = JobsService(session=None, settings=settings)
+    app.dependency_overrides[get_jobs_service] = lambda: jobs_service
+    auth_headers = {"Authorization": "Bearer vgt_testtoken"}
+    payload = {
+        "name": "fake-command-route",
+        "transport": "sse",
+        "command": f"{sys.executable} -c 'pass'",
+        "url": "https://mcp.example.com/mcp",
+    }
+    transport = ASGITransport(app=app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://test"
+    ) as client:
+        response = await client.post(
+            "/api/v1/connectors/mcp-servers", json=payload, headers=auth_headers
+        )
+    assert response.status_code == 422
+
+
+async def test_blocked_url_route_rejected() -> None:
+    """The register route rejects a loopback URL before it enqueues a job."""
+    settings = Settings(APP_ENV="test")
+    app = create_app(settings)
+    jobs_service = JobsService(session=None, settings=settings)
+    app.dependency_overrides[get_jobs_service] = lambda: jobs_service
+    auth_headers = {"Authorization": "Bearer vgt_testtoken"}
+    payload = {
+        "name": "fake-blocked-route",
+        "transport": "sse",
+        "command": None,
+        "url": "https://127.0.0.1/mcp",
+    }
+    transport = ASGITransport(app=app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://test"
+    ) as client:
+        response = await client.post(
+            "/api/v1/connectors/mcp-servers", json=payload, headers=auth_headers
+        )
+    assert response.status_code == 422
 
 
 async def test_unknown_transport_rejected() -> None:
-    """A transport outside stdio and SSE is rejected with the reason."""
+    """A transport outside SSE and streamable HTTP is rejected with the reason."""
     service = make_service()
     with pytest.raises(MCPRegistrationError, match="transport"):
         await service.register_mcp_server(
             name="fake-stdio-transport", transport="grpc"
         )
+
+
+async def test_stdio_rejected_for_user_servers(tmp_path: Path) -> None:
+    """Stdio registration is rejected unless the internal escape hatch is used."""
+    command = write_fake_server(
+        tmp_path,
+        [
+            {
+                "name": "fake_search",
+                "description": "Search fake data.",
+                "input_schema": {"type": "object"},
+            },
+        ],
+    )
+    service = make_service()
+    with pytest.raises(MCPRegistrationError, match="stdio"):
+        await service.register_mcp_server(
+            name="fake-stdio-user", transport="stdio", command=command
+        )
+    assert await service.get_mcp_server("fake-stdio-user") is None
+
+
+async def test_sse_with_command_rejected() -> None:
+    """A command is not accepted next to an SSE URL."""
+    service = make_service()
+    with pytest.raises(MCPRegistrationError, match="command"):
+        await service.register_mcp_server(
+            name="fake-sse-command",
+            transport="sse",
+            command=f"{sys.executable} -c 'pass'",
+            url="https://mcp.example.com/mcp",
+        )
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://127.0.0.1/mcp",
+        "https://10.0.0.5/mcp",
+        "https://169.254.169.254/mcp",
+        "https://[::1]/mcp",
+        "http://mcp.example.com/mcp",
+    ],
+)
+async def test_blocked_urls_rejected_at_save_time(url: str) -> None:
+    """Loopback, private, link-local and non-https URLs are rejected."""
+    service = make_service()
+    with pytest.raises(MCPRegistrationError):
+        await service.register_mcp_server(
+            name="fake-blocked-url", transport="sse", url=url
+        )
+    assert await service.get_mcp_server("fake-blocked-url") is None
+
+
+async def test_public_https_url_accepted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A public https:// URL passes validation and stores the server."""
+    from src.integrations.mcp.mcp import MCPToolDefinition
+
+    async def fake_discover(config):  # type: ignore[no-untyped-def]
+        assert config.url == "https://8.8.8.8/mcp"
+        return [
+            MCPToolDefinition(
+                name="fake_search",
+                description="Search fake data.",
+                input_schema={"type": "object"},
+            )
+        ]
+
+    monkeypatch.setattr(
+        "src.modules.connectors.service.discover_tools", fake_discover
+    )
+    service = make_service()
+    server = await service.register_mcp_server(
+        name="fake-public-sse", transport="sse", url="https://8.8.8.8/mcp"
+    )
+    assert server.transport == "sse"
+    assert server.command is None
+    assert server.url == "https://8.8.8.8/mcp"
+    tools = await service.list_mcp_tools("fake-public-sse")
+    assert {tool.name for tool in tools} == {"fake_search"}
 
 
 async def test_second_sessionless_service_does_not_see_the_first_registration(
@@ -210,7 +361,7 @@ async def test_second_sessionless_service_does_not_see_the_first_registration(
     first = make_service()
     first_server = await first.register_mcp_server(
         name=name, transport="stdio", command=command
-    )
+    , _allow_stdio=True)
 
     second = make_service()
     assert await second.get_mcp_server(name) is None
@@ -219,7 +370,7 @@ async def test_second_sessionless_service_does_not_see_the_first_registration(
     # The same name registers again instead of colliding with the first store.
     second_server = await second.register_mcp_server(
         name=name, transport="stdio", command=command
-    )
+    , _allow_stdio=True)
     assert second_server.id != first_server.id
 
     # And the first service still holds exactly its own server.

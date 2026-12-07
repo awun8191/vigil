@@ -33,7 +33,7 @@ from typing import Any
 import httpx
 
 #: Transports that ``discover_tools`` accepts.
-SUPPORTED_TRANSPORTS: tuple[str, ...] = ("stdio", "sse")
+SUPPORTED_TRANSPORTS: tuple[str, ...] = ("stdio", "sse", "streamable_http")
 
 #: Time limit of one handshake request round trip, in seconds.
 HANDSHAKE_TIMEOUT_SECONDS = 10.0
@@ -76,8 +76,8 @@ class MCPServerConfig:
     """Connection parameters of one third party MCP server."""
 
     name: str
-    transport: str  # "stdio" or "sse"
-    command: str | None = None
+    transport: str  # "stdio" (internal only), "sse", or "streamable_http"
+    command: str | None = None  # legacy stdio launch command; never set for user servers
     url: str | None = None
     env: dict[str, str] = field(default_factory=dict)
     headers: dict[str, str] = field(default_factory=dict)
@@ -455,6 +455,15 @@ async def _discover_sse(
     headers: dict[str, str] | None = None,
 ) -> list[dict[str, Any]]:
     """Run the handshake against an SSE / StreamMCP server URL and return raw tools."""
+    from src.integrations.mcp.url_guard import (
+        MCPURLBlockedError,
+        ensure_mcp_url_resolves_safe,
+    )
+
+    try:
+        server_url = await ensure_mcp_url_resolves_safe(server_url)
+    except MCPURLBlockedError as exc:
+        raise MCPHandshakeError(str(exc)) from exc
     base_headers = {
         "Content-Type": "application/json",
         "Accept": "application/json, text/event-stream",
@@ -574,7 +583,7 @@ async def discover_tools(
                 "stdio handshake failed: a stdio server needs a command"
             )
         raw_tools = await _discover_stdio(config.command, timeout, env=config.env or None)
-    elif config.transport == "sse":
+    elif config.transport in ("sse", "streamable_http"):
         if not config.url or not config.url.strip():
             raise MCPHandshakeError(
                 "SSE handshake failed: an SSE server needs a URL"

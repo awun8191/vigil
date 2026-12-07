@@ -142,7 +142,7 @@ async def test_server_without_transport_fails_closed(tmp_path: Path) -> None:
     service = ConnectorsService(session=None, settings=Settings(APP_ENV="test"))
     server = await service.register_mcp_server(
         name="broken-transport", transport="stdio", command=command
-    )
+    , _allow_stdio=True)
     # Drop the launch details, keep the registration: the client must refuse.
     ConnectorsService._mcp_servers_by_name["broken-transport"] = type(server)(
         id=server.id,
@@ -169,7 +169,7 @@ async def test_stdio_server_with_large_stderr_completes(tmp_path: Path) -> None:
     service = ConnectorsService(session=None, settings=Settings(APP_ENV="test"))
     await service.register_mcp_server(
         name="chatty-server", transport="stdio", command=command
-    )
+    , _allow_stdio=True)
 
     started = time.monotonic()
     result = await make_host().execute_tool(
@@ -188,7 +188,7 @@ async def test_initialize_payload_matches_schema_on_tool_call(tmp_path: Path) ->
     service = ConnectorsService(session=None, settings=Settings(APP_ENV="test"))
     await service.register_mcp_server(
         name="schema-server", transport="stdio", command=command
-    )
+    , _allow_stdio=True)
     assert read_log(log_path)
     log_path.write_text("", encoding="utf-8")
 
@@ -217,7 +217,7 @@ async def test_initialize_payload_matches_schema_on_discovery(tmp_path: Path) ->
     service = ConnectorsService(session=None, settings=Settings(APP_ENV="test"))
     await service.register_mcp_server(
         name="discovery-server", transport="stdio", command=command
-    )
+    , _allow_stdio=True)
 
     entries = read_log(log_path)
     assert [entry["method"] for entry in entries] == [
@@ -247,6 +247,7 @@ async def test_stderr_tail_reaches_the_error_message(tmp_path: Path) -> None:
             name="stderr-server",
             transport="stdio",
             command=f"{sys.executable} {script}",
+            _allow_stdio=True,
         )
     assert "exited with code" in str(excinfo.value)
     assert "BOOM: missing api key" in str(excinfo.value)
@@ -291,8 +292,8 @@ async def test_shared_tool_name_is_ambiguous_and_runs_nowhere(tmp_path: Path) ->
     command_a, log_a = write_scripted_server(tmp_path, name="alpha_server.py")
     command_b, log_b = write_scripted_server(tmp_path, name="beta_server.py")
     service = ConnectorsService(session=None, settings=Settings(APP_ENV="test"))
-    await service.register_mcp_server(name="alpha", transport="stdio", command=command_a)
-    await service.register_mcp_server(name="beta", transport="stdio", command=command_b)
+    await service.register_mcp_server(name="alpha", transport="stdio", command=command_a, _allow_stdio=True)
+    await service.register_mcp_server(name="beta", transport="stdio", command=command_b, _allow_stdio=True)
     log_a.write_text("", encoding="utf-8")
     log_b.write_text("", encoding="utf-8")
 
@@ -313,7 +314,7 @@ async def test_a_single_owner_resolves_and_runs(tmp_path: Path) -> None:
     """One server owns the name: the default connector id still reaches it."""
     command, log_path = write_scripted_server(tmp_path)
     service = ConnectorsService(session=None, settings=Settings(APP_ENV="test"))
-    await service.register_mcp_server(name="solo", transport="stdio", command=command)
+    await service.register_mcp_server(name="solo", transport="stdio", command=command, _allow_stdio=True)
     log_path.write_text("", encoding="utf-8")
 
     result = await make_host().execute_tool(
@@ -531,6 +532,7 @@ async def test_discover_joins_the_drain_before_reading_the_tail(
             name="join-server",
             transport="stdio",
             command=f"{sys.executable} {script}",
+            _allow_stdio=True,
         )
 
     assert events.count("join") == 1

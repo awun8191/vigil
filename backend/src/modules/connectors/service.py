@@ -328,24 +328,53 @@ class ConnectorsService:
         *,
         env: dict[str, str] | None = None,
         headers: dict[str, str] | None = None,
+        _allow_stdio: bool = False,
     ) -> MCPServerDTO:
         """Handshake with a third party server and store it with its tools.
 
         A server that fails the handshake is not stored. The error names
         the reason. Every discovered tool defaults to level ``external``.
         Only the background worker calls this method, never a request handler.
+
+        User servers must use an ``https://`` URL over ``sse`` or
+        ``streamable_http``. ``stdio`` is rejected unless ``_allow_stdio``
+        is passed explicitly (internal and test use only; the worker and the
+        router never pass it). The ``command`` column stays until a later
+        drop migration so already stored rows keep working.
         """
         clean_name = (name or "").strip()
         if not clean_name:
             raise MCPRegistrationError("a server name must not be empty")
-        if transport not in ("stdio", "sse"):
+        if transport == "stdio" and not _allow_stdio:
             raise MCPRegistrationError(
-                f"unknown transport {transport!r}: use 'stdio' or 'sse'"
+                "stdio servers are not accepted for user servers: "
+                "register an https:// MCP server URL instead"
             )
-        if transport == "stdio" and not (command or "").strip():
-            raise MCPRegistrationError("a stdio server needs a command")
-        if transport == "sse" and not (url or "").strip():
-            raise MCPRegistrationError("an SSE server needs a URL")
+        if transport not in ("stdio", "sse", "streamable_http"):
+            raise MCPRegistrationError(
+                f"unknown transport {transport!r}: use 'sse' or 'streamable_http'"
+            )
+        if transport == "stdio":
+            if not (command or "").strip():
+                raise MCPRegistrationError("a stdio server needs a command")
+            clean_url = None
+        else:
+            if (command or "").strip():
+                raise MCPRegistrationError(
+                    "a command is not accepted for user servers: "
+                    "register an https:// MCP server URL instead"
+                )
+            if not (url or "").strip():
+                raise MCPRegistrationError("an MCP server needs an https:// URL")
+            from src.integrations.mcp.url_guard import (
+                MCPURLBlockedError,
+                ensure_mcp_url_resolves_safe,
+            )
+
+            try:
+                clean_url = await ensure_mcp_url_resolves_safe(url or "")
+            except MCPURLBlockedError as exc:
+                raise MCPRegistrationError(str(exc)) from exc
         if await self.get_mcp_server(clean_name) is not None:
             raise MCPRegistrationError(
                 f"an MCP server named {clean_name!r} is already registered"
@@ -354,8 +383,8 @@ class ConnectorsService:
             MCPServerConfig(
                 name=clean_name,
                 transport=transport,
-                command=command,
-                url=url,
+                command=command if transport == "stdio" else None,
+                url=clean_url,
                 env=dict(env or {}),
                 headers=dict(headers or {}),
             )
@@ -369,8 +398,8 @@ class ConnectorsService:
                 id=server_id,
                 name=clean_name,
                 transport=transport,
-                command=command,
-                url=url,
+                command=command if transport == "stdio" else None,
+                url=clean_url,
                 enabled=True,
                 created_at=now,
                 tools=serialized,

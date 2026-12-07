@@ -81,8 +81,8 @@ class MCPServerDTO:
 
     id: UUID
     name: str
-    transport: str  # "stdio" or "sse"
-    command: str | None
+    transport: str  # "stdio" (legacy rows), "sse", or "streamable_http"
+    command: str | None  # legacy stdio launch command; never set for new user servers
     url: str | None
     enabled: bool
     created_at: datetime

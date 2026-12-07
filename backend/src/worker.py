@@ -552,6 +552,13 @@ async def handle_discover_mcp_tools(job: JobDTO, context: JobContext) -> None:
     if await service.get_mcp_server(name) is not None:
         await service.refresh_mcp_tools(name, env=env or None, headers=headers or None)
     else:
+        from src.modules.connectors.errors import MCPRegistrationError
+
+        if transport == "stdio" or (str(command) if command is not None else "").strip():
+            raise MCPRegistrationError(
+                "stdio servers are not accepted for user servers: "
+                "register an https:// MCP server URL instead"
+            )
         await service.register_mcp_server(
             name=name,
             transport=transport,

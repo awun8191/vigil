@@ -395,7 +395,7 @@ async def test_mcp_persistent_session_aliasing_and_camel_case_schema(tmp_path: P
     command = f"{sys.executable} {script}"
 
     service = ConnectorsService(session=None, settings=Settings(APP_ENV="test"))
-    await service.register_mcp_server(name="playwright", transport="stdio", command=command)
+    await service.register_mcp_server(name="playwright", transport="stdio", command=command, _allow_stdio=True)
 
     tools = await service.list_mcp_tools("playwright")
     names = {t.name for t in tools}
@@ -560,6 +560,7 @@ async def test_connectors_mcp_tools_endpoints(tmp_path: Path) -> None:
         name="api-mcp-srv",
         transport="stdio",
         command=f"{sys.executable} {script}",
+        _allow_stdio=True,
     )
 
     app.dependency_overrides[get_connectors_service] = lambda: connectors
@@ -873,6 +874,7 @@ async def test_playwright_mcp_isolation_pooling_and_workspace_file_url(tmp_path:
         name="playwright",
         transport="stdio",
         command=f"{sys.executable} {script}",
+        _allow_stdio=True,
     )
 
     mcp_ctx = ToolContext(

@@ -36,7 +36,7 @@ class RegisterMCPServerRequest(BaseModel):
     """Inbound request to attach a third party MCP server."""
 
     name: str = Field(..., min_length=1, max_length=64)
-    transport: Literal["stdio", "sse"] = Field(...)
+    transport: Literal["sse", "streamable_http"] = Field(...)
     command: str | None = Field(default=None)
     url: str | None = Field(default=None)
 
@@ -276,14 +276,28 @@ def build_connectors_router(settings: Settings) -> APIRouter:
             raise ConflictError(
                 f"an MCP server named {payload.name!r} is already registered"
             )
+        if (payload.command or "").strip():
+            raise ValidationError(
+                "stdio servers are not accepted for user servers: "
+                "register an https:// MCP server URL instead"
+            )
+        from src.integrations.mcp.url_guard import (
+            MCPURLBlockedError,
+            validate_mcp_server_url,
+        )
+
+        try:
+            clean_url = validate_mcp_server_url(payload.url or "")
+        except MCPURLBlockedError as exc:
+            raise ValidationError(str(exc)) from exc
         job = await jobs.enqueue(
             JobCreateDTO(
                 type="discover_mcp_tools",
                 payload={
                     "name": payload.name,
                     "transport": payload.transport,
-                    "command": payload.command,
-                    "url": payload.url,
+                    "command": None,
+                    "url": clean_url,
                     "user_id": str(user.id),
                 },
             )
