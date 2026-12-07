@@ -142,6 +142,24 @@ class ArtifactsService:
         model = res.scalar_one_or_none()
         return self._to_dto(model) if model is not None else None
 
+    async def list_owned_artifacts_by_run(
+        self, run_id: UUID, user_id: UUID
+    ) -> list[ArtifactDTO]:
+        """List a run's artifacts only when the run belongs to the user."""
+        if not self._is_db_session_active:
+            return [
+                a
+                for a in self._artifacts.values()
+                if a.run_id == run_id and a.user_id == user_id
+            ]
+        res = await self._require_session().execute(
+            select(ArtifactModel)
+            .join(RunModel, RunModel.id == ArtifactModel.run_id)
+            .where(ArtifactModel.run_id == run_id, RunModel.user_id == user_id)
+            .order_by(ArtifactModel.created_at.asc())
+        )
+        return [self._to_dto(m) for m in res.scalars().all()]
+
     async def list_artifacts_by_run(self, run_id: UUID) -> list[ArtifactDTO]:
         if not self._is_db_session_active:
             return [a for a in self._artifacts.values() if a.run_id == run_id]

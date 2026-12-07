@@ -52,6 +52,19 @@ class ArtifactsRepository(Protocol):
         """
         ...
 
+    async def list_owned_artifacts_by_run(self, run_id: UUID, user_id: UUID) -> list[ArtifactDTO]:
+        """
+        List a run's artifacts only when the run belongs to the user.
+
+        Args:
+            run_id: UUID of the run.
+            user_id: UUID of the requesting user.
+
+        Returns:
+            List of ArtifactDTOs, empty when the run is not owned.
+        """
+        ...
+
     async def list_artifacts_by_run(self, run_id: UUID) -> list[ArtifactDTO]:
         """
         List all artifacts associated with a specific agent run.

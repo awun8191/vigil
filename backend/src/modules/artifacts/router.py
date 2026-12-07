@@ -63,9 +63,9 @@ def build_artifacts_router(settings: Settings) -> APIRouter:
     async def get_artifact(
         artifact_id: UUID,
         service: ArtifactsRepository = Depends(get_artifacts_service),
-        _device: DeviceDTO = Depends(get_current_device),
+        device: DeviceDTO = Depends(get_current_device),
     ) -> ArtifactResponse:
-        artifact = await service.get_artifact_by_id(artifact_id)
+        artifact = await service.get_owned_artifact(artifact_id, device.user_id)  # type: ignore[attr-defined]
         if not artifact:
             raise NotFoundError(f"Artifact {artifact_id} not found")
         return ArtifactResponse.model_validate(artifact)
@@ -77,8 +77,10 @@ def build_artifacts_router(settings: Settings) -> APIRouter:
     async def download_artifact(
         artifact_id: UUID,
         service: ArtifactsRepository = Depends(get_artifacts_service),
-        _device: DeviceDTO = Depends(get_current_device),
+        device: DeviceDTO = Depends(get_current_device),
     ) -> StreamingResponse:
+        if await service.get_owned_artifact(artifact_id, device.user_id) is None:  # type: ignore[attr-defined]
+            raise NotFoundError(f"Artifact {artifact_id} not found")
         stream, filename, media_type, _size = await service.get_artifact_stream(artifact_id)  # type: ignore[attr-defined]
         headers = {
             "Content-Disposition": f'attachment; filename="{filename}"',
@@ -92,8 +94,10 @@ def build_artifacts_router(settings: Settings) -> APIRouter:
     async def stream_artifact(
         artifact_id: UUID,
         service: ArtifactsRepository = Depends(get_artifacts_service),
-        _device: DeviceDTO = Depends(get_current_device),
+        device: DeviceDTO = Depends(get_current_device),
     ) -> StreamingResponse:
+        if await service.get_owned_artifact(artifact_id, device.user_id) is None:  # type: ignore[attr-defined]
+            raise NotFoundError(f"Artifact {artifact_id} not found")
         stream, filename, media_type, _size = await service.get_artifact_stream(artifact_id)  # type: ignore[attr-defined]
         headers = {
             "Content-Disposition": f'inline; filename="{filename}"',
@@ -108,8 +112,10 @@ def build_artifacts_router(settings: Settings) -> APIRouter:
     async def read_artifact_text(
         artifact_id: UUID,
         service: ArtifactsRepository = Depends(get_artifacts_service),
-        _device: DeviceDTO = Depends(get_current_device),
+        device: DeviceDTO = Depends(get_current_device),
     ) -> PlainTextResponse:
+        if await service.get_owned_artifact(artifact_id, device.user_id) is None:  # type: ignore[attr-defined]
+            raise NotFoundError(f"Artifact {artifact_id} not found")
         text = await service.get_artifact_text(artifact_id)  # type: ignore[attr-defined]
         return PlainTextResponse(text)
 
@@ -122,9 +128,9 @@ def build_artifacts_router(settings: Settings) -> APIRouter:
     async def list_run_artifacts(
         run_id: UUID,
         service: ArtifactsRepository = Depends(get_artifacts_service),
-        _device: DeviceDTO = Depends(get_current_device),
+        device: DeviceDTO = Depends(get_current_device),
     ) -> list[ArtifactResponse]:
-        artifacts = await service.list_artifacts_by_run(run_id)
+        artifacts = await service.list_owned_artifacts_by_run(run_id, device.user_id)  # type: ignore[attr-defined]
         return [ArtifactResponse.model_validate(a) for a in artifacts]
 
     @router.post(
