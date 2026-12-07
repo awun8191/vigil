@@ -6,6 +6,9 @@ import { useRef, useState } from 'react';
 import type { ComponentRef } from 'react';
 import {
   ActivityIndicator,
+  Keyboard,
+  LayoutAnimation,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -22,6 +25,24 @@ import { useTheme } from '@/theme/tokens';
 
 type Mode = 'signin' | 'signup';
 
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const MIN_PASSWORD_LENGTH = 6;
+
+/** Client-side checks that the server would reject anyway, with a clearer message. */
+function validateFields(email: string, password: string, mode: Mode): string | null {
+  if (!EMAIL_PATTERN.test(email.trim())) return 'Enter a valid email address.';
+  if (mode === 'signup' && password.length < MIN_PASSWORD_LENGTH) {
+    return `Use at least ${MIN_PASSWORD_LENGTH} characters for the password.`;
+  }
+  return null;
+}
+
+function animateNextLayout(): void {
+  // LayoutAnimation is native only. On web it is a no-op, so guard the call.
+  if (Platform.OS === 'web') return;
+  LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+}
+
 function serverMessage(error: unknown): string {
   if (error instanceof ApiError) {
     return error.message || `Request failed (${error.status})`;
@@ -35,6 +56,7 @@ export function SignInForm() {
   const router = useRouter();
   const signInWithEmail = useSessionStore((s) => s.signInWithEmail);
   const signUpWithEmail = useSessionStore((s) => s.signUpWithEmail);
+  const emailRef = useRef<ComponentRef<typeof TextInput>>(null);
   const passwordRef = useRef<ComponentRef<typeof TextInput>>(null);
 
   const [mode, setMode] = useState<Mode>('signin');
@@ -43,6 +65,7 @@ export function SignInForm() {
   const [showPassword, setShowPassword] = useState(false);
   const [focusedField, setFocusedField] = useState<'email' | 'password' | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [fieldError, setFieldError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -50,7 +73,17 @@ export function SignInForm() {
 
   async function onSubmit() {
     if (!canSubmit) return;
+    const problem = validateFields(email, password, mode);
+    if (problem) {
+      animateNextLayout();
+      setFieldError(problem);
+      if (!EMAIL_PATTERN.test(email.trim())) emailRef.current?.focus();
+      return;
+    }
+    Keyboard.dismiss();
     setSubmitting(true);
+    animateNextLayout();
+    setFieldError(null);
     setError(null);
     setNotice(null);
     try {
@@ -59,10 +92,14 @@ export function SignInForm() {
       } else {
         const { confirmationRequired } = await signUpWithEmail(email, password);
         if (confirmationRequired) {
+          animateNextLayout();
           setNotice('Check your inbox to confirm your email, then sign in.');
+          setMode('signin');
+          setPassword('');
         }
       }
     } catch (err) {
+      animateNextLayout();
       setError(serverMessage(err));
     } finally {
       setSubmitting(false);
@@ -80,7 +117,9 @@ export function SignInForm() {
 
   const switchMode = (next: Mode) => {
     if (next === mode) return;
+    animateNextLayout();
     setMode(next);
+    setFieldError(null);
     setError(null);
     setNotice(null);
   };
@@ -123,9 +162,12 @@ export function SignInForm() {
 
       <Text style={[styles.fieldLabel, { color: colors['text-muted'] }]}>Email</Text>
       <TextInput
+        ref={emailRef}
         value={email}
+        editable={!submitting}
         onChangeText={(v) => {
           setEmail(v);
+          if (fieldError) setFieldError(null);
           if (error) setError(null);
         }}
         onFocus={() => setFocusedField('email')}
@@ -166,8 +208,10 @@ export function SignInForm() {
         <TextInput
           ref={passwordRef}
           value={password}
+          editable={!submitting}
           onChangeText={(v) => {
             setPassword(v);
+            if (fieldError) setFieldError(null);
             if (error) setError(null);
           }}
           onFocus={() => setFocusedField('password')}
@@ -200,6 +244,18 @@ export function SignInForm() {
         </Pressable>
       </View>
 
+      {mode === 'signup' && !fieldError ? (
+        <Text style={[styles.hint, { color: colors['text-muted'] }]}>
+          At least {MIN_PASSWORD_LENGTH} characters.
+        </Text>
+      ) : null}
+
+      {fieldError ? (
+        <Text style={[styles.fieldError, { color: colors['signal-vermilion'] }]}>
+          {fieldError}
+        </Text>
+      ) : null}
+
       {error ? (
         <View
           role="alert"
@@ -231,6 +287,7 @@ export function SignInForm() {
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={submitLabel}
+        accessibilityState={{ disabled: !canSubmit, busy: submitting }}
         disabled={!canSubmit}
         onPress={() => void onSubmit()}
         style={({ pressed }) => [
@@ -338,6 +395,16 @@ const styles = StyleSheet.create({
     height: 36,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  hint: {
+    marginTop: 6,
+    fontSize: 11.5,
+    lineHeight: 16,
+  },
+  fieldError: {
+    marginTop: 8,
+    fontSize: 12,
+    lineHeight: 17,
   },
   feedbackBox: {
     marginTop: 14,
