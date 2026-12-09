@@ -15,8 +15,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 MODAL="backend/.venv/bin/modal"
 
-echo "==> Deploying"
+echo "==> Deploying Modal apps (vigil + vigil-browser)"
 env -u PYTHONPATH "$MODAL" deploy deploy/modal_app.py
+env -u PYTHONPATH "$MODAL" deploy deploy/modal_browser.py
 
 echo "==> Stopping warm containers so the new image serves"
 for _ in 1 2 3 4 5 6; do
