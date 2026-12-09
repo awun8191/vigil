@@ -261,6 +261,97 @@ class JobsService:
 
         return self._claim_next_job_memory(worker_id, now)
 
+    async def claim_job_by_id(self, job_id: UUID, worker_id: str) -> JobDTO | None:
+        """Atomically claim one specific pending job by ID if it is due and not expired."""
+        now = self._now()
+
+        if self._is_db_session_active():
+            try:
+                stmt = (
+                    update(JobModel)
+                    .where(
+                        JobModel.id == job_id,
+                        JobModel.status == "pending",
+                        JobModel.run_at <= now,
+                    )
+                    .values(
+                        status="locked",
+                        locked_by=worker_id,
+                        locked_at=now,
+                        heartbeat_at=now,
+                        attempts=JobModel.attempts + 1,
+                        updated_at=now,
+                    )
+                    .returning(JobModel)
+                )
+                result = await self.session.execute(stmt)
+                job_model = result.scalars().first()
+                await self.session.commit()
+                if job_model is not None:
+                    return self._to_dto(job_model)
+                return None
+            except Exception:
+                try:
+                    await self.session.rollback()
+                except Exception:
+                    pass
+                return None
+
+        job = self._jobs.get(job_id)
+        if (
+            job is None
+            or job.status != "pending"
+            or _as_utc(job.run_at) > now
+            or is_job_expired(job, now)
+        ):
+            return None
+        claimed = replace(
+            job,
+            status="locked",
+            locked_by=worker_id,
+            locked_at=now,
+            heartbeat_at=now,
+            attempts=job.attempts + 1,
+            updated_at=now,
+        )
+        self._jobs[job.id] = claimed
+        return claimed
+
+    async def has_active_job(
+        self,
+        *,
+        job_type: str,
+        payload_key: str,
+        payload_value: str,
+    ) -> bool:
+        """Return True when a pending or locked job already exists for a payload key/value."""
+        if self._is_db_session_active():
+            try:
+                stmt = (
+                    select(JobModel.id)
+                    .where(
+                        JobModel.type == job_type,
+                        JobModel.status.in_(("pending", "locked")),
+                        JobModel.payload[payload_key].astext == payload_value,
+                    )
+                    .limit(1)
+                )
+                found = (await self.session.execute(stmt)).scalar_one_or_none()
+                return found is not None
+            except Exception:
+                try:
+                    await self.session.rollback()
+                except Exception:
+                    pass
+                return False
+
+        return any(
+            j.type == job_type
+            and j.status in ("pending", "locked")
+            and str(j.payload.get(payload_key) or "") == payload_value
+            for j in self._jobs.values()
+        )
+
     def _claim_next_job_memory(self, worker_id: str, now: datetime) -> JobDTO | None:
         """Claim the next job from the in-memory store with the same ordering rules."""
         candidates = [

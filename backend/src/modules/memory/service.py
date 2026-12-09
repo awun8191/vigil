@@ -305,15 +305,24 @@ class MemoryService:
         jobs: JobsRepository | None = None,
         run_at: datetime | None = None,
     ) -> JobDTO:
-        """Register the index job. This writes a queue row and does no embedding."""
+        """Register the index job and trigger inline execution when configured."""
         service = jobs or JobsService(session=self.session, settings=self.settings)
-        return await service.enqueue(
+        job = await service.enqueue(
             JobCreateDTO(
                 type=INDEX_JOB_TYPE,
                 payload={"session_id": str(session_id), "scope": scope},
                 run_at=run_at,
             )
         )
+        if isinstance(service, JobsService) and service._is_db_session_active():
+            from src.modules.jobs.inline_runner import (
+                should_dispatch_inline,
+                spawn_inline_job,
+            )
+
+            if should_dispatch_inline(self.settings, run_at=run_at):
+                spawn_inline_job(job.id, self.settings)
+        return job
 
     async def run_index_job(self, payload: dict[str, Any]) -> IndexResult:
         """Execute one claimed index_memory job payload."""

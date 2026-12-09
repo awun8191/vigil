@@ -2618,10 +2618,11 @@ async def browser_cua_task(args: BrowserCUATaskArgs, context: ToolContext) -> To
 browser_navigate_tool = Tool.define(
     name="browser_navigate",
     description=(
-        "Navigate the interactive CUA browser to a URL (supports driver flags 'auto', 'firecrawl', 'cdp', or 'mcp'), "
+        "Open a URL in the live interactive cloud browser (driver='auto' uses Modal headless Chromium out of the box "
+        "with no Firecrawl key required; also supports 'modal', 'firecrawl', 'cdp', or 'mcp'), "
         "index clickable elements (@e1, @e2, ... with x/y coordinates), capture a PNG screenshot, and stream the "
-        "browser window to chat. Follow up with browser_click, browser_type, browser_scroll, browser_press_key, "
-        "browser_snapshot, browser_extract, or browser_cua_task."
+        "browser window live to chat. Follow up with browser_click(ref='@eN'), browser_type, browser_scroll, "
+        "browser_press_key, browser_snapshot, browser_extract, or browser_cua_task."
     ),
     level="local",
     args_model=BrowserNavigateArgs,

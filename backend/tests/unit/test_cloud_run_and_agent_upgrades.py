@@ -466,3 +466,124 @@ async def test_inline_mode_streams_message_deltas_in_memory_without_db_writes(
     assert persisted[0].step_number == 3
 
 
+# ---------------------------------------------------------------------------
+# Regression Tests: Inline Job Dispatch, Task Dedupe, Delegation & Browser Prompt
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_claim_job_by_id_and_has_active_job() -> None:
+    """claim_job_by_id atomically claims once; has_active_job detects open task jobs."""
+    from src.modules.jobs.repository import JobCreateDTO
+    from src.modules.jobs.service import JobsService
+
+    JobsService._jobs.clear()
+    svc = JobsService(session=None, settings=Settings(APP_ENV="test"))  # type: ignore[arg-type]
+    task_id = str(uuid4())
+    job = await svc.enqueue(
+        JobCreateDTO(
+            type="execute_vigil_task",
+            payload={"task_id": task_id, "user_id": str(uuid4())},
+        )
+    )
+    assert await svc.has_active_job(
+        job_type="execute_vigil_task",
+        payload_key="task_id",
+        payload_value=task_id,
+    ) is True
+
+    first = await svc.claim_job_by_id(job.id, worker_id="inline-control-plane")
+    second = await svc.claim_job_by_id(job.id, worker_id="modal-worker")
+    assert first is not None
+    assert first.status == "locked"
+    assert first.locked_by == "inline-control-plane"
+    assert second is None
+
+    await svc.mark_completed(job.id)
+    assert await svc.has_active_job(
+        job_type="execute_vigil_task",
+        payload_key="task_id",
+        payload_value=task_id,
+    ) is False
+
+
+@pytest.mark.asyncio
+async def test_tasks_run_now_dedupes_active_execute_vigil_task_job() -> None:
+    """Clicking Run Now twice on a For Vigil task must not enqueue duplicate jobs."""
+    from src.modules.jobs.service import JobsService
+    from src.modules.tasks.repository import TaskCreateDTO
+    from src.modules.tasks.service import TasksService
+
+    JobsService._jobs.clear()
+    TasksService._tasks.clear()
+    user_id = uuid4()
+    tasks_svc = TasksService(session=None, settings=Settings(APP_ENV="test"))
+    task = await tasks_svc.create_task(
+        TaskCreateDTO(
+            user_id=user_id,
+            title="Submit build lab",
+            assignee="vigil",
+            instruction="Verify build lab status and summarize.",
+        )
+    )
+
+    await tasks_svc.run_now(task.id, user_id)
+    await tasks_svc.run_now(task.id, user_id)
+
+    matching = [
+        j
+        for j in JobsService._jobs.values()
+        if j.type == "execute_vigil_task" and j.payload.get("task_id") == str(task.id)
+    ]
+    assert len(matching) == 1
+
+
+def test_should_dispatch_inline_respects_mode_and_schedule() -> None:
+    from datetime import datetime, timedelta, timezone
+    from src.modules.jobs.inline_runner import should_dispatch_inline
+
+    assert should_dispatch_inline(Settings(RUN_DISPATCH_MODE="worker")) is False
+    assert should_dispatch_inline(Settings(RUN_DISPATCH_MODE="inline")) is True
+    future = datetime.now(timezone.utc) + timedelta(minutes=5)
+    assert should_dispatch_inline(Settings(RUN_DISPATCH_MODE="inline"), run_at=future) is False
+
+
+@pytest.mark.asyncio
+async def test_greeting_in_existing_session_keeps_full_tools() -> None:
+    """A greeting follow-up in a session with prior turns must NOT strip tool schemas."""
+    from types import SimpleNamespace
+    from src.modules.runs.service import RunsService
+
+    class _SessionHistoryJournal:
+        async def list_messages(self, _run_id):  # type: ignore[no-untyped-def]
+            return [SimpleNamespace(role="user", content="hey")]
+
+        async def list_session_history(self, _run_id):  # type: ignore[no-untyped-def]
+            return [
+                SimpleNamespace(role="user", content="open raregazzetto.me"),
+                SimpleNamespace(role="assistant", content="Working on it."),
+                SimpleNamespace(role="user", content="hey"),
+            ]
+
+    svc = RunsService(
+        session=None,
+        settings=Settings(APP_ENV="test"),
+        journal=_SessionHistoryJournal(),  # type: ignore[arg-type]
+    )
+    assert await svc.is_greeting_only_run(uuid4()) is False
+
+
+def test_default_agent_has_subagent_delegation_and_browser_guidance() -> None:
+    from src.modules.runs.core_context import CORE_PHILOSOPHY_AND_BRAINSTORMING
+    from src.modules.runs.service import CURATED_DEFAULT_TOOLS
+    from src.modules.runs.tools.browser import browser_navigate_tool
+
+    for tool_name in ("spawn_subagent", "monitor_subagents", "steer_subagent", "update_plan", "manage_tasks"):
+        assert tool_name in CURATED_DEFAULT_TOOLS
+    assert "spawn_subagent" in CORE_PHILOSOPHY_AND_BRAINSTORMING
+    assert "browser_navigate" in CORE_PHILOSOPHY_AND_BRAINSTORMING
+    assert "@eN" in CORE_PHILOSOPHY_AND_BRAINSTORMING
+    assert "modal" in browser_navigate_tool.description.lower()
+
+
+

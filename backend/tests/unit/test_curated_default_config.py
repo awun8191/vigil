@@ -88,8 +88,12 @@ async def test_curated_row_skips_cohort_expansion() -> None:
         list(CURATED_DEFAULT_TOOLS), expand_cohort=False
     )
     assert set(declared) == set(CURATED_DEFAULT_TOOLS)
-    assert "spawn_subagent" not in declared
-    assert "manage_tasks" not in declared
+    assert "spawn_subagent" in declared
+    assert "monitor_subagents" in declared
+    assert "steer_subagent" in declared
+    assert "manage_tasks" in declared
+    assert "update_plan" in declared
+    assert "background_task" not in declared
     assert "create_widget" not in declared
     assert "raise_card" not in declared
 
@@ -111,9 +115,9 @@ def test_curated_schemas_cost_far_less_than_full() -> None:
     full_chars = len(json.dumps(full, default=str))
     curated_chars = len(json.dumps(curated, default=str))
     assert full_chars > 40_000
-    assert curated_chars < 25_000
+    assert curated_chars < 40_000
     saved = full_chars - curated_chars
-    assert saved > 20_000, f"expected >20k chars saved, got {saved}"
+    assert saved > 10_000, f"expected >10k chars saved, got {saved}"
 
 
 @pytest.mark.asyncio

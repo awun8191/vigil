@@ -254,6 +254,9 @@ CURATED_DEFAULT_TOOLS: tuple[str, ...] = (
     "skill_load",
     "update_plan",
     "manage_tasks",
+    "spawn_subagent",
+    "monitor_subagents",
+    "steer_subagent",
     "read",
     "read_document",
     "view_image",
@@ -283,6 +286,54 @@ FACTORY_CURATED_HISTORY: tuple[frozenset[str], ...] = (
             "memory_search",
             "ask_user",
             "skill_load",
+        }
+    ),
+    frozenset(
+        {
+            "web_search",
+            "web_fetch",
+            "browser_navigate",
+            "browser_snapshot",
+            "browser_click",
+            "browser_type",
+            "browser_scroll",
+            "browser_press_key",
+            "browser_extract",
+            "browser_cua_task",
+            "memory",
+            "memory_search",
+            "ask_user",
+            "skill_load",
+            "read",
+            "read_document",
+            "view_image",
+            "deliver_file",
+            "generate_document",
+        }
+    ),
+    frozenset(
+        {
+            "web_search",
+            "web_fetch",
+            "browser_navigate",
+            "browser_snapshot",
+            "browser_click",
+            "browser_type",
+            "browser_scroll",
+            "browser_press_key",
+            "browser_extract",
+            "browser_cua_task",
+            "memory",
+            "memory_search",
+            "ask_user",
+            "skill_load",
+            "update_plan",
+            "manage_tasks",
+            "read",
+            "read_document",
+            "view_image",
+            "deliver_file",
+            "generate_document",
         }
     ),
 )
@@ -1518,8 +1569,9 @@ class RunsService:
 
         A greeting-only run executes the loop with no tool schemas: the model
         answers directly, so "hi" costs one short call instead of the full
-        ~11k-token tool preamble on every iteration. Any second user turn, any
-        attachment-flavoured prompt, or any read failure keeps the full tools.
+        tool preamble on every iteration. Any prior turn in the conversation
+        session, any second user turn, any attachment-flavoured prompt, or any
+        read failure keeps the full tools.
         """
         try:
             messages = await self.get_messages_for_run(run_id)
@@ -1532,7 +1584,20 @@ class RunsService:
         ]
         if len(user_texts) != 1:
             return False
-        return is_trivial_greeting(user_texts[0])
+        if not is_trivial_greeting(user_texts[0]):
+            return False
+        # Never strip tools when this greeting continues an existing session
+        # that already has prior turns (otherwise the model sees prior requests
+        # with an empty tool list and falsely claims it lacks tools).
+        history_fn = getattr(self.journal, "list_session_history", None)
+        if callable(history_fn):
+            try:
+                session_history = await history_fn(run_id)
+            except Exception:  # noqa: BLE001
+                return False
+            if len(session_history) > len(messages):
+                return False
+        return True
 
     async def save_run_step(self, data: RunStepCreateDTO) -> RunStepDTO:
         """Record one step event."""

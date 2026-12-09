@@ -612,6 +612,16 @@ async def background_task(args: BackgroundTaskArgs, context: ToolContext) -> Too
             ttl_seconds=resolved_ttl,
         )
     )
+    from sqlalchemy.ext.asyncio import AsyncSession as _AsyncSession
+
+    if isinstance(context.session, _AsyncSession):
+        from src.modules.jobs.inline_runner import (
+            should_dispatch_inline,
+            spawn_inline_job,
+        )
+
+        if should_dispatch_inline(settings):
+            spawn_inline_job(job.id, settings)
     return ToolResult.success(_format_job_entry(job, datetime.now(timezone.utc)))
 
 

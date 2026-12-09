@@ -450,12 +450,19 @@ class TasksService:
 
         now = _utc_now()
         jobs_service = JobsService(session=self.session, settings=self.settings)
-        await jobs_service.enqueue(
-            JobCreateDTO(
-                type="execute_vigil_task",
-                payload={"task_id": str(task.id), "user_id": str(user_id)},
-            )
+        already_queued = await jobs_service.has_active_job(
+            job_type="execute_vigil_task",
+            payload_key="task_id",
+            payload_value=str(task.id),
         )
+        enqueued_job = None
+        if not already_queued:
+            enqueued_job = await jobs_service.enqueue(
+                JobCreateDTO(
+                    type="execute_vigil_task",
+                    payload={"task_id": str(task.id), "user_id": str(user_id)},
+                )
+            )
         next_run = (
             compute_next_run_at(task.recurrence_rule, after=now)
             if task.recurrence_rule
@@ -467,6 +474,20 @@ class TasksService:
             TaskUpdateDTO(status="in_progress", next_run_at=next_run),
         )
         assert updated is not None
+        if self._is_db_session_active() and self.session is not None:
+            await self.session.commit()
+            if enqueued_job is not None:
+                from src.modules.jobs.inline_runner import (
+                    should_dispatch_inline,
+                    spawn_inline_job,
+                )
+
+                if should_dispatch_inline(self.settings):
+                    spawn_inline_job(enqueued_job.id, self.settings)
+                else:
+                    from src.integrations.worker_wake import wake_worker_now
+
+                    await wake_worker_now()
         return updated
 
     async def list_due_vigil_tasks(
