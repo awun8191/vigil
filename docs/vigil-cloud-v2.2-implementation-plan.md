@@ -475,6 +475,32 @@ Read the skip count before the pass count.
 
 ---
 
-## 15. Next action
+## 15. Status (updated 2026-12-07)
 
-After the owner answers D1 to D7, I can create the Kanban cards on the `vigil` board. Each card gets a coder child and a reviewer parent, per the board rules.
+Landed on `main`:
+
+| Item | Commit |
+|---|---|
+| Signed artifact content URLs (`A2`, `A3`) | `7991078` |
+| Ownership checks on every artifact read route | `1fdecc4` |
+| Migration `0024`: run `origin`, `thread_id`, `current_stage` | `0f720af` |
+| Migration `0025`: `triaged_events` dedupe ledger | `0ff1a4f` |
+| Migration `0026`: deliverables isolation and checksum | `22401f6` |
+| MCP SSRF guard and no user stdio | `f4ff730` |
+| Fixed stage labels, no reasoning deltas | `409416d` |
+| Workers AI embedding provider | `ef22505` |
+| Deliverables on the volume, streaming checksum | `8b991dc` |
+| Web stream publishes steps to the query cache | `0782687` |
+
+Production: the database is at revision `0026`. The API is deployed to Modal. The web is deployed to Vercel.
+
+Still open:
+
+- Uploads into the workspace (`A4`), and client use of signed URLs (`A5`).
+- Advisory lock (`B3`), thin decision gate (`B6`), escalation isolation (`C2`, `C3`).
+- SSE polling removal (`D`), widget polling off (`F1`), `connector_items` envelope (`F4`).
+- Gmail webhook, watch and escalation topic. These wait for Google Cloud Pub/Sub.
+- The external API host split. It waits for decision `D2`.
+- Decisions `D1`, `D5` and `D7`.
+
+The Kanban cards live in the local board database. They are not in this repo.
