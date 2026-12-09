@@ -1240,6 +1240,10 @@ class RunToolExecutor:
                     logging.getLogger("vigil.storage").warning(
                         "artifact upload failed for %s: %s", path.name, exc
                     )
+            else:
+                from src.integrations.workspace_volume import upload_to_workspace_volume
+
+                await upload_to_workspace_volume(path, self.settings.WORKSPACE_BASE_PATH)
 
         saved = await service.save_artifact(
             ArtifactCreateDTO(

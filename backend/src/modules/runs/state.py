@@ -1410,6 +1410,7 @@ class SqlRunJournal:
         model = RunModel(
             id=uuid4(),
             config_id=data.config_id,
+            user_id=data.user_id,
             card_id=data.card_id,
             project_id=data.project_id,
             parent_run_id=data.parent_run_id,

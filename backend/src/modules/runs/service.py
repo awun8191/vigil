@@ -252,6 +252,8 @@ CURATED_DEFAULT_TOOLS: tuple[str, ...] = (
     "memory_search",
     "ask_user",
     "skill_load",
+    "update_plan",
+    "manage_tasks",
     "read",
     "read_document",
     "view_image",
@@ -743,6 +745,7 @@ class RunsService:
             depth=depth,
             status=data.status,
             project_id=data.project_id,
+            user_id=data.user_id,
         )
 
     async def _resolve_user_runtime_limits(
@@ -910,6 +913,7 @@ class RunsService:
                 resolved_config_id = child_cfg.id
 
         child_project_id = parent.project_id if share_project_workspace else None
+        parent_owner_id = await self._resolve_run_owner_id(parent)
         child = await self.create_run(
             RunCreateDTO(
                 config_id=resolved_config_id,
@@ -917,6 +921,7 @@ class RunsService:
                 parent_run_id=parent.id,
                 project_id=child_project_id,
                 status="queued",
+                user_id=parent_owner_id,
             )
         )
         parent_session_id = await self._resolve_run_session_id(parent)
@@ -1719,6 +1724,7 @@ class RunsService:
         session_id: UUID | None = None,
         project_id: UUID | None = None,
         attachments: Sequence[Any] | None = None,
+        user_id: UUID | None = None,
     ) -> RunDTO:
         """
         Create a run, store the opening prompt, and queue its execution.
@@ -1734,6 +1740,7 @@ class RunsService:
                 receives an index job when the run completes.
             project_id: Optional scoped project workspace attached to the run.
             attachments: Optional uploaded file descriptors staged in /workspace.
+            user_id: Optional owning user UUID for artifact and run scoping.
 
         Returns:
             The queued run.
@@ -1744,12 +1751,14 @@ class RunsService:
         config = await self.journal.get_config(config_id)
         if config is None:
             raise NotFoundError(f"Agent config {config_id} not found")
+        resolved_user_id = user_id or getattr(config, "user_id", None)
         run = await self.journal.create_run(
             RunCreateDTO(
                 config_id=config_id,
                 card_id=card_id,
                 status="queued",
                 project_id=project_id,
+                user_id=resolved_user_id,
             )
         )
         workspace_dir: Path | None = None

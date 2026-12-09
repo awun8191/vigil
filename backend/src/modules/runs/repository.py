@@ -49,6 +49,7 @@ class RunCreateDTO:
     depth: int = 0
     status: str = "queued"
     project_id: UUID | None = None
+    user_id: UUID | None = None
 
 
 @dataclass(frozen=True)

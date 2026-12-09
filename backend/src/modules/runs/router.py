@@ -349,6 +349,7 @@ def build_runs_router(settings: Settings) -> APIRouter:
             session_id=payload.session_id,
             project_id=payload.project_id,
             attachments=payload.attachments,
+            user_id=user.id,
         )
         return RunResponse.model_validate(run)
 

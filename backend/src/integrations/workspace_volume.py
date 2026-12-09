@@ -45,6 +45,25 @@ def _volume_available() -> bool:
     return True
 
 
+def _remote_volume_available() -> bool:
+    """Return True when Modal API credentials allow remote Volume reads/uploads from Cloud Run."""
+    if os.environ.get("WORKSPACE_VOLUME_DISABLED", "").lower() in ("1", "true", "yes"):
+        return False
+    if os.environ.get("APP_ENV", "").lower() == "test":
+        return False
+    token_id = (os.environ.get("MODAL_TOKEN_ID") or os.environ.get("MODAL_TOKEN") or "").strip()
+    token_secret = (os.environ.get("MODAL_TOKEN_SECRET") or "").strip()
+    if not (token_id and token_secret):
+        return False
+    if not os.environ.get("MODAL_TOKEN_ID"):
+        os.environ["MODAL_TOKEN_ID"] = token_id
+    try:
+        import modal  # noqa: F401
+    except Exception:
+        return False
+    return True
+
+
 def _get_volume() -> Any:
     import modal
 
@@ -117,12 +136,39 @@ async def reload_workspace_volume() -> bool:
         return False
 
 
+async def upload_to_workspace_volume(
+    file_path: Path | str,
+    workspace_base_path: str | Path,
+) -> bool:
+    """Upload one local file to the remote Modal Volume so Cloud Run containers share artifacts."""
+    if not (_volume_available() or _remote_volume_available()):
+        return False
+    rel = relative_volume_path(file_path, workspace_base_path)
+    if rel is None:
+        return False
+    local = Path(file_path)
+    if not local.is_file():
+        return False
+
+    def _put() -> None:
+        vol = _get_volume()
+        with vol.batch_upload(force=True) as batch:
+            batch.put_file(str(local), f"/{rel}")
+
+    try:
+        await asyncio.to_thread(_put)
+        return True
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Workspace volume upload failed for %s: %s", rel, exc)
+        return False
+
+
 async def open_workspace_volume_stream(
     file_path: Path | str,
     workspace_base_path: str | Path,
 ) -> AsyncIterator[bytes] | None:
     """Stream a file directly from the Modal volume if present there."""
-    if not _volume_available():
+    if not (_volume_available() or _remote_volume_available()):
         return None
     rel = relative_volume_path(file_path, workspace_base_path)
     if rel is None:
