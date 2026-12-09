@@ -78,23 +78,21 @@ def spawn_inline_job(
             if claimed is None:
                 return
 
-            context = JobContext(
-                session=bg_session,
-                settings=settings,
-                worker_id=worker_id,
-                jobs=jobs_service,
-                llm=get_llm_client(settings),
-                sandbox=get_sandbox_runner(settings),
-                mcp_host=None,
-            )
-
-            async def heartbeat() -> None:
-                async with factory() as hb_session:
-                    await JobsService(
-                        session=hb_session, settings=settings
-                    ).heartbeat(claimed.id, worker_id=worker_id)
-
             try:
+                context = JobContext(
+                    settings=settings,
+                    session=bg_session,
+                    llm=get_llm_client(settings),
+                    sandbox=get_sandbox_runner(settings),
+                    mcp_host=None,
+                )
+
+                async def heartbeat() -> None:
+                    async with factory() as hb_session:
+                        await JobsService(
+                            session=hb_session, settings=settings
+                        ).heartbeat(claimed.id, worker_id=worker_id)
+
                 await process_job(
                     claimed,
                     jobs_service,
@@ -102,12 +100,20 @@ def spawn_inline_job(
                     heartbeat=heartbeat,
                     logger=logger,
                 )
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
                 logger.exception(
                     "Inline job execution failed",
                     job_id=str(job_id),
                     job_type=claimed.type,
                 )
+                try:
+                    await bg_session.rollback()
+                    await jobs_service.mark_failed(
+                        claimed.id, error=f"Inline runner error: {exc}"
+                    )
+                    await bg_session.commit()
+                except Exception:  # noqa: BLE001
+                    pass
 
     task = asyncio.create_task(_drive())
     _INLINE_JOB_TASKS.add(task)

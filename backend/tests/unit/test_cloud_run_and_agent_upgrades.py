@@ -586,4 +586,56 @@ def test_default_agent_has_subagent_delegation_and_browser_guidance() -> None:
     assert "modal" in browser_navigate_tool.description.lower()
 
 
+@pytest.mark.asyncio
+async def test_spawn_inline_job_constructs_valid_job_context_and_runs_process_job(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """spawn_inline_job must construct a real JobContext and pass it to worker.process_job."""
+    from contextlib import asynccontextmanager
+    from src.modules.jobs.inline_runner import spawn_inline_job
+    from src.modules.jobs.repository import JobCreateDTO
+    from src.modules.jobs.service import JobsService
+    from src.worker import JobContext
+
+    JobsService._jobs.clear()
+    settings = Settings(APP_ENV="test", RUN_DISPATCH_MODE="inline")
+    seed_svc = JobsService(session=None, settings=settings)  # type: ignore[arg-type]
+    enqueued = await seed_svc.enqueue(
+        JobCreateDTO(type="index_memory", payload={"session_id": str(uuid4())})
+    )
+
+    seen_contexts: list[JobContext] = []
+
+    class _FakeSession:
+        async def commit(self) -> None:
+            pass
+
+        async def rollback(self) -> None:
+            pass
+
+    @asynccontextmanager
+    async def _fake_factory():
+        yield _FakeSession()
+
+    async def _fake_process_job(job, jobs_service, context, heartbeat=None, logger=None):
+        assert isinstance(context, JobContext)
+        seen_contexts.append(context)
+        await jobs_service.mark_completed(job.id)
+
+    monkeypatch.setattr("src.dependencies._get_sessionmaker", lambda _s: _fake_factory)
+    monkeypatch.setattr("src.dependencies.get_llm_client", lambda _s: None)
+    monkeypatch.setattr("src.dependencies.get_sandbox_runner", lambda _s: None)
+    monkeypatch.setattr("src.worker.process_job", _fake_process_job)
+
+    task = spawn_inline_job(enqueued.id, settings)
+    assert task is not None
+    await task
+
+    assert len(seen_contexts) == 1
+    assert seen_contexts[0].settings is settings
+    completed = await seed_svc.get_by_id(enqueued.id)
+    assert completed is not None and completed.status == "completed"
+
+
+
 
