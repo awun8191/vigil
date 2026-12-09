@@ -30,16 +30,25 @@ export function LandingNav() {
           ))}
         </nav>
 
-        <div className="flex shrink-0 items-center gap-5">
-          <Link
-            to="/login"
-            className="hidden text-[15px] font-medium text-[var(--v-nav-link)] transition-colors hover:text-[var(--v-porcelain)] sm:inline-flex"
+        <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+          <div
+            role="group"
+            aria-label="Access Vigil"
+            className="inline-flex items-center rounded-full border border-white/15 bg-white/[0.06] p-1 backdrop-blur"
           >
-            Log in
-          </Link>
-          <Link to="/login?mode=signup" className="vigil-action-primary h-10 px-5 text-[14px]">
-            Pair a device
-          </Link>
+            <Link
+              to="/login"
+              className="inline-flex h-8 items-center rounded-full bg-[var(--v-porcelain-fill)] px-3.5 text-[13px] font-semibold text-[var(--v-on-porcelain)] transition-transform hover:bg-white active:scale-[0.97] sm:px-4 sm:text-[13.5px]"
+            >
+              Sign in
+            </Link>
+            <Link
+              to="/login?mode=pair"
+              className="inline-flex h-8 items-center rounded-full px-3 text-[13px] font-medium text-[var(--v-text-secondary)] transition-colors hover:text-[var(--v-porcelain)] sm:px-3.5 sm:text-[13.5px]"
+            >
+              Pair
+            </Link>
+          </div>
         </div>
       </div>
     </header>

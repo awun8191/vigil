@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, Plus } from 'lucide-react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { HarkProactivityPill } from './HarkProactivityPill';
@@ -177,12 +177,12 @@ export function DesktopHomeView({ onCard, onCardVerb, onCreatePanel, onOpenTasks
         : 'var(--text)';
 
   return (
-    <div className="mx-auto w-full max-w-[1180px] px-4 pb-24 pt-20 sm:px-6 sm:pb-12 sm:pt-28">
-      {/* Greeting Row: serif greeting left, one-word proactive pill right */}
-      <div className="flex flex-wrap items-end justify-between gap-4 pb-6 sm:pb-7">
+    <div className="mx-auto w-full max-w-[1180px] px-4 pb-24 pt-24 sm:px-6 sm:pb-12 sm:pt-28">
+      {/* Greeting Row: larger serif greeting left, one-word proactive pill right */}
+      <div className="flex flex-wrap items-end justify-between gap-4 pb-7 sm:pb-8">
         <div className="min-w-0">
           <h1
-            className="text-[32px] font-normal leading-[1.08] tracking-[-0.02em] text-[var(--text)] sm:text-[38px]"
+            className="text-[clamp(2.35rem,5.4vw,3.75rem)] font-normal leading-[1.03] tracking-[-0.03em] text-[var(--text)]"
             style={{ fontFamily: 'var(--font-serif)' }}
           >
             {timeOfDayGreeting()}
@@ -200,7 +200,7 @@ export function DesktopHomeView({ onCard, onCardVerb, onCreatePanel, onOpenTasks
         ) : null}
       </div>
 
-      {/* Mobile-only segmented view switcher + quick panel creation */}
+      {/* Mobile-only segmented view switcher */}
       <div className="mb-4 flex items-center justify-between gap-2 lg:hidden">
         <div
           role="tablist"
@@ -221,7 +221,7 @@ export function DesktopHomeView({ onCard, onCardVerb, onCreatePanel, onOpenTasks
                 role="tab"
                 aria-selected={active}
                 onClick={() => setMobileView(id)}
-                className={`rounded-full px-3.5 py-1.5 text-[12.5px] font-medium transition-colors ${
+                className={`rounded-full px-4 py-1.5 text-[12.5px] font-medium transition-colors ${
                   active
                     ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-ink)] shadow-sm'
                     : 'text-[var(--text-muted)] hover:text-[var(--text)]'
@@ -233,16 +233,7 @@ export function DesktopHomeView({ onCard, onCardVerb, onCreatePanel, onOpenTasks
           })}
         </div>
 
-        {mobileView === 'panels' ? (
-          <button
-            type="button"
-            onClick={onCreatePanel}
-            className="chrome-pill inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[12px] font-medium text-[var(--text)] active:scale-95"
-          >
-            <Plus size={13} strokeWidth={1.75} />
-            <span>New panel</span>
-          </button>
-        ) : (
+        {mobileView === 'usage' ? (
           <button
             type="button"
             onClick={() => navigate('/agent/settings/usage')}
@@ -250,28 +241,14 @@ export function DesktopHomeView({ onCard, onCardVerb, onCreatePanel, onOpenTasks
           >
             Settings
           </button>
-        )}
+        ) : null}
       </div>
 
       {/* Option B Asymmetric 2-Column Grid: Panels + Memory (Left) | Usage + Active Configs (Right) */}
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1.28fr)_minmax(0,0.92fr)] lg:items-start">
         {/* Left Column: Panels & Memory */}
         <section className={`space-y-4 lg:block ${mobileView === 'panels' ? '' : 'hidden'}`}>
-          <div className="flex items-center justify-between px-1">
-            <span className="hidden text-[11.5px] font-medium uppercase tracking-[0.08em] text-[var(--text-muted)] lg:inline">
-              Panels
-            </span>
-            <button
-              type="button"
-              onClick={onCreatePanel}
-              className="chrome-pill hidden h-8 items-center gap-1.5 rounded-full px-3 text-[12px] font-medium text-[var(--text)] transition-transform hover:scale-[1.02] active:scale-95 lg:inline-flex"
-            >
-              <Plus size={13} strokeWidth={1.75} />
-              <span>Create a new panel</span>
-            </button>
-          </div>
-
-          <WidgetsRail />
+          <WidgetsRail onCreatePanel={onCreatePanel} />
 
           {/* Honest Today Panel (PULSE/today.ts contract) */}
           <div className="hark-card rounded-[26px] p-5 sm:p-6">
@@ -297,10 +274,10 @@ export function DesktopHomeView({ onCard, onCardVerb, onCreatePanel, onOpenTasks
                   setOpenTodayBucket((prev) => (prev === 'for_you' ? null : 'for_you'))
                 }
                 aria-expanded={openTodayBucket === 'for_you'}
-                className={`rounded-[18px] px-3 py-3 text-left transition-colors sm:px-4 sm:py-4 ${
+                className={`rounded-[18px] border px-3 py-3 text-left transition-colors sm:px-4 sm:py-4 ${
                   openTodayBucket === 'for_you'
-                    ? 'bg-[var(--panel-inset)] ring-1 ring-[var(--border-strong)]'
-                    : 'bg-[var(--panel-inset-strong)] hover:bg-[var(--panel-inset)]'
+                    ? 'border-[color-mix(in_srgb,var(--accent)_50%,transparent)] bg-[var(--accent-soft)]'
+                    : 'border-[var(--border)] bg-[var(--panel-inset-strong)] hover:border-[var(--border-strong)] hover:bg-[var(--panel-inset)]'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
@@ -330,10 +307,10 @@ export function DesktopHomeView({ onCard, onCardVerb, onCreatePanel, onOpenTasks
                   setOpenTodayBucket((prev) => (prev === 'for_vigil' ? null : 'for_vigil'))
                 }
                 aria-expanded={openTodayBucket === 'for_vigil'}
-                className={`rounded-[18px] px-3 py-3 text-left transition-colors sm:px-4 sm:py-4 ${
+                className={`rounded-[18px] border px-3 py-3 text-left transition-colors sm:px-4 sm:py-4 ${
                   openTodayBucket === 'for_vigil'
-                    ? 'bg-[var(--panel-inset)] ring-1 ring-[var(--border-strong)]'
-                    : 'bg-[var(--panel-inset-strong)] hover:bg-[var(--panel-inset)]'
+                    ? 'border-[color-mix(in_srgb,var(--accent)_50%,transparent)] bg-[var(--accent-soft)]'
+                    : 'border-[var(--border)] bg-[var(--panel-inset-strong)] hover:border-[var(--border-strong)] hover:bg-[var(--panel-inset)]'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
@@ -379,10 +356,10 @@ export function DesktopHomeView({ onCard, onCardVerb, onCreatePanel, onOpenTasks
                   setOpenTodayBucket((prev) => (prev === 'blockers' ? null : 'blockers'))
                 }
                 aria-expanded={openTodayBucket === 'blockers'}
-                className={`rounded-[18px] px-3 py-3 text-left transition-colors sm:px-4 sm:py-4 ${
+                className={`rounded-[18px] border px-3 py-3 text-left transition-colors sm:px-4 sm:py-4 ${
                   openTodayBucket === 'blockers'
-                    ? 'bg-[var(--panel-inset)] ring-1 ring-[var(--border-strong)]'
-                    : 'bg-[var(--panel-inset-strong)] hover:bg-[var(--panel-inset)]'
+                    ? 'border-[color-mix(in_srgb,var(--accent)_50%,transparent)] bg-[var(--accent-soft)]'
+                    : 'border-[var(--border)] bg-[var(--panel-inset-strong)] hover:border-[var(--border-strong)] hover:bg-[var(--panel-inset)]'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
@@ -563,7 +540,7 @@ export function DesktopHomeView({ onCard, onCardVerb, onCreatePanel, onOpenTasks
             </div>
 
             <div className="mt-4 grid grid-cols-3 gap-2 sm:gap-2.5">
-              <div className="rounded-[16px] bg-[var(--panel-inset-strong)] px-3 py-3 sm:px-4 sm:py-3.5">
+              <div className="rounded-[18px] border border-[var(--border)] bg-[var(--panel-inset-strong)] px-3 py-3 sm:px-4 sm:py-3.5">
                 <span className="block truncate text-[11px] font-medium text-[var(--text-muted)] sm:text-[11.5px]">
                   Rolling Window
                 </span>
@@ -574,7 +551,7 @@ export function DesktopHomeView({ onCard, onCardVerb, onCreatePanel, onOpenTasks
                   Verbatim retention
                 </span>
               </div>
-              <div className="rounded-[16px] bg-[var(--panel-inset-strong)] px-3 py-3 sm:px-4 sm:py-3.5">
+              <div className="rounded-[18px] border border-[var(--border)] bg-[var(--panel-inset-strong)] px-3 py-3 sm:px-4 sm:py-3.5">
                 <span className="block truncate text-[11px] font-medium text-[var(--text-muted)] sm:text-[11.5px]">
                   Vector Index
                 </span>
@@ -585,7 +562,7 @@ export function DesktopHomeView({ onCard, onCardVerb, onCreatePanel, onOpenTasks
                   int8 quantized
                 </span>
               </div>
-              <div className="rounded-[16px] bg-[var(--panel-inset-strong)] px-3 py-3 sm:px-4 sm:py-3.5">
+              <div className="rounded-[18px] border border-[var(--border)] bg-[var(--panel-inset-strong)] px-3 py-3 sm:px-4 sm:py-3.5">
                 <span className="block truncate text-[11px] font-medium text-[var(--text-muted)] sm:text-[11.5px]">
                   Indexed
                 </span>
@@ -615,32 +592,28 @@ export function DesktopHomeView({ onCard, onCardVerb, onCreatePanel, onOpenTasks
 
         {/* Right Column: Usage & Active Configs */}
         <section className={`space-y-4 lg:block ${mobileView === 'usage' ? '' : 'hidden'}`}>
-          <div className="hidden items-center justify-between px-1 lg:flex">
-            <span className="text-[11.5px] font-medium uppercase tracking-[0.08em] text-[var(--text-muted)]">
-              Usage &amp; Runtime
-            </span>
-            <button
-              type="button"
-              onClick={() => navigate('/agent/settings/usage')}
-              className="text-[12px] font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text)]"
-            >
-              Settings
-            </button>
-          </div>
-
           {/* Run limits */}
           <div className="hark-card rounded-[26px] p-5 sm:p-6">
-            <h2 className="text-[16px] font-semibold tracking-[-0.015em] text-[var(--text)]">
-              Run limits
-            </h2>
+            <div className="flex items-baseline justify-between gap-2">
+              <h2 className="text-[16px] font-semibold tracking-[-0.015em] text-[var(--text)]">
+                Run limits
+              </h2>
+              <button
+                type="button"
+                onClick={() => navigate('/agent/settings/usage')}
+                className="text-[12px] font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text)]"
+              >
+                Settings
+              </button>
+            </div>
             <div className="mt-4 grid grid-cols-2 gap-2.5">
-              <div className="rounded-[16px] bg-[var(--panel-inset-strong)] px-4 py-3.5">
+              <div className="rounded-[18px] border border-[var(--border)] bg-[var(--panel-inset-strong)] px-4 py-3.5">
                 <span className="text-[11.5px] font-medium text-[var(--text-muted)]">Main agent</span>
                 <div className="mt-1.5 text-[14px] font-semibold tabular text-[var(--text)]">
                   {maxSteps} steps
                 </div>
               </div>
-              <div className="rounded-[16px] bg-[var(--panel-inset-strong)] px-4 py-3.5">
+              <div className="rounded-[18px] border border-[var(--border)] bg-[var(--panel-inset-strong)] px-4 py-3.5">
                 <span className="text-[11.5px] font-medium text-[var(--text-muted)]">Sub-agents</span>
                 <div className="mt-1.5 text-[14px] font-semibold tabular text-[var(--text)]">
                   {subMaxSteps} steps
@@ -689,7 +662,7 @@ export function DesktopHomeView({ onCard, onCardVerb, onCreatePanel, onOpenTasks
             </div>
 
             <div className="mt-4 grid grid-cols-3 gap-2 sm:gap-2.5">
-              <div className="rounded-[16px] bg-[var(--panel-inset-strong)] px-3 py-3 sm:px-3.5">
+              <div className="rounded-[18px] border border-[var(--border)] bg-[var(--panel-inset-strong)] px-3 py-3 sm:px-3.5">
                 <span className="block truncate text-[11px] font-medium text-[var(--text-muted)] sm:text-[11.5px]">
                   System
                 </span>
@@ -700,7 +673,7 @@ export function DesktopHomeView({ onCard, onCardVerb, onCreatePanel, onOpenTasks
                   SOUL, USER &amp; skills
                 </span>
               </div>
-              <div className="rounded-[16px] bg-[var(--panel-inset-strong)] px-3 py-3 sm:px-3.5">
+              <div className="rounded-[18px] border border-[var(--border)] bg-[var(--panel-inset-strong)] px-3 py-3 sm:px-3.5">
                 <span className="block truncate text-[11px] font-medium text-[var(--text-muted)] sm:text-[11.5px]">
                   Tools
                 </span>
@@ -711,7 +684,7 @@ export function DesktopHomeView({ onCard, onCardVerb, onCreatePanel, onOpenTasks
                   {ctx ? `${ctx.tool_count} tools declared` : 'Active tools'}
                 </span>
               </div>
-              <div className="rounded-[16px] bg-[var(--panel-inset-strong)] px-3 py-3 sm:px-3.5">
+              <div className="rounded-[18px] border border-[var(--border)] bg-[var(--panel-inset-strong)] px-3 py-3 sm:px-3.5">
                 <span className="block truncate text-[11px] font-medium text-[var(--text-muted)] sm:text-[11.5px]">
                   History
                 </span>

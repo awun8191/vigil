@@ -4,9 +4,48 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="dark light" />
-    <meta name="theme-color" content="#000000" />
+    <meta name="theme-color" content="#0a090c" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <title>Vigil</title>
+    <link rel="apple-touch-icon" href="/favicon.svg" />
+    <title>Vigil — Proactive AI teammate with approval-gated execution</title>
+    <meta
+      name="description"
+      content="Vigil monitors your email, calendar, chats, and tasks in the background—drafting replies, running isolated research, and pausing every external action for your approval."
+    />
+    <meta name="robots" content="index, follow" />
+
+    <!-- Open Graph -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Vigil" />
+    <meta property="og:title" content="Vigil — Show up everywhere. Miss nothing." />
+    <meta
+      property="og:description"
+      content="Self-hostable proactive AI teammate with approval-gated execution, background watch, and private local memory."
+    />
+    <meta property="og:image" content="/images/og-preview.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Vigil home dashboard showing panels, Today queue, Memory & Compaction, Provider Context, and Active Configs" />
+
+    <!-- Twitter -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Vigil — Show up everywhere. Miss nothing." />
+    <meta
+      name="twitter:description"
+      content="Self-hostable proactive AI teammate with approval-gated execution, background watch, and private local memory."
+    />
+    <meta name="twitter:image" content="/images/og-preview.png" />
+
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "Vigil",
+        "applicationCategory": "ProductivityApplication",
+        "operatingSystem": "Web, iOS, Android",
+        "description": "Self-hostable proactive AI assistant that monitors email, calendar, chats, and tasks while gating every external action behind your approval."
+      }
+    </script>
 
     <!--
       Theme bootstrap. Runs before first paint so there is no flash of the wrong theme.
@@ -16,12 +55,7 @@
       (function () {
         try {
           var stored = localStorage.getItem('vigil.theme');
-          var theme =
-            stored === 'light' || stored === 'dark'
-              ? stored
-              : window.matchMedia('(prefers-color-scheme: light)').matches
-                ? 'light'
-                : 'dark';
+          var theme = stored === 'light' || stored === 'dark' ? stored : 'dark';
           document.documentElement.setAttribute('data-theme', theme);
         } catch (e) {
           document.documentElement.setAttribute('data-theme', 'dark');

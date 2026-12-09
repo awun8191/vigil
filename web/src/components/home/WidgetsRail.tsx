@@ -1,4 +1,4 @@
-import { MessageSquarePlus, X } from 'lucide-react';
+import { MessageSquarePlus, Plus, X } from 'lucide-react';
 import { motion, useReducedMotion } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
 import type { DeliverableItem } from '@/components/chat/ArtifactCard';
@@ -15,7 +15,7 @@ function slideIn(reduced: boolean, delay: number) {
   };
 }
 
-export function WidgetsRail() {
+export function WidgetsRail({ onCreatePanel }: { onCreatePanel?: () => void } = {}) {
   const navigate = useNavigate();
   const { widgets } = usePinnedWidgets();
   const reduced = useReducedMotion() ?? false;
@@ -28,23 +28,33 @@ export function WidgetsRail() {
   return (
     <div aria-label="Widgets" className="flex flex-col gap-4">
       <motion.section {...slideIn(reduced, 0.04)} className="hark-card rounded-[26px] p-5 sm:p-6">
-        <div className="flex items-center justify-between">
-          <div className="text-[16px] font-semibold tracking-[-0.015em] text-[var(--text)]">
-            Your panels
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-[16px] font-semibold tracking-[-0.015em] text-[var(--text)]">
+            <span>Your panels</span>
+            <span
+              aria-hidden="true"
+              className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]"
+            />
           </div>
-          <span
-            aria-hidden="true"
-            className="h-1.5 w-1.5 rounded-full bg-[var(--text)]"
-          />
+          {onCreatePanel ? (
+            <button
+              type="button"
+              onClick={onCreatePanel}
+              className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-[12px] border border-[var(--border-strong)] bg-[var(--panel-inset)] px-3 text-[12px] font-medium text-[var(--text)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] active:scale-95"
+            >
+              <Plus size={13} strokeWidth={2} className="text-[var(--accent)]" />
+              <span>New panel</span>
+            </button>
+          ) : null}
         </div>
 
         <div className="scroll-soft mt-4 max-h-[420px] space-y-2.5 overflow-y-auto pr-0.5">
           {panelsQuery.isPending ? (
-            <p className="rounded-[16px] bg-[var(--panel-inset-strong)] px-4 py-3.5 text-[13px] leading-relaxed text-[var(--text-muted)]">
+            <p className="rounded-[18px] border border-[var(--border)] bg-[var(--panel-inset-strong)] px-4 py-3.5 text-[13px] leading-relaxed text-[var(--text-muted)]">
               Loading panels...
             </p>
           ) : panelsQuery.isError ? (
-            <div className="rounded-[16px] bg-[var(--panel-inset-strong)] px-4 py-3.5">
+            <div className="rounded-[18px] border border-[var(--border)] bg-[var(--panel-inset-strong)] px-4 py-3.5">
               <p className="text-[13px] leading-relaxed text-[var(--text-muted)]">
                 Panels are unavailable right now.
               </p>
@@ -57,14 +67,14 @@ export function WidgetsRail() {
               </button>
             </div>
           ) : panels.length === 0 ? (
-            <p className="rounded-[16px] bg-[var(--panel-inset-strong)] px-4 py-3.5 text-[13px] leading-relaxed text-[var(--text-muted)]">
-              No panels yet. Ask Vigil to track something from chat.
+            <p className="rounded-[18px] border border-dashed border-[var(--border-strong)] bg-[var(--panel-inset)] px-4 py-4 text-[13px] leading-relaxed text-[var(--text-muted)]">
+              No panels yet. Tap New panel or ask Vigil to track something from chat.
             </p>
           ) : (
             panels.map((panel) => (
               <div
                 key={panel.id}
-                className="overflow-hidden rounded-[16px] bg-[var(--panel-inset-strong)] p-4"
+                className="overflow-hidden rounded-[18px] border border-[var(--border)] bg-[var(--panel-inset-strong)] p-4 transition-colors hover:border-[var(--border-strong)]"
               >
                 <WidgetView
                   widget={panel}

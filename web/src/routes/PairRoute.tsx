@@ -42,6 +42,15 @@ export default function PairRoute({ defaultMode = 'signin' }: { defaultMode?: Au
     setMode(parseMode(searchParams.get('mode'), defaultMode));
   }, [searchParams, defaultMode]);
 
+  useEffect(() => {
+    document.title =
+      mode === 'pair'
+        ? 'Pair device — Vigil'
+        : mode === 'signup'
+          ? 'Create account — Vigil'
+          : 'Sign in — Vigil';
+  }, [mode]);
+
   const switchMode = (next: AuthMode) => {
     setMode(next);
     setConfirmPassword('');

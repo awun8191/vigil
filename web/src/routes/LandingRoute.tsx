@@ -1,8 +1,7 @@
 import { Link } from 'react-router-dom';
-import type { ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { ArrowRight, ArrowUp, Check, Plus } from 'lucide-react';
 import { LandingNav } from '@/components/landing/LandingNav';
-import { AppWindow } from '@/components/landing/AppWindow';
 import { VigilMark } from '@/components/landing/Marks';
 import { BrandMark } from '@/components/ui/BrandMark';
 import type { BrandName } from '@/components/landing/brandMarks';
@@ -270,19 +269,24 @@ function Hero() {
             with you approving anything that leaves your machine.
           </p>
           <div className="flex flex-wrap items-center gap-3">
-            <Link to="/login?mode=signup" className="vigil-action-primary h-[52px] px-7 text-[15px]">
+            <Link to="/login" className="vigil-action-primary h-[52px] px-7 text-[15px]">
+              Sign in
+              <ArrowRight size={16} strokeWidth={2.2} />
+            </Link>
+            <Link to="/login?mode=pair" className="vigil-action-secondary h-[52px] px-7 text-[15px]">
               Pair a device
             </Link>
-            <a href="#how" className="vigil-action-secondary h-[52px] px-7 text-[15px]">
-              See how it works
-            </a>
           </div>
         </div>
 
         {/* Window is cropped by the next panel, the way the reference crops its hero. */}
         <div id="product" className="mt-20 max-h-[520px] scroll-mt-24 overflow-hidden rounded-t-[28px] sm:max-h-[600px]">
-          <div className="vigil-window-glow">
-            <AppWindow />
+          <div className="vigil-window-glow overflow-hidden rounded-t-[28px] border border-[var(--v-border-strong)] bg-[#070809] shadow-[var(--v-shadow-deep)]">
+            <img
+              src="/images/vigil-home-preview.png"
+              alt="Vigil home dashboard showing panels, Today queue, Memory & Compaction, Provider Context, and Active Configs"
+              className="block w-full select-none"
+            />
           </div>
         </div>
       </div>
@@ -332,8 +336,11 @@ function Capabilities() {
             );
           })}
         </div>
-        <div className="mt-16 flex justify-center">
-          <Link to="/login?mode=signup" className="vigil-action-secondary h-[48px] px-7 text-[14px]">
+        <div className="mt-16 flex flex-wrap justify-center gap-3">
+          <Link to="/login" className="vigil-action-primary h-[48px] px-7 text-[14px]">
+            Sign in
+          </Link>
+          <Link to="/login?mode=pair" className="vigil-action-secondary h-[48px] px-7 text-[14px]">
             Pair a device
           </Link>
         </div>
@@ -412,19 +419,19 @@ function Workflow() {
       <div className={SECTION}>
         <Headline className="text-center">From signal to finished work</Headline>
 
-        <div className="mt-20 grid items-center gap-14 lg:grid-cols-[0.9fr_1fr]">
-          <div className="relative mx-auto h-[420px] w-full max-w-[460px]" aria-hidden="true">
+        <div className="mt-16 grid items-center gap-12 sm:mt-20 lg:grid-cols-[0.9fr_1fr] lg:gap-14">
+          <div className="mx-auto flex w-full max-w-[460px] flex-col gap-4 sm:relative sm:block sm:h-[420px]" aria-hidden="true">
             <div
-              className="vigil-media absolute left-0 top-0 flex h-[300px] w-[56%] items-center justify-center"
+              className="vigil-media flex w-full items-center justify-center px-5 py-7 sm:absolute sm:left-0 sm:top-0 sm:h-[256px] sm:w-[64%] sm:items-start sm:pt-7"
               style={{ background: CAP_ART['Proactive watch'].bg }}
             >
-              <div className="w-[88%]"><MockRow brand="gmail" title="Sarah: Q4 budget" meta="Draft ready" /></div>
+              <div className="w-full max-w-[300px] sm:max-w-none"><MockRow brand="gmail" title="Sarah: Q4 budget" meta="Draft ready" /></div>
             </div>
             <div
-              className="vigil-media absolute bottom-0 right-0 flex h-[300px] w-[56%] items-center justify-center shadow-[0_30px_60px_rgba(0,0,0,0.5)]"
+              className="vigil-media flex w-full items-center justify-center px-5 py-7 shadow-[0_30px_60px_rgba(0,0,0,0.5)] sm:absolute sm:bottom-0 sm:right-0 sm:h-[256px] sm:w-[64%] sm:items-end sm:pb-7"
               style={{ background: CAP_ART['Delegated work'].bg }}
             >
-              <div className="w-[96%]"><MockChecks items={['Watched', 'Prepared', 'Approved']} /></div>
+              <div className="w-full max-w-[300px] sm:max-w-none"><MockChecks items={['Watched', 'Prepared', 'Approved']} /></div>
             </div>
           </div>
 
@@ -503,13 +510,21 @@ function FinalCta() {
           Set up Vigil in a minute. Bring your own server, keep your own memory, and stay in
           charge of every action that leaves your desk.
         </p>
-        <Link
-          to="/login?mode=signup"
-          className="mt-10 inline-flex h-[54px] items-center gap-2 rounded-full bg-[#0a090c] px-8 text-[15px] font-bold text-[#f0edee] transition-transform hover:-translate-y-px active:scale-[0.97]"
-        >
-          Pair a device
-          <ArrowRight size={16} strokeWidth={2.2} />
-        </Link>
+        <div className="mt-10 flex flex-wrap items-center gap-3">
+          <Link
+            to="/login"
+            className="inline-flex h-[54px] items-center gap-2 rounded-full bg-[#0a090c] px-8 text-[15px] font-bold text-[#f0edee] transition-transform hover:-translate-y-px active:scale-[0.97]"
+          >
+            Sign in
+            <ArrowRight size={16} strokeWidth={2.2} />
+          </Link>
+          <Link
+            to="/login?mode=pair"
+            className="inline-flex h-[54px] items-center rounded-full border border-[#0a090c]/20 px-7 text-[15px] font-semibold text-[#0a090c] transition-colors hover:bg-[#0a090c]/5"
+          >
+            Pair a device
+          </Link>
+        </div>
 
         <footer className="mt-28 flex flex-col items-start justify-between gap-6 border-t border-[#0a090c]/15 pt-8 sm:flex-row sm:items-center">
           <span className="inline-flex items-center gap-2.5 text-[#0a090c]">
@@ -533,6 +548,10 @@ function FinalCta() {
 
 /** Public landing page at `/`. Stacked colour-world panels with squircle top corners. */
 export function LandingRoute() {
+  useEffect(() => {
+    document.title = 'Vigil — Proactive AI teammate with approval-gated execution';
+  }, []);
+
   return (
     <div className="vigil-landing">
       <LandingNav />

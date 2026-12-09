@@ -226,12 +226,16 @@ export function HarkUnifiedApp() {
     setShowJump(false);
   };
 
-  // Entering the chat (or switching session) always lands on the latest message.
+  // Entering Home or Tasks resets to top; entering Chat lands on the latest message.
   useEffect(() => {
-    if (activeTab === 'home') return;
-    stickRef.current = true;
     const node = scrollRef.current;
     if (!node) return;
+    if (activeTab !== 'chat') {
+      node.scrollTop = 0;
+      lastTopRef.current = 0;
+      return;
+    }
+    stickRef.current = true;
     const jump = () => {
       node.scrollTop = node.scrollHeight;
       lastTopRef.current = node.scrollTop;
@@ -242,14 +246,15 @@ export function HarkUnifiedApp() {
   }, [activeTab, activeSessionId]);
 
   useEffect(() => {
-    if (!stickRef.current) return;
+    if (activeTab !== 'chat' || !stickRef.current) return;
     const node = scrollRef.current;
     if (!node) return;
     node.scrollTo({ top: node.scrollHeight, behavior: 'auto' });
     lastTopRef.current = node.scrollTop;
-  }, [messagesQuery.data?.length, chat.streamedText, chat.streaming, chat.steps.length]);
+  }, [activeTab, messagesQuery.data?.length, chat.streamedText, chat.streaming, chat.steps.length]);
 
   useEffect(() => {
+    if (activeTab !== 'chat') return;
     const node = scrollRef.current;
     const content = node?.firstElementChild;
     if (!node || !content) return;
@@ -351,7 +356,7 @@ export function HarkUnifiedApp() {
 
       <div
         aria-hidden="true"
-        className="top-fade pointer-events-none fixed inset-x-0 top-0 z-20 h-32"
+        className="top-fade pointer-events-none fixed inset-x-0 top-0 z-20 h-24 sm:h-28"
       />
 
       <main
