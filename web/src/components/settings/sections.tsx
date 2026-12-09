@@ -19,6 +19,7 @@ import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { ProviderLogo } from '@/components/ui/ProviderLogo';
+import { LiquidToggle } from '@/components/ui/LiquidToggle';
 import { DocumentModal } from '@/components/ui/DocumentModal';
 import { userMessageOf } from '@/lib/errors';
 import { api, IS_MOCK } from '@/lib/api';
@@ -237,24 +238,14 @@ function ToggleSwitch({
   onToggle: () => void;
 }) {
   return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-label={ariaLabel}
-      aria-labelledby={ariaLabelledBy}
+    <LiquidToggle
+      compact
+      checked={checked}
       disabled={disabled}
-      onClick={onToggle}
-      className={`relative inline-flex h-[26px] w-[44px] shrink-0 cursor-pointer items-center rounded-full transition-colors disabled:opacity-50 ${
-        checked ? 'bg-[var(--btn-primary-bg)]' : 'bg-[color-mix(in_srgb,var(--text)_18%,transparent)]'
-      }`}
-    >
-      <span
-        className={`inline-block h-5 w-5 rounded-full transition-transform ${
-          checked ? 'translate-x-[21px] bg-[var(--btn-primary-ink)]' : 'translate-x-[3px] bg-white'
-        }`}
-      />
-    </button>
+      ariaLabel={ariaLabel}
+      ariaLabelledBy={ariaLabelledBy}
+      onCheckedChange={() => onToggle()}
+    />
   );
 }
 
@@ -276,7 +267,7 @@ export function AppearanceSection() {
             {(
               [
                 ['light', 'Light · Day Sky'],
-                ['dark', 'Dark · Dusk Slate'],
+                ['dark', 'Dark · Onyx Teal'],
               ] as const
             ).map(([id, label]) => {
               const active = theme === id;

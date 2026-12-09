@@ -1,9 +1,11 @@
 import {
   ArrowUp,
+  Check,
   FileCode2,
   FileSpreadsheet,
   FileText,
   Image as ImageIcon,
+  Loader2,
   Mic,
   Paperclip,
   Plus,
@@ -41,6 +43,69 @@ function FileChipIcon({ name, mimeType }: { name: string; mimeType: string }) {
     return <FileText size={17} strokeWidth={1.65} className="shrink-0 text-[var(--text-muted)]" />;
   }
   return <Paperclip size={16} strokeWidth={1.6} className="shrink-0 text-[var(--text-muted)]" />;
+}
+
+const BAR_COUNT = 22;
+
+function formatElapsed(seconds: number): string {
+  const mins = Math.floor(seconds / 60);
+  const secs = seconds % 60;
+  return `${mins}:${secs.toString().padStart(2, '0')}`;
+}
+
+/** Live level bars driven by the Web Audio AnalyserNode while recording. */
+function VoiceWaveform({ analyser }: { analyser: AnalyserNode | null }) {
+  const [levels, setLevels] = useState<number[]>(() => Array(BAR_COUNT).fill(0.18));
+
+  useEffect(() => {
+    if (!analyser) return;
+    if (typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      return;
+    }
+
+    const bins = new Uint8Array(analyser.frequencyBinCount);
+    let raf = 0;
+    let lastDraw = 0;
+
+    const tick = (now: number) => {
+      raf = window.requestAnimationFrame(tick);
+      if (now - lastDraw < 34) return;
+      lastDraw = now;
+
+      analyser.getByteFrequencyData(bins);
+      const next: number[] = [];
+      const center = (BAR_COUNT - 1) / 2;
+      for (let i = 0; i < BAR_COUNT; i++) {
+        // Focus on speech frequencies (bins 2..36) and gently taper edges.
+        const binIndex = 2 + Math.floor((i / BAR_COUNT) * 32);
+        const raw = (bins[binIndex] ?? 0) / 255;
+        const envelope = 1 - Math.abs(i - center) / (center + 2) * 0.45;
+        next.push(Math.min(1, Math.max(0.14, raw * 1.35 * envelope)));
+      }
+      setLevels(next);
+    };
+
+    raf = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(raf);
+  }, [analyser]);
+
+  return (
+    <div
+      aria-hidden="true"
+      className="flex h-6 flex-1 items-center justify-center gap-[3px] overflow-hidden px-1"
+    >
+      {levels.map((lvl, idx) => (
+        <span
+          key={idx}
+          className="w-[2.5px] rounded-full bg-[var(--accent)] transition-[height,opacity] duration-75"
+          style={{
+            height: `${Math.round(4 + lvl * 16)}px`,
+            opacity: 0.4 + lvl * 0.6,
+          }}
+        />
+      ))}
+    </div>
+  );
 }
 
 /**
@@ -81,6 +146,8 @@ export function InputPill({
   const [files, setFiles] = useState<PendingFile[]>([]);
   const [dragActive, setDragActive] = useState(false);
   const [recording, setRecording] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
   const [previewItem, setPreviewItem] = useState<PendingFile | null>(null);
   const [analyser, setAnalyser] = useState<AnalyserNode | null>(null);
@@ -181,6 +248,17 @@ export function InputPill({
     };
   }, []);
 
+  useEffect(() => {
+    if (!recording) {
+      setElapsedSeconds(0);
+      return;
+    }
+    const id = window.setInterval(() => {
+      setElapsedSeconds((s) => s + 1);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [recording]);
+
   const releaseCapture = () => {
     streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
@@ -190,8 +268,9 @@ export function InputPill({
   };
 
   const transcribeAudio = async (audioBlob: Blob) => {
+    setTranscribing(true);
     try {
-      setNotice('Transcribing audio...');
+      setNotice(null);
       const formData = new FormData();
       formData.append('file', audioBlob, 'recording.webm');
 
@@ -222,7 +301,7 @@ export function InputPill({
         setDraft((prev) => (prev ? `${prev.trim()} ${transcribedText}` : transcribedText));
         setNotice(
           data?.mock
-            ? 'Simulated transcript — add GROQ_API_KEY in Settings → Connectors for real speech.'
+            ? 'Simulated transcript — connect a voice provider in Settings for real speech.'
             : null,
         );
         areaRef.current?.focus();
@@ -235,6 +314,8 @@ export function InputPill({
           ? error.message
           : 'Voice transcription failed. You can type your message instead.',
       );
+    } finally {
+      setTranscribing(false);
     }
   };
 
@@ -297,7 +378,26 @@ export function InputPill({
     releaseCapture();
   };
 
+  const cancelCapture = () => {
+    setRecording(false);
+    const recorder = mediaRecorderRef.current;
+    if (recorder) {
+      recorder.onstop = null;
+      if (recorder.state !== 'inactive') {
+        try {
+          recorder.stop();
+        } catch {
+          // Fallback
+        }
+      }
+    }
+    chunksRef.current = [];
+    mediaRecorderRef.current = null;
+    releaseCapture();
+  };
+
   const toggleRecording = () => {
+    if (transcribing) return;
     if (recording) {
       stopCapture();
       return;
@@ -474,120 +574,146 @@ export function InputPill({
               }}
             />
 
-            <div className="flex min-h-10 flex-1 items-center">
-              {recording ? (
-                <div className="flex items-center gap-3 px-1 text-[13px] text-[var(--text-muted)]">
+            {recording ? (
+              <div className="flex min-h-10 w-full items-center gap-2.5">
+                <div className="flex shrink-0 items-center gap-2 rounded-full bg-[var(--panel-inset-strong)] px-3 py-1.5">
                   <span className="relative flex h-2 w-2">
-                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[var(--text)] opacity-60" />
-                    <span className="relative inline-flex h-2 w-2 rounded-full bg-[var(--text)]" />
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[var(--accent)] opacity-60" />
+                    <span className="relative inline-flex h-2 w-2 rounded-full bg-[var(--accent)]" />
                   </span>
-                  Listening...
+                  <span className="font-mono text-[12px] font-medium tabular text-[var(--text)]">
+                    {formatElapsed(elapsedSeconds)}
+                  </span>
                 </div>
-              ) : (
-                <label htmlFor="vigil-composer" className="sr-only">
-                  Message Vigil
-                </label>
-              )}
-              {recording ? null : (
-                <textarea
-                  id="vigil-composer"
-                  ref={areaRef}
-                  rows={1}
-                  value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
-                  onPaste={handlePaste}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey) {
-                      e.preventDefault();
-                      submit();
-                    }
-                  }}
-                  placeholder={
-                    files.length > 0
-                      ? 'Add a message about your attached file(s)...'
-                      : isStreaming && onSteer
-                        ? 'Steer Vigil mid-run...'
-                        : 'Message Vigil'
-                  }
-                  disabled={disabled}
-                  className="max-h-[160px] w-full resize-none bg-transparent py-1.5 text-[14.5px] leading-relaxed text-[var(--text)] outline-none placeholder:text-[color-mix(in_srgb,var(--text)_48%,transparent)] disabled:opacity-60"
-                />
-              )}
-            </div>
 
-            <button
-              type="button"
-              aria-label="Attach a file"
-              onClick={() => fileRef.current?.click()}
-              disabled={disabled}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[color-mix(in_srgb,var(--text)_8%,transparent)] hover:text-[var(--text)] active:scale-95 disabled:opacity-40"
-            >
-              <Plus size={18} strokeWidth={1.6} />
-            </button>
+                <VoiceWaveform analyser={analyser} />
 
-            <button
-              type="button"
-              aria-label={recording ? 'Stop recording' : 'Record voice'}
-              aria-pressed={recording}
-              onClick={toggleRecording}
-              disabled={disabled}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[color-mix(in_srgb,var(--text)_8%,transparent)] hover:text-[var(--text)] active:scale-95 disabled:opacity-40"
-              style={
-                recording
-                  ? {
-                      color: 'var(--text)',
-                      background: 'color-mix(in srgb, var(--text) 14%, transparent)',
-                    }
-                  : undefined
-              }
-            >
-              <Mic size={17} strokeWidth={1.6} />
-            </button>
+                <button
+                  type="button"
+                  aria-label="Discard recording"
+                  onClick={cancelCapture}
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--panel-inset)] text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text)] active:scale-95"
+                >
+                  <X size={16} strokeWidth={1.85} />
+                </button>
 
-            {canSteerNow ? (
-              <button
-                type="button"
-                aria-label="Send steering instruction"
-                onClick={submit}
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-transform duration-200 ease-spring active:scale-95"
-                style={{
-                  background: 'var(--btn-primary-bg)',
-                  color: 'var(--btn-primary-ink)',
-                }}
-              >
-                <ArrowUp size={17} strokeWidth={1.85} />
-              </button>
-            ) : null}
+                <button
+                  type="button"
+                  aria-label="Transcribe voice"
+                  onClick={stopCapture}
+                  className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-[var(--btn-primary-bg)] px-3.5 text-[12.5px] font-semibold text-[var(--btn-primary-ink)] transition-transform active:scale-95"
+                >
+                  <Check size={14} strokeWidth={2.4} />
+                  <span>Done</span>
+                </button>
+              </div>
+            ) : (
+              <>
+                <div className="flex min-h-10 flex-1 items-center">
+                  {transcribing ? (
+                    <div className="flex items-center gap-2.5 px-1 text-[13px] font-medium text-[var(--text-secondary)]">
+                      <Loader2 size={15} className="animate-spin text-[var(--accent)]" />
+                      <span>Transcribing voice…</span>
+                    </div>
+                  ) : (
+                    <>
+                      <label htmlFor="vigil-composer" className="sr-only">
+                        Message Vigil
+                      </label>
+                      <textarea
+                        id="vigil-composer"
+                        ref={areaRef}
+                        rows={1}
+                        value={draft}
+                        onChange={(e) => setDraft(e.target.value)}
+                        onPaste={handlePaste}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && !e.shiftKey) {
+                            e.preventDefault();
+                            submit();
+                          }
+                        }}
+                        placeholder={
+                          files.length > 0
+                            ? 'Add a message about your attached file(s)...'
+                            : isStreaming && onSteer
+                              ? 'Steer Vigil mid-run...'
+                              : 'Message Vigil'
+                        }
+                        disabled={disabled}
+                        className="max-h-[160px] w-full resize-none bg-transparent py-1.5 text-[14.5px] leading-relaxed text-[var(--text)] outline-none placeholder:text-[color-mix(in_srgb,var(--text)_48%,transparent)] disabled:opacity-60"
+                      />
+                    </>
+                  )}
+                </div>
 
-            <button
-              type="button"
-              aria-label={isStreaming ? 'Stop generating' : 'Send'}
-              disabled={!isStreaming && !canSend}
-              onClick={isStreaming ? () => onStop?.() : submit}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-transform duration-200 ease-spring active:scale-95 disabled:opacity-45"
-              style={
-                isStreaming
-                  ? {
+                <button
+                  type="button"
+                  aria-label="Attach a file"
+                  onClick={() => fileRef.current?.click()}
+                  disabled={disabled || transcribing}
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[color-mix(in_srgb,var(--text)_8%,transparent)] hover:text-[var(--text)] active:scale-95 disabled:opacity-40"
+                >
+                  <Plus size={18} strokeWidth={1.6} />
+                </button>
+
+                <button
+                  type="button"
+                  aria-label="Record voice"
+                  aria-pressed={recording}
+                  onClick={toggleRecording}
+                  disabled={disabled || transcribing}
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[color-mix(in_srgb,var(--text)_8%,transparent)] hover:text-[var(--text)] active:scale-95 disabled:opacity-40"
+                >
+                  <Mic size={17} strokeWidth={1.6} />
+                </button>
+
+                {canSteerNow ? (
+                  <button
+                    type="button"
+                    aria-label="Send steering instruction"
+                    onClick={submit}
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-transform duration-200 ease-spring active:scale-95"
+                    style={{
                       background: 'var(--btn-primary-bg)',
                       color: 'var(--btn-primary-ink)',
-                    }
-                  : canSend
-                    ? {
-                        background: 'var(--btn-primary-bg)',
-                        color: 'var(--btn-primary-ink)',
-                      }
-                    : {
-                        background: 'color-mix(in srgb, var(--text) 8%, transparent)',
-                        color: 'var(--text-muted)',
-                      }
-              }
-            >
-              {isStreaming ? (
-                <Square size={14} strokeWidth={2} />
-              ) : (
-                <ArrowUp size={17} strokeWidth={1.85} />
-              )}
-            </button>
+                    }}
+                  >
+                    <ArrowUp size={17} strokeWidth={1.85} />
+                  </button>
+                ) : null}
+
+                <button
+                  type="button"
+                  aria-label={isStreaming ? 'Stop generating' : 'Send'}
+                  disabled={(!isStreaming && !canSend) || transcribing}
+                  onClick={isStreaming ? () => onStop?.() : submit}
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-transform duration-200 ease-spring active:scale-95 disabled:opacity-45"
+                  style={
+                    isStreaming
+                      ? {
+                          background: 'var(--btn-primary-bg)',
+                          color: 'var(--btn-primary-ink)',
+                        }
+                      : canSend
+                        ? {
+                            background: 'var(--btn-primary-bg)',
+                            color: 'var(--btn-primary-ink)',
+                          }
+                        : {
+                            background: 'color-mix(in srgb, var(--text) 8%, transparent)',
+                            color: 'var(--text-muted)',
+                          }
+                  }
+                >
+                  {isStreaming ? (
+                    <Square size={14} strokeWidth={2} />
+                  ) : (
+                    <ArrowUp size={17} strokeWidth={1.85} />
+                  )}
+                </button>
+              </>
+            )}
           </div>
         </HandoffBeam>
       </div>

@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { useSyncExternalStore, type ComponentType, type ReactNode } from 'react';
 import { HarkTopChrome, initialsFor } from '@/components/hark/HarkTopChrome';
+import { LiquidToggle } from '@/components/ui/LiquidToggle';
 import { useSession } from '@/store/useSession';
 import { useTheme } from '@/store/useTheme';
 import {
@@ -106,22 +107,12 @@ function useIsMobile(): boolean {
 
 function DarkToggle({ dark, onToggle }: { dark: boolean; onToggle: () => void }) {
   return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={dark}
-      aria-label="Toggle dark appearance"
-      onClick={onToggle}
-      className={`relative inline-flex h-[26px] w-[44px] shrink-0 items-center rounded-full transition-colors ${
-        dark ? 'bg-[var(--btn-primary-bg)]' : 'bg-[color-mix(in_srgb,var(--text)_18%,transparent)]'
-      }`}
-    >
-      <span
-        className={`inline-block h-5 w-5 rounded-full transition-transform ${
-          dark ? 'translate-x-[21px] bg-[var(--btn-primary-ink)]' : 'translate-x-[3px] bg-white'
-        }`}
-      />
-    </button>
+    <LiquidToggle
+      compact
+      checked={dark}
+      onCheckedChange={() => onToggle()}
+      ariaLabel="Toggle dark appearance"
+    />
   );
 }
 
