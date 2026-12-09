@@ -461,9 +461,9 @@ export function SubagentTray({ sessionId }: { sessionId: string | null }) {
                   <dd className="capitalize">{viewedRun.reasoning_effort ?? 'default'}</dd>
                 </div>
                 <div>
-                  <dt className="text-[11px] text-[var(--text-muted)]">Steps / Cost</dt>
+                  <dt className="text-[11px] text-[var(--text-muted)]">Steps</dt>
                   <dd className="tabular">
-                    {viewedRun.step_count} steps · ${viewedRun.cost_usd.toFixed(4)}
+                    {viewedRun.step_count} steps
                   </dd>
                 </div>
                 <div>

@@ -1,13 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Check, LayoutGrid, MessageSquarePlus, Plus, Sparkles, X } from 'lucide-react';
+import { Check, LayoutGrid, MessageSquarePlus, Plus, X, Zap } from 'lucide-react';
 
 import { WidgetView } from '@/components/widgets/registry';
 import { compareCards, relativeTime } from '@/lib/format';
 import { useCards } from '@/queries/cards';
-import { useConnectors, useLimits, useUserSettings } from '@/queries/settings';
+import { useConnectors, useLimits } from '@/queries/settings';
 import { useDeleteWidget, useWidgets, useWidgetsStream } from '@/queries/widgets';
-import { useSession } from '@/store/useSession';
 import type { Card } from '@/types';
 
 interface Props {
@@ -103,10 +102,8 @@ function ProactivityRow({ card, onClick }: { card: Card; onClick: () => void }) 
 export function HarkLeftRail({ mode }: Props) {
   const navigate = useNavigate();
   const now = useMinuteClock();
-  const device = useSession((state) => state.device);
   const connectors = useConnectors();
   const limits = useLimits();
-  const settings = useUserSettings();
   const cardsQuery = useCards();
   const widgetsQuery = useWidgets();
   useWidgetsStream();
@@ -211,9 +208,6 @@ export function HarkLeftRail({ mode }: Props) {
     });
   };
 
-  const dailyCap = limits.data?.max_cost_usd_per_run ?? 0.5;
-  const monthlyCap = settings.data?.spending_cap_usd_monthly ?? 15;
-  const capPct = Math.min(100, Math.max(10, Math.round((dailyCap / Math.max(1, monthlyCap)) * 100 * 6)));
 
   return (
     <aside
@@ -256,22 +250,9 @@ export function HarkLeftRail({ mode }: Props) {
           onClick={() => navigate('/agent/settings/usage')}
           className="hark-card cursor-pointer rounded-[26px] p-4 transition-transform hover:scale-[1.005]"
         >
-          <div className="flex items-center justify-between gap-2 text-[12.5px]">
-            <span className="truncate font-semibold text-[var(--text)]">
-              {device?.device_name || 'vigil-host'}
-            </span>
-            <span className="shrink-0 font-semibold tabular text-[var(--signal-vermilion)]">
-              ${dailyCap.toFixed(2)} / ${monthlyCap.toFixed(2)}
-            </span>
-          </div>
-          <div className="mt-2.5 h-[5px] w-full overflow-hidden rounded-full bg-[color-mix(in_srgb,var(--text)_10%,transparent)]">
-            <div
-              className="h-full rounded-full transition-all duration-300"
-              style={{ width: `${capPct}%`, background: 'var(--signal-vermilion)' }}
-            />
-          </div>
+          <div className="text-[12.5px] font-semibold text-[var(--text)]">Run limits</div>
           {limits.data ? (
-            <div className="mt-2.5 flex items-center justify-between text-[11px] font-medium text-[var(--text-muted)]">
+            <div className="mt-2 flex items-center justify-between text-[11px] font-medium text-[var(--text-muted)]">
               <span>{limits.data.max_steps_per_run} steps / run</span>
               <span>{limits.data.docker_memory_limit}</span>
             </div>
@@ -398,7 +379,7 @@ export function HarkLeftRail({ mode }: Props) {
               }}
               className="flex w-full items-center gap-2.5 rounded-[14px] px-3 py-2 text-left text-[12.5px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--panel-inset)] hover:text-[var(--text)]"
             >
-              <Sparkles size={14} strokeWidth={1.6} className="text-[var(--text-muted)]" />
+              <Zap size={14} strokeWidth={1.6} className="text-[var(--text-muted)]" />
               Track something new
             </button>
             <div aria-hidden="true" className="mx-2 my-1 border-t border-[var(--border)]" />

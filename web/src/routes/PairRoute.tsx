@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { api, API_BASE, IS_MOCK } from '@/lib/api';
+import { api, IS_MOCK } from '@/lib/api';
 import { userMessageOf } from '@/lib/errors';
 import { formatPairingCode, platformDeviceName } from '@/lib/format';
 import { useSession } from '@/store/useSession';
+import { Wordmark } from '@/components/landing/Marks';
 
 export type AuthMode = 'signin' | 'signup' | 'pair';
 
@@ -139,39 +140,30 @@ export default function PairRoute({ defaultMode = 'signin' }: { defaultMode?: Au
         : 'Pair this device';
 
   return (
-    <div className="relative flex min-h-dvh flex-col justify-between px-6 py-6 sm:px-10 sm:py-8">
+    <div className="vigil-landing vigil-hero-bg relative flex min-h-dvh flex-col justify-between overflow-hidden px-6 py-6 sm:px-10 sm:py-8">
       {/* Top strip */}
-      <header className="mx-auto flex w-full max-w-[1280px] items-center justify-between gap-4">
-        <Link
-          to="/"
-          className="text-[12.5px] font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text)]"
-        >
-          ← Home
+      <header className="relative z-10 mx-auto flex w-full max-w-[1200px] items-center justify-between gap-4">
+        <Link to="/" aria-label="Vigil home">
+          <Wordmark />
         </Link>
-        <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--text-muted)]">
-          VIGIL SELF-HOSTED
-        </span>
+        <Link to="/" className="vigil-action-secondary h-10 px-5 text-[13.5px]">
+          Back to home
+        </Link>
       </header>
 
       {/* Center 2-Column Split */}
-      <main className="mx-auto my-10 grid w-full max-w-[960px] items-center gap-12 lg:grid-cols-[minmax(0,1fr)_420px]">
+      <main className="relative z-10 mx-auto my-6 grid w-full max-w-[1200px] items-center gap-8 sm:my-10 lg:grid-cols-[minmax(0,1fr)_440px] lg:gap-14">
         <div className="min-w-0">
-          <Link
-            to="/"
-            className="inline-flex items-baseline gap-2 leading-none tracking-[-0.025em] transition-opacity hover:opacity-85"
-            style={{ fontFamily: 'var(--font-serif)' }}
-          >
-            <span className="text-[48px] font-medium text-[var(--text)]">vigil</span>
-            <span className="text-[46px] font-normal italic text-[var(--text-muted)]">agent</span>
-          </Link>
-
-          <p className="mt-5 max-w-md text-[15.5px] leading-relaxed text-[var(--text-secondary)]">
+          <h1 className="max-w-[11ch] text-balance text-[clamp(2.5rem,7vw,6.2rem)] font-light leading-[0.96] tracking-[-0.05em] text-[var(--v-porcelain)]">
+            Welcome back to your watch.
+          </h1>
+          <p className="mt-5 max-w-[40ch] text-[16px] leading-[1.55] text-[var(--v-text-secondary)] sm:mt-8 sm:text-[18px]">
             Your proactive AI assistant with approval-gated sandboxed execution and local memory.
           </p>
         </div>
 
         {/* Right Auth / Pairing Card */}
-        <div className="hark-card w-full rounded-[28px] p-7">
+        <div className="vigil-card w-full bg-[rgba(7,8,9,0.82)] p-6 backdrop-blur-xl sm:p-8">
           <div
             role="tablist"
             aria-label="Authentication method"
@@ -186,7 +178,7 @@ export default function PairRoute({ defaultMode = 'signin' }: { defaultMode?: Au
                   role="tab"
                   aria-selected={active}
                   onClick={() => switchMode(tab.id)}
-                  className={`h-8 rounded-full text-[12.5px] font-medium transition-colors ${
+                  className={`h-9 rounded-full text-[13px] font-medium transition-colors ${
                     active
                       ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-ink)] shadow-sm'
                       : 'text-[var(--text-muted)] hover:text-[var(--text)]'
@@ -198,9 +190,9 @@ export default function PairRoute({ defaultMode = 'signin' }: { defaultMode?: Au
             })}
           </div>
 
-          <h1 className="mt-5 text-[18px] font-semibold tracking-[-0.015em] text-[var(--text)]">
+          <h2 className="mt-7 text-[26px] font-light tracking-[-0.03em] text-[var(--text)]">
             {heading}
-          </h1>
+          </h2>
 
           {mode === 'pair' ? (
             <form onSubmit={submitPair} className="mt-4 space-y-3.5">
@@ -234,7 +226,7 @@ export default function PairRoute({ defaultMode = 'signin' }: { defaultMode?: Au
                   onChange={(event) => setDeviceName(event.target.value)}
                   maxLength={100}
                   placeholder="Device name"
-                  className="w-full rounded-[16px] border border-[var(--border)] bg-[var(--panel-inset)] px-4 py-2.5 text-[13.5px] text-[var(--text)] outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--border-strong)]"
+                  className="w-full rounded-full border border-[var(--border)] bg-[var(--panel-inset)] px-5 py-3 text-[14px] text-[var(--text)] outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--border-strong)]"
                 />
               </div>
 
@@ -247,7 +239,7 @@ export default function PairRoute({ defaultMode = 'signin' }: { defaultMode?: Au
               <button
                 type="submit"
                 disabled={!canSubmitPair}
-                className="mt-1 inline-flex h-[50px] w-full items-center justify-center rounded-full bg-[var(--btn-primary-bg)] px-5 text-[14px] font-semibold text-[var(--btn-primary-ink)] transition-transform hover:scale-[1.01] active:scale-[0.99] disabled:opacity-45"
+                className="vigil-action-primary mt-2 h-[52px] w-full px-5 text-[14.5px] text-[var(--btn-primary-ink)] transition-transform hover:scale-[1.01] active:scale-[0.99] disabled:opacity-45"
               >
                 {submitting ? 'Pairing...' : 'Pair Browser'}
               </button>
@@ -269,7 +261,7 @@ export default function PairRoute({ defaultMode = 'signin' }: { defaultMode?: Au
                   value={email}
                   onChange={(event) => setEmail(event.target.value)}
                   placeholder="you@example.com"
-                  className="w-full rounded-[16px] border border-[var(--border)] bg-[var(--panel-inset)] px-4 py-2.5 text-[13.5px] text-[var(--text)] outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--border-strong)]"
+                  className="w-full rounded-full border border-[var(--border)] bg-[var(--panel-inset)] px-5 py-3 text-[14px] text-[var(--text)] outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--border-strong)]"
                 />
               </div>
 
@@ -289,7 +281,7 @@ export default function PairRoute({ defaultMode = 'signin' }: { defaultMode?: Au
                   value={password}
                   onChange={(event) => setPassword(event.target.value)}
                   placeholder={mode === 'signup' ? 'At least 6 characters' : '••••••••'}
-                  className="w-full rounded-[16px] border border-[var(--border)] bg-[var(--panel-inset)] px-4 py-2.5 text-[13.5px] text-[var(--text)] outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--border-strong)]"
+                  className="w-full rounded-full border border-[var(--border)] bg-[var(--panel-inset)] px-5 py-3 text-[14px] text-[var(--text)] outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--border-strong)]"
                 />
               </div>
 
@@ -309,7 +301,7 @@ export default function PairRoute({ defaultMode = 'signin' }: { defaultMode?: Au
                     value={confirmPassword}
                     onChange={(event) => setConfirmPassword(event.target.value)}
                     placeholder="Re-enter your password"
-                    className="w-full rounded-[16px] border border-[var(--border)] bg-[var(--panel-inset)] px-4 py-2.5 text-[13.5px] text-[var(--text)] outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--border-strong)]"
+                    className="w-full rounded-full border border-[var(--border)] bg-[var(--panel-inset)] px-5 py-3 text-[14px] text-[var(--text)] outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--border-strong)]"
                   />
                   {confirmPassword.length > 0 && password !== confirmPassword ? (
                     <p className="mt-1.5 text-[11.5px] text-[var(--signal-vermilion)]">
@@ -334,7 +326,7 @@ export default function PairRoute({ defaultMode = 'signin' }: { defaultMode?: Au
               <button
                 type="submit"
                 disabled={!canSubmitEmail}
-                className="mt-1 inline-flex h-[50px] w-full items-center justify-center rounded-full bg-[var(--btn-primary-bg)] px-5 text-[14px] font-semibold text-[var(--btn-primary-ink)] transition-transform hover:scale-[1.01] active:scale-[0.99] disabled:opacity-45"
+                className="vigil-action-primary mt-2 h-[52px] w-full px-5 text-[14.5px] text-[var(--btn-primary-ink)] transition-transform hover:scale-[1.01] active:scale-[0.99] disabled:opacity-45"
               >
                 {submitting
                   ? mode === 'signin'
@@ -356,20 +348,10 @@ export default function PairRoute({ defaultMode = 'signin' }: { defaultMode?: Au
       </main>
 
       {/* Footer */}
-      <footer className="text-center text-[12px] text-[var(--text-muted)]">
-        {API_BASE.startsWith('http') ? (
-          <>
-            Connected to{' '}
-            <strong className="font-semibold text-[var(--text)]">
-              {API_BASE.replace(/\/api\/v1$/, '')}
-            </strong>
-          </>
-        ) : (
-          <>
-            Self-hosted on your machine. Connects via <strong className="font-semibold text-[var(--text)]">LAN</strong> or{' '}
-            <strong className="font-semibold text-[var(--text)]">Private Tunnel</strong>.
-          </>
-        )}
+      <footer className="relative z-10 text-center text-[12px] text-[var(--text-muted)]">
+        Self-hosted on your machine. Connects via{' '}
+        <strong className="font-semibold text-[var(--text)]">LAN</strong> or{' '}
+        <strong className="font-semibold text-[var(--text)]">Private Tunnel</strong>.
       </footer>
     </div>
   );

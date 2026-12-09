@@ -11,7 +11,7 @@ import {
   X,
   Settings,
   ShieldCheck,
-  Sparkles,
+  BookOpen,
 } from 'lucide-react';
 import { useSyncExternalStore, type ComponentType, type ReactNode } from 'react';
 import { HarkTopChrome, initialsFor } from '@/components/hark/HarkTopChrome';
@@ -47,7 +47,7 @@ const NAV_ITEMS: NavItemDef[] = [
   { id: 'agents', label: 'Agents', Icon: Bot },
   { id: 'memory', label: 'Memory & Identity', Icon: Brain },
   { id: 'connectors', label: 'Connectors & MCP', Icon: Link2 },
-  { id: 'skills', label: 'Skills', Icon: Sparkles },
+  { id: 'skills', label: 'Skills', Icon: BookOpen },
   { id: 'security', label: 'Approvals & Sandbox', Icon: ShieldCheck },
 ];
 
@@ -281,7 +281,7 @@ export function SettingsPage() {
                 {displayNameM}
               </div>
               <div className="truncate text-[13px] text-[var(--text-muted)]">
-                {device?.device_name || 'This device'} · Self-hosted
+                Self-hosted
               </div>
             </div>
           </div>
@@ -306,7 +306,7 @@ export function SettingsPage() {
   const renderBody = LEGACY_SECTION_BODY[section]!;
 
   const displayName = device?.user_display_name || 'Paired user';
-  const subtitle = `${device?.device_name || 'This device'} · Self-hosted`;
+  const subtitle = 'Self-hosted';
 
   return (
     <div className="relative min-h-dvh w-full">

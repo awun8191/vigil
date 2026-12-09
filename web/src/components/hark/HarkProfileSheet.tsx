@@ -57,7 +57,7 @@ export function HarkProfileSheet({ open, onClose, onNavigate, onSignOut }: Props
                     {device?.user_display_name || 'Paired user'}
                   </div>
                   <div className="mt-0.5 truncate text-[11px] text-[var(--text-muted)]">
-                    {device?.device_name || 'This device'} · Self-hosted
+                    Self-hosted
                   </div>
                 </div>
               </div>

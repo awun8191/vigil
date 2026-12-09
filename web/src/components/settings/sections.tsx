@@ -18,6 +18,7 @@ import {
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useQueryClient } from '@tanstack/react-query';
+import { ProviderLogo } from '@/components/ui/ProviderLogo';
 import { DocumentModal } from '@/components/ui/DocumentModal';
 import { userMessageOf } from '@/lib/errors';
 import { api, IS_MOCK } from '@/lib/api';
@@ -188,7 +189,7 @@ function SegmentedTabs<T extends string>({
   onChange,
   className = '',
 }: {
-  options: ReadonlyArray<readonly [T, string]>;
+  options: ReadonlyArray<readonly [T, React.ReactNode]>;
   value: T;
   onChange: (next: T) => void;
   className?: string;
@@ -524,7 +525,9 @@ export function SecuritySection() {
         </div>
         <div className="min-w-0 flex-1">
           <div className="truncate text-[14.5px] font-semibold text-[var(--text)]">
-            {device?.device_name ?? 'Unknown device'}
+            {device?.device_name && !device.device_name.toLowerCase().startsWith('supabase:')
+              ? device.device_name
+              : 'Paired browser'}
           </div>
           <p className="mt-0.5 text-[12.5px] leading-relaxed text-[var(--text-muted)]">
             {device ? `Last seen ${fmtDate(device.last_seen_at)}` : 'Not paired'}
@@ -1248,7 +1251,7 @@ export function ConnectorsSection() {
                         keyConfigured ? 'text-[var(--text)]' : 'text-[var(--text-muted)]'
                       }`}
                     >
-                      {preset.requiredKey} {keyConfigured ? '✓' : '(add)'}
+                      {preset.requiredKey} {keyConfigured ? 'set' : '(add)'}
                     </button>
                   ) : (
                     <span className="text-[var(--text-muted)]">None</span>
@@ -1679,15 +1682,32 @@ function formatContextCompact(tokens: number | null): string | null {
   return `${tokens}`;
 }
 
+function cleanModelTitle(nameOrId: string): string {
+  const trimmed = nameOrId.trim();
+  if (!trimmed) return '';
+  const withoutPrefix = trimmed.includes('/') && !trimmed.includes(' ')
+    ? trimmed.slice(trimmed.indexOf('/') + 1)
+    : trimmed;
+  return withoutPrefix.replace(/\s*\(free\)\s*$/i, '').replace(/:free$/i, '').trim();
+}
+
 type ProviderSlug = 'meta' | 'xiaomi' | 'google' | 'openrouter' | 'opencode';
 
-const PROVIDER_TAB_OPTIONS: ReadonlyArray<readonly [ProviderSlug, string]> = [
-  ['meta', 'Meta'],
-  ['xiaomi', 'Xiaomi'],
-  ['google', 'Google'],
-  ['openrouter', 'OpenRouter'],
-  ['opencode', 'OpenCode'],
-];
+const PROVIDER_TAB_OPTIONS: ReadonlyArray<readonly [ProviderSlug, React.ReactNode]> = (
+  [
+    ['meta', 'Meta'],
+    ['xiaomi', 'Xiaomi'],
+    ['google', 'Google'],
+    ['openrouter', 'OpenRouter'],
+    ['opencode', 'OpenCode'],
+  ] as const
+).map(([slug, label]) => [
+  slug,
+  <span key={slug} className="inline-flex items-center gap-2">
+    <ProviderLogo slug={slug} size={15} />
+    {label}
+  </span>,
+] as const);
 
 function AIModelPickerCard() {
   const [refreshLive, setRefreshLive] = useState(false);
@@ -1736,12 +1756,15 @@ function AIModelPickerCard() {
       },
       {
         onSuccess: (updated) => {
+          const nextId = updated.preferred_model_id || modelId;
+          const nextProvider = providers.find((p) => p.slug === providerSlug);
+          const nextSpec = nextProvider?.models.find((m) => m.id === nextId);
           setPickerOpen(false);
           setModelSearch('');
           setActiveTab(null);
           setModelFeedback({
             tone: 'ok',
-            text: `Active model updated to ${updated.preferred_model_id || modelId}.`,
+            text: `Active model updated to ${cleanModelTitle(nextSpec?.display_name || nextId)}.`,
           });
         },
         onError: (err) => setModelFeedback({ tone: 'err', text: userMessageOf(err) }),
@@ -1765,29 +1788,16 @@ function AIModelPickerCard() {
 
   return (
     <section aria-labelledby="ai-model-picker-heading" className="hark-card rounded-[26px] p-5 sm:p-6 space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h4
-            id="ai-model-picker-heading"
-            className="text-[15px] font-semibold tracking-[-0.01em] text-[var(--text)]"
-          >
-            AI Model
-          </h4>
-          <p className="mt-0.5 text-[12px] text-[var(--text-muted)]">
-            Active reasoning model across primary runs and delegated subagents.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => {
-            setActiveTab(activeProviderSlug);
-            setModelSearch('');
-            setPickerOpen(true);
-          }}
-          className="h-9 shrink-0 rounded-full bg-[var(--btn-primary-bg)] px-4 text-[12.5px] font-semibold text-[var(--btn-primary-ink)] transition-opacity hover:opacity-90"
+      <div>
+        <h4
+          id="ai-model-picker-heading"
+          className="text-[17px] font-medium tracking-[-0.02em] text-[var(--text)]"
         >
-          Switch model
-        </button>
+          AI model
+        </h4>
+        <p className="mt-0.5 text-[12.5px] text-[var(--text-muted)]">
+          Used for your main agent and every sub-agent it delegates to.
+        </p>
       </div>
 
       <button
@@ -1797,36 +1807,38 @@ function AIModelPickerCard() {
           setModelSearch('');
           setPickerOpen(true);
         }}
-        className="flex w-full items-center justify-between gap-4 rounded-[16px] bg-[var(--panel-inset-strong)] px-4 py-3.5 text-left transition-colors hover:bg-[var(--card-hover)]"
+        className="group flex w-full items-center gap-3.5 rounded-[24px] border border-[var(--border-strong)] bg-[linear-gradient(135deg,color-mix(in_srgb,var(--accent)_14%,var(--panel-inset-strong)),var(--panel-inset))] p-4 text-left transition-colors hover:border-[var(--accent)] sm:gap-4 sm:rounded-[26px] sm:p-5"
       >
+        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[16px] bg-[var(--accent)] text-[var(--accent-ink)] sm:h-12 sm:w-12 sm:rounded-[18px]">
+          <ProviderLogo slug={activeProviderSlug} size={22} />
+        </span>
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2 text-[11.5px] font-medium text-[var(--text-muted)]">
-            <span>Reasoning Model</span>
-            {activeProvider ? (
-              <>
-                <span>·</span>
-                <span>{activeProvider.display_name}</span>
-              </>
+          <div className="flex items-center gap-1.5 text-[12px] font-medium text-[var(--text-muted)]">
+            <span>{activeProvider?.display_name ?? 'Model'}</span>
+            {activeProvider && (activeProvider.has_key || activeProvider.supports_public_access) ? (
+              <span
+                aria-hidden="true"
+                className="h-1.5 w-1.5 rounded-full bg-[var(--signal-emerald)]"
+              />
             ) : null}
           </div>
-          <div className="mt-1 truncate text-[15px] font-semibold text-[var(--text)]">
-            {activeModelSpec?.display_name || activeModelId || 'Loading...'}
+          <div className="mt-0.5 truncate text-[17px] font-medium tracking-[-0.02em] text-[var(--text)] sm:text-[21px]">
+            {cleanModelTitle(activeModelSpec?.display_name || activeModelId) || 'Loading...'}
           </div>
-          <span className="mt-0.5 block truncate font-mono text-[11px] text-[var(--text-muted)]">
-            {activeModelId || '—'}
-          </span>
         </div>
-        <ChevronRight size={15} className="shrink-0 text-[var(--text-muted)]" />
+        <span className="inline-flex h-8 shrink-0 items-center rounded-full bg-[var(--btn-primary-bg)] px-3.5 text-[12px] font-semibold text-[var(--btn-primary-ink)] transition-transform group-hover:scale-[1.02] sm:h-9 sm:px-4 sm:text-[12.5px]">
+          Switch
+        </span>
       </button>
 
       {orderedCredentialProviders.length > 0 ? (
         <div className="border-t border-[var(--border)] pt-3.5">
-          <div className="mb-2 flex items-center justify-between gap-2 text-[11px] font-medium text-[var(--text-muted)]">
-            <span>API Keys</span>
+          <div className="mb-2.5 flex items-center justify-between gap-2 text-[11px] font-medium text-[var(--text-muted)]">
+            <span>Platforms</span>
             <span>
               {configuredProviders.length > 0
-                ? `${configuredProviders.length} configured`
-                : 'Tap any platform to add a key'}
+                ? `${configuredProviders.length} connected`
+                : 'Tap a platform to connect'}
             </span>
           </div>
           <div className="flex items-center gap-2 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
@@ -1837,13 +1849,11 @@ function AIModelPickerCard() {
                   ? 'var(--signal-amber)'
                   : 'var(--text-muted)';
               const statusText =
-                prov.key_source === 'vault'
-                  ? 'Vault'
-                  : prov.key_source === 'env'
-                    ? 'Env'
-                    : prov.supports_public_access
-                      ? 'Free tier'
-                      : 'Add key';
+                prov.key_source === 'vault' || prov.key_source === 'env'
+                  ? 'Connected'
+                  : prov.supports_public_access
+                    ? 'Included'
+                    : 'Connect';
               return (
                 <button
                   key={prov.slug}
@@ -1855,12 +1865,13 @@ function AIModelPickerCard() {
                       : 'border-[var(--border)] bg-[var(--panel-inset)] text-[var(--text-muted)] hover:bg-[var(--panel-inset-strong)] hover:text-[var(--text)]'
                   }`}
                 >
+                  <ProviderLogo slug={prov.slug} size={14} />
+                  <span>{prov.display_name}</span>
                   <span
                     aria-hidden="true"
                     className="h-1.5 w-1.5 shrink-0 rounded-full"
                     style={{ background: dot }}
                   />
-                  <span>{prov.display_name}</span>
                   <span className="text-[10.5px] text-[var(--text-muted)]">{statusText}</span>
                 </button>
               );
@@ -1899,41 +1910,45 @@ function AIModelPickerCard() {
                 setRefreshLive(true);
               }
             }}
-            className="inline-flex h-10 items-center gap-1.5 rounded-full bg-[var(--btn-primary-bg)] px-4 text-[12.5px] font-semibold text-[var(--btn-primary-ink)] shadow-sm transition-transform hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50"
+            className="inline-flex h-10 items-center gap-1.5 rounded-full bg-[var(--btn-primary-bg)] px-3 text-[12.5px] font-semibold text-[var(--btn-primary-ink)] shadow-sm transition-transform hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50 sm:px-4"
           >
             <RefreshCw size={13} className={catalogQuery.isFetching ? 'animate-spin' : undefined} />
-            <span>{catalogQuery.isFetching ? 'Syncing...' : 'Refresh'}</span>
+            <span className="hidden sm:inline">{catalogQuery.isFetching ? 'Syncing...' : 'Refresh'}</span>
           </button>
         }
       >
-        <div className="flex min-h-0 flex-1 flex-col gap-3.5">
-          <SegmentedTabs
-            options={PROVIDER_TAB_OPTIONS}
-            value={modalTabSlug}
-            onChange={(next) => {
-              setActiveTab(next);
-              setModelSearch('');
-            }}
-          />
+        <div className="flex min-h-0 flex-1 flex-col gap-3">
+          <div className="-mx-1 overflow-x-auto px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <SegmentedTabs
+              className="min-w-max sm:w-full sm:min-w-0"
+              options={PROVIDER_TAB_OPTIONS}
+              value={modalTabSlug}
+              onChange={(next) => {
+                setActiveTab(next);
+                setModelSearch('');
+              }}
+            />
+          </div>
 
-          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+          <div className="flex items-center gap-2">
             <SearchPill
               value={modelSearch}
               onChange={setModelSearch}
               placeholder={
                 modalProvider
-                  ? `Search ${modalProvider.display_name} (${modalProvider.models.length} models) or type model ID...`
+                  ? `Search ${modalProvider.display_name} models`
                   : 'Search models...'
               }
               ariaLabel="Search AI models"
-              className="flex-1"
+              className="h-11 flex-1"
             />
             {modalProvider ? (
               <button
                 type="button"
                 onClick={() => openCredentialFor(modalProvider)}
-                className="inline-flex h-12 shrink-0 items-center justify-center gap-2 rounded-full border border-[var(--border)] bg-[var(--panel-inset-strong)] px-4 text-[12.5px] font-medium text-[var(--text)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--card-hover)]"
+                className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-full border border-[var(--border)] bg-[var(--panel-inset-strong)] px-3.5 text-[12.5px] font-medium text-[var(--text)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--card-hover)] sm:px-4"
               >
+                <ProviderLogo slug={modalProvider.slug} size={15} />
                 <span
                   aria-hidden="true"
                   className="h-1.5 w-1.5 rounded-full"
@@ -1946,30 +1961,30 @@ function AIModelPickerCard() {
                   }}
                 />
                 <span>
-                  {modalProvider.has_key ? `${modalProvider.vault_key} set` : `Connect ${modalProvider.display_name}`}
+                  {modalProvider.has_key ? 'Connected' : 'Connect'}
                 </span>
               </button>
             ) : null}
           </div>
 
-          <div className="hark-card flex-1 min-h-0 overflow-y-auto rounded-[24px] p-3">
-            <div className="divide-y divide-[var(--border)]">
+          <div className="hark-card min-h-0 flex-1 overflow-y-auto rounded-[28px] p-2 sm:p-3">
+            <div className="space-y-1">
               {searchTrimmed && !hasExactSearchMatch && modalProvider ? (
                 <button
                   type="button"
                   disabled={updateSettings.isPending}
                   onClick={() => selectModel(modalProvider.slug, searchTrimmed)}
-                  className="flex w-full items-center justify-between gap-3 rounded-[14px] px-3 py-3 text-left transition-colors hover:bg-[var(--panel-inset-strong)]"
+                  className="flex w-full items-center justify-between gap-3 rounded-[20px] border border-dashed border-[var(--border-strong)] px-3.5 py-3 text-left transition-colors hover:bg-[var(--panel-inset-strong)] sm:px-4 sm:py-3.5"
                 >
                   <div className="min-w-0">
-                    <span className="text-[13.5px] font-semibold text-[var(--text)]">
-                      Use custom ID <span className="font-mono">{searchTrimmed}</span>
+                    <span className="text-[14px] font-medium text-[var(--text)]">
+                      Use &ldquo;{searchTrimmed}&rdquo;
                     </span>
-                    <span className="mt-0.5 block text-[11.5px] text-[var(--text-muted)]">
-                      Run on {modalProvider.display_name} ({modalProvider.default_base_url})
+                    <span className="mt-0.5 block text-[12px] text-[var(--text-muted)]">
+                      Run a custom model on {modalProvider.display_name}
                     </span>
                   </div>
-                  <ChevronRight size={14} className="shrink-0 text-[var(--text-muted)]" />
+                  <ChevronRight size={15} className="shrink-0 text-[var(--text-muted)]" />
                 </button>
               ) : null}
 
@@ -1977,64 +1992,69 @@ function AIModelPickerCard() {
                 const isSelected =
                   modalProvider?.slug === activeProviderSlug && m.id === activeModelId;
                 const ctxLabel = formatContextCompact(m.context_window);
-                const metaParts = [
-                  m.free ? 'Free' : null,
-                  m.vision ? 'Vision' : null,
-                  ctxLabel,
-                ].filter(Boolean);
+                const chips = [m.vision ? 'Vision' : null, ctxLabel ? `${ctxLabel} context` : null].filter(
+                  Boolean,
+                ) as string[];
                 return (
                   <button
                     key={m.id}
                     type="button"
                     disabled={updateSettings.isPending || !modalProvider}
                     onClick={() => modalProvider && selectModel(modalProvider.slug, m.id)}
-                    className="flex w-full items-center justify-between gap-4 rounded-[14px] px-3 py-3 text-left transition-colors hover:bg-[var(--panel-inset-strong)] disabled:opacity-50"
+                    className={`flex w-full items-center gap-3 rounded-[20px] border px-3.5 py-3 text-left transition-colors disabled:opacity-50 sm:px-4 sm:py-3.5 ${
+                      isSelected
+                        ? 'border-[color-mix(in_srgb,var(--accent)_55%,transparent)] bg-[var(--accent-soft)]'
+                        : 'border-transparent hover:bg-[var(--panel-inset-strong)]'
+                    }`}
                   >
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[13px] bg-[var(--panel-inset-strong)] text-[var(--text)] sm:h-10 sm:w-10 sm:rounded-[14px]">
+                      <ProviderLogo slug={modalProvider?.slug ?? ''} size={18} />
+                    </span>
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <span className="truncate text-[13.5px] font-semibold text-[var(--text)]">
-                          {m.display_name}
-                        </span>
-                        {isSelected ? (
-                          <span
-                            aria-label="Active model"
-                            className="inline-flex h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--signal-emerald)]"
-                          />
-                        ) : null}
-                      </div>
-                      <span className="mt-0.5 block truncate font-mono text-[11.5px] text-[var(--text-muted)]">
-                        {m.id}
+                      <span className="block truncate text-[14.5px] font-medium tracking-[-0.01em] text-[var(--text)] sm:text-[15px]">
+                        {cleanModelTitle(m.display_name || m.id)}
                       </span>
+                      {chips.length > 0 ? (
+                        <div className="mt-1.5 flex flex-wrap gap-1.5">
+                          {chips.map((chip) => (
+                            <span
+                              key={chip}
+                              className="rounded-full bg-[var(--panel-inset-strong)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]"
+                            >
+                              {chip}
+                            </span>
+                          ))}
+                        </div>
+                      ) : null}
                     </div>
-                    <div className="flex shrink-0 items-center gap-2.5 text-[11.5px] tabular text-[var(--text-muted)]">
-                      {metaParts.length > 0 ? <span>{metaParts.join(' · ')}</span> : null}
-                      {isSelected ? (
-                        <Check size={14} className="text-[var(--signal-emerald)]" />
-                      ) : (
-                        <ChevronRight size={14} className="opacity-50" />
-                      )}
-                    </div>
+                    <span
+                      aria-label={isSelected ? 'Active model' : undefined}
+                      className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border ${
+                        isSelected
+                          ? 'border-transparent bg-[var(--accent)] text-[var(--accent-ink)]'
+                          : 'border-[var(--border-strong)] text-transparent'
+                      }`}
+                    >
+                      <Check size={13} strokeWidth={2.6} />
+                    </span>
                   </button>
                 );
               })}
 
               {filteredModels.length === 0 && !searchTrimmed ? (
-                <p className="px-3 py-6 text-center text-[13px] text-[var(--text-muted)]">
-                  No models returned yet. Add an API key or click Refresh to query {modalProvider?.display_name ?? 'provider'} models.
+                <p className="px-3 py-8 text-center text-[13px] text-[var(--text-muted)]">
+                  No models yet. Connect {modalProvider?.display_name ?? 'a provider'} or tap Refresh to load its models.
                 </p>
               ) : null}
             </div>
           </div>
 
           {modalProvider ? (
-            <div className="flex flex-wrap items-center justify-between gap-2 px-2 text-[11.5px] text-[var(--text-muted)]">
-              <span className="truncate font-mono">{modalProvider.default_base_url}</span>
-              <span>
-                {modalLiveCount > 0
-                  ? `Live API · ${modalLiveCount} models`
-                  : `${modalProvider.models.length} defaults · connect key for live /models`}
-              </span>
-            </div>
+            <p className="px-2 text-[12px] text-[var(--text-muted)]">
+              {modalLiveCount > 0
+                ? `${modalLiveCount} models available`
+                : `${modalProvider.models.length} suggested models. Connect a key to load the full list.`}
+            </p>
           ) : null}
         </div>
       </DocumentModal>
@@ -2052,30 +2072,19 @@ function AIModelPickerCard() {
 
 export function UsageSection() {
   const limits = useLimits();
-  const settings = useUserSettings();
 
   return (
     <div className="max-w-2xl space-y-6">
       <div>
         <SectionHeading title="Usage & Runtime" />
         <Blurb>
-          Select the active AI platform and model, and review spend caps and sandbox resource ceilings.
+          Select the active AI platform and model, and review sandbox resource ceilings.
         </Blurb>
       </div>
 
       <AIModelPickerCard />
 
       <FieldList>
-        <Row
-          label="Monthly spend cap"
-          value={
-            settings.data ? `$${settings.data.spending_cap_usd_monthly.toFixed(2)}` : settings.isLoading ? 'Checking...' : 'unknown'
-          }
-        />
-        <Row
-          label="Cost cap per run"
-          value={limits.data ? `$${limits.data.max_cost_usd_per_run.toFixed(2)}` : limits.isLoading ? 'Checking...' : 'unknown'}
-        />
         <Row
           label="Run timeout"
           value={limits.data ? `${limits.data.run_timeout_seconds} seconds` : limits.isLoading ? 'Checking...' : 'unknown'}

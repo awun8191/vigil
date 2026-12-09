@@ -57,8 +57,8 @@ export function HarkTopChrome({
   const initials = initialsFor(device?.user_display_name);
 
   return (
-    <header className="pointer-events-none fixed inset-x-0 top-0 z-40 grid grid-cols-[1fr_auto_1fr] items-center gap-2 px-4 py-4 sm:gap-3 sm:px-6 sm:py-5">
-      <div className="pointer-events-auto flex items-center gap-3">
+    <header className="pointer-events-none fixed inset-x-0 top-0 z-40 flex items-center justify-between gap-2 px-4 py-3.5 sm:grid sm:grid-cols-[1fr_auto_1fr] sm:gap-3 sm:px-6 sm:py-5">
+      <div className="pointer-events-auto hidden items-center gap-3 sm:flex">
         {showRailToggle && onHomeClick ? (
           <button
             type="button"
@@ -96,7 +96,7 @@ export function HarkTopChrome({
                 type="button"
                 aria-pressed={active}
                 onClick={() => onTabChange(tab.id)}
-                className="relative z-10 flex h-9 items-center rounded-full px-3.5 text-[12.5px] font-medium transition-colors duration-200 sm:px-5 sm:text-[13px]"
+                className="relative z-10 flex h-9 items-center rounded-full px-3 text-[12.5px] font-medium transition-colors duration-200 sm:px-5 sm:text-[13px]"
               >
                 {active ? (
                   <motion.span
@@ -134,7 +134,7 @@ export function HarkTopChrome({
           <button
             type="button"
             onClick={onSearchClick}
-            className="chrome-pill flex h-[42px] items-center gap-2 rounded-full px-3 text-[13px] font-medium text-[var(--text)] transition-transform duration-200 hover:scale-[1.02] active:scale-95 sm:px-4"
+            className="chrome-pill flex h-10 items-center gap-2 rounded-full px-3 text-[13px] font-medium text-[var(--text)] transition-transform duration-200 hover:scale-[1.02] active:scale-95 sm:h-[42px] sm:px-4"
           >
             <Search size={14} strokeWidth={1.75} className="text-[var(--text-muted)]" />
             <span className="hidden sm:inline">Search</span>
@@ -150,7 +150,7 @@ export function HarkTopChrome({
             type="button"
             onClick={onProfileClick}
             aria-label="Profile and settings"
-            className="flex h-[42px] w-[42px] items-center justify-center overflow-hidden rounded-full border border-[var(--chrome-control-border)] bg-[var(--avatar-bg)] text-[12.5px] font-semibold tracking-[0.02em] text-[var(--avatar-fg)] shadow-[var(--shadow)] transition-transform duration-200 hover:scale-105 active:scale-95"
+            className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-full border border-[var(--chrome-control-border)] bg-[var(--avatar-bg)] text-[12.5px] font-semibold tracking-[0.02em] text-[var(--avatar-fg)] shadow-[var(--shadow)] transition-transform duration-200 hover:scale-105 active:scale-95 sm:h-[42px] sm:w-[42px]"
           >
             {initials || <UserRound size={16} strokeWidth={1.6} />}
           </button>

@@ -1,9 +1,10 @@
-import { Check, ChevronDown, ChevronRight, Plus } from 'lucide-react';
+import { ChevronDown, ChevronRight, Plus } from 'lucide-react';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { HarkProactivityPill } from './HarkProactivityPill';
 import { RecommendationRow } from './RecommendationRow';
 import WidgetsRail from '@/components/home/WidgetsRail';
+import { ProviderLogo } from '@/components/ui/ProviderLogo';
 import { useCards } from '@/queries/cards';
 import { useContextUsage } from '@/queries/runs';
 import { useLimits, useMCPServers, useMemoryChunks, useModelCatalog, useUserSettings } from '@/queries/settings';
@@ -14,7 +15,23 @@ import {
 } from '@/queries/tasks';
 import { useSession } from '@/store/useSession';
 import { compareCards, timeOfDayGreeting } from '@/lib/format';
-import type { Card } from '@/types';
+import type { Card, ModelCatalogResponse } from '@/types';
+
+function resolveFriendlyModelName(
+  rawModelId: string | null | undefined,
+  catalog: ModelCatalogResponse | undefined,
+): string {
+  const id = (rawModelId ?? '').trim();
+  if (!id) return 'Default';
+  for (const prov of catalog?.providers ?? []) {
+    const hit = prov.models.find((m) => m.id === id);
+    if (hit?.display_name) {
+      return hit.display_name.replace(/\s*\(free\)\s*$/i, '').trim();
+    }
+  }
+  const stripped = id.includes('/') ? id.slice(id.indexOf('/') + 1) : id;
+  return stripped.replace(/:free$/i, '').trim() || 'Default';
+}
 
 function formatTokenCount(tokens: number | null | undefined): string {
   if (tokens === null || tokens === undefined || !Number.isFinite(tokens)) return '-';
@@ -84,7 +101,6 @@ interface Props {
 export function DesktopHomeView({ onCard, onCardVerb, onCreatePanel, onOpenTasks }: Props) {
   const navigate = useNavigate();
   const [mobileView, setMobileView] = useState<'panels' | 'usage'>('panels');
-  const [menuOpen, setMenuOpen] = useState(false);
   const [openTodayBucket, setOpenTodayBucket] = useState<'for_you' | 'for_vigil' | 'blockers' | null>(
     null,
   );
@@ -117,8 +133,6 @@ export function DesktopHomeView({ onCard, onCardVerb, onCreatePanel, onOpenTasks
   const connectedMcpCount = (mcpQuery.data ?? []).filter((s) => s.enabled).length;
   const indexedChunks = memoryChunksQuery.data?.total;
 
-  const monthlyCap = userSettings?.spending_cap_usd_monthly ?? 15;
-  const dailyCap = limits?.max_cost_usd_per_run ?? 0.5;
   const maxSteps = userSettings?.main_agent_max_iterations ?? limits?.max_steps_per_run ?? 40;
   const subMaxSteps = userSettings?.subagent_max_iterations ?? 15;
   const bgTtlSec = userSettings?.background_task_ttl_seconds ?? 1800;
@@ -131,19 +145,23 @@ export function DesktopHomeView({ onCard, onCardVerb, onCreatePanel, onOpenTasks
       ? rawDisplayName.split(/\s+/)[0]
       : '';
 
-  const todayLabel = new Date()
-    .toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })
-    .toUpperCase();
+  const ctx = contextQuery.data;
+  const activeModelId =
+    modelCatalog?.active_model_id ||
+    userSettings?.preferred_model_id ||
+    ctx?.model ||
+    userSettings?.preferred_model_tier ||
+    'balanced';
+  const activeModelLabel = resolveFriendlyModelName(activeModelId, modelCatalog);
+  const contextModelLabel = ctx?.model
+    ? resolveFriendlyModelName(ctx.model, modelCatalog)
+    : activeModelLabel;
 
   const topVerb = topCard
     ? topCard.verb ||
       topCard.actions[0]?.verb ||
       (topCard.actions[0]?.action_type === 'reply' ? 'Send' : 'Review')
     : 'Review';
-
-  const capRatioPct = Math.min(100, Math.max(8, Math.round((dailyCap / Math.max(1, monthlyCap)) * 100 * 6)));
-
-  const ctx = contextQuery.data;
   const ctxLimit = ctx?.context_limit_tokens ?? 64_000;
   const ctxUsed = ctx ? ctx.estimated_tokens : null;
   const ctxPct =
@@ -159,16 +177,12 @@ export function DesktopHomeView({ onCard, onCardVerb, onCreatePanel, onOpenTasks
         : 'var(--text)';
 
   return (
-    <div className="mx-auto w-full max-w-[1180px] px-4 pb-12 pt-24 sm:px-6 sm:pt-28">
+    <div className="mx-auto w-full max-w-[1180px] px-4 pb-24 pt-20 sm:px-6 sm:pb-12 sm:pt-28">
       {/* Greeting Row: serif greeting left, one-word proactive pill right */}
-      <div className="flex flex-wrap items-end justify-between gap-4 pb-7">
+      <div className="flex flex-wrap items-end justify-between gap-4 pb-6 sm:pb-7">
         <div className="min-w-0">
-          <p className="text-[11.5px] font-medium uppercase tracking-[0.08em] text-[var(--text-muted)]">
-            {todayLabel}
-            {device?.device_name ? ` · ${device.device_name.toUpperCase()}` : ''}
-          </p>
           <h1
-            className="mt-2 text-[38px] font-normal leading-[1.1] tracking-[-0.02em] text-[var(--text)]"
+            className="text-[32px] font-normal leading-[1.08] tracking-[-0.02em] text-[var(--text)] sm:text-[38px]"
             style={{ fontFamily: 'var(--font-serif)' }}
           >
             {timeOfDayGreeting()}
@@ -186,50 +200,57 @@ export function DesktopHomeView({ onCard, onCardVerb, onCreatePanel, onOpenTasks
         ) : null}
       </div>
 
-      {/* Mobile-only view switcher: one section at a time instead of a long scroll */}
-      <div className="relative mb-4 lg:hidden">
-        <button
-          type="button"
-          aria-haspopup="listbox"
-          aria-expanded={menuOpen}
-          onClick={() => setMenuOpen((open) => !open)}
-          className="chrome-pill inline-flex h-10 items-center gap-2 rounded-full px-4 text-[14px] font-semibold text-[var(--text)]"
+      {/* Mobile-only segmented view switcher + quick panel creation */}
+      <div className="mb-4 flex items-center justify-between gap-2 lg:hidden">
+        <div
+          role="tablist"
+          aria-label="Home view"
+          className="inline-flex items-center rounded-full border border-[var(--border)] bg-[var(--panel-inset-strong)] p-1"
         >
-          {mobileView === 'panels' ? 'Panels' : 'Usage & Runtime'}
-          <ChevronDown
-            size={15}
-            strokeWidth={1.75}
-            className={`transition-transform ${menuOpen ? 'rotate-180' : ''}`}
-          />
-        </button>
-        {menuOpen ? (
-          <ul
-            role="listbox"
-            aria-label="Home view"
-            className="hark-card absolute left-0 top-full z-30 mt-2 w-56 overflow-hidden rounded-[18px] bg-[var(--surface-solid)] p-1.5"
+          {(
+            [
+              ['panels', 'Panels'],
+              ['usage', 'Usage'],
+            ] as const
+          ).map(([id, label]) => {
+            const active = mobileView === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setMobileView(id)}
+                className={`rounded-full px-3.5 py-1.5 text-[12.5px] font-medium transition-colors ${
+                  active
+                    ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-ink)] shadow-sm'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text)]'
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+
+        {mobileView === 'panels' ? (
+          <button
+            type="button"
+            onClick={onCreatePanel}
+            className="chrome-pill inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[12px] font-medium text-[var(--text)] active:scale-95"
           >
-            {(
-              [
-                ['panels', 'Panels'],
-                ['usage', 'Usage & Runtime'],
-              ] as const
-            ).map(([id, label]) => (
-              <li key={id} role="option" aria-selected={mobileView === id}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileView(id);
-                    setMenuOpen(false);
-                  }}
-                  className="flex h-10 w-full items-center justify-between rounded-[12px] px-3 text-[13.5px] font-medium text-[var(--text)] hover:bg-[var(--panel-inset-strong)]"
-                >
-                  {label}
-                  {mobileView === id ? <Check size={14} /> : null}
-                </button>
-              </li>
-            ))}
-          </ul>
-        ) : null}
+            <Plus size={13} strokeWidth={1.75} />
+            <span>New panel</span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => navigate('/agent/settings/usage')}
+            className="chrome-pill inline-flex h-9 items-center rounded-full px-3.5 text-[12px] font-medium text-[var(--text)] active:scale-95"
+          >
+            Settings
+          </button>
+        )}
       </div>
 
       {/* Option B Asymmetric 2-Column Grid: Panels + Memory (Left) | Usage + Active Configs (Right) */}
@@ -269,14 +290,14 @@ export function DesktopHomeView({ onCard, onCardVerb, onCreatePanel, onOpenTasks
               ) : null}
             </div>
 
-            <div className="mt-4 grid gap-3 sm:grid-cols-3">
+            <div className="mt-4 grid grid-cols-3 gap-2 sm:gap-3">
               <button
                 type="button"
                 onClick={() =>
                   setOpenTodayBucket((prev) => (prev === 'for_you' ? null : 'for_you'))
                 }
                 aria-expanded={openTodayBucket === 'for_you'}
-                className={`rounded-[18px] px-4 py-4 text-left transition-colors ${
+                className={`rounded-[18px] px-3 py-3 text-left transition-colors sm:px-4 sm:py-4 ${
                   openTodayBucket === 'for_you'
                     ? 'bg-[var(--panel-inset)] ring-1 ring-[var(--border-strong)]'
                     : 'bg-[var(--panel-inset-strong)] hover:bg-[var(--panel-inset)]'
@@ -309,7 +330,7 @@ export function DesktopHomeView({ onCard, onCardVerb, onCreatePanel, onOpenTasks
                   setOpenTodayBucket((prev) => (prev === 'for_vigil' ? null : 'for_vigil'))
                 }
                 aria-expanded={openTodayBucket === 'for_vigil'}
-                className={`rounded-[18px] px-4 py-4 text-left transition-colors ${
+                className={`rounded-[18px] px-3 py-3 text-left transition-colors sm:px-4 sm:py-4 ${
                   openTodayBucket === 'for_vigil'
                     ? 'bg-[var(--panel-inset)] ring-1 ring-[var(--border-strong)]'
                     : 'bg-[var(--panel-inset-strong)] hover:bg-[var(--panel-inset)]'
@@ -358,7 +379,7 @@ export function DesktopHomeView({ onCard, onCardVerb, onCreatePanel, onOpenTasks
                   setOpenTodayBucket((prev) => (prev === 'blockers' ? null : 'blockers'))
                 }
                 aria-expanded={openTodayBucket === 'blockers'}
-                className={`rounded-[18px] px-4 py-4 text-left transition-colors ${
+                className={`rounded-[18px] px-3 py-3 text-left transition-colors sm:px-4 sm:py-4 ${
                   openTodayBucket === 'blockers'
                     ? 'bg-[var(--panel-inset)] ring-1 ring-[var(--border-strong)]'
                     : 'bg-[var(--panel-inset-strong)] hover:bg-[var(--panel-inset)]'
@@ -541,37 +562,37 @@ export function DesktopHomeView({ onCard, onCardVerb, onCreatePanel, onOpenTasks
               </span>
             </div>
 
-            <div className="mt-4 grid gap-2.5 sm:grid-cols-3">
-              <div className="rounded-[16px] bg-[var(--panel-inset-strong)] px-4 py-3.5">
-                <span className="text-[11.5px] font-medium text-[var(--text-muted)]">
+            <div className="mt-4 grid grid-cols-3 gap-2 sm:gap-2.5">
+              <div className="rounded-[16px] bg-[var(--panel-inset-strong)] px-3 py-3 sm:px-4 sm:py-3.5">
+                <span className="block truncate text-[11px] font-medium text-[var(--text-muted)] sm:text-[11.5px]">
                   Rolling Window
                 </span>
-                <div className="mt-2.5 text-[24px] font-semibold leading-none tracking-[-0.02em] tabular text-[var(--text)]">
+                <div className="mt-2 text-[19px] font-semibold leading-none tracking-[-0.02em] tabular text-[var(--text)] sm:mt-2.5 sm:text-[24px]">
                   8 turns
                 </div>
-                <span className="mt-1.5 block text-[11.5px] text-[var(--text-muted)]">
+                <span className="mt-1.5 hidden text-[11.5px] text-[var(--text-muted)] sm:block">
                   Verbatim retention
                 </span>
               </div>
-              <div className="rounded-[16px] bg-[var(--panel-inset-strong)] px-4 py-3.5">
-                <span className="text-[11.5px] font-medium text-[var(--text-muted)]">
+              <div className="rounded-[16px] bg-[var(--panel-inset-strong)] px-3 py-3 sm:px-4 sm:py-3.5">
+                <span className="block truncate text-[11px] font-medium text-[var(--text-muted)] sm:text-[11.5px]">
                   Vector Index
                 </span>
-                <div className="mt-2.5 text-[24px] font-semibold leading-none tracking-[-0.02em] tabular text-[var(--text)]">
+                <div className="mt-2 text-[19px] font-semibold leading-none tracking-[-0.02em] tabular text-[var(--text)] sm:mt-2.5 sm:text-[24px]">
                   384d
                 </div>
-                <span className="mt-1.5 block text-[11.5px] text-[var(--text-muted)]">
+                <span className="mt-1.5 hidden text-[11.5px] text-[var(--text-muted)] sm:block">
                   int8 quantized
                 </span>
               </div>
-              <div className="rounded-[16px] bg-[var(--panel-inset-strong)] px-4 py-3.5">
-                <span className="text-[11.5px] font-medium text-[var(--text-muted)]">
-                  Indexed Chunks
+              <div className="rounded-[16px] bg-[var(--panel-inset-strong)] px-3 py-3 sm:px-4 sm:py-3.5">
+                <span className="block truncate text-[11px] font-medium text-[var(--text-muted)] sm:text-[11.5px]">
+                  Indexed
                 </span>
-                <div className="mt-2.5 text-[24px] font-semibold leading-none tracking-[-0.02em] tabular text-[var(--text)]">
+                <div className="mt-2 text-[19px] font-semibold leading-none tracking-[-0.02em] tabular text-[var(--text)] sm:mt-2.5 sm:text-[24px]">
                   {indexedChunks !== undefined ? indexedChunks.toLocaleString() : '—'}
                 </div>
-                <span className="mt-1.5 block text-[11.5px] text-[var(--text-muted)]">
+                <span className="mt-1.5 hidden text-[11.5px] text-[var(--text-muted)] sm:block">
                   Synced to PostgreSQL
                 </span>
               </div>
@@ -594,8 +615,8 @@ export function DesktopHomeView({ onCard, onCardVerb, onCreatePanel, onOpenTasks
 
         {/* Right Column: Usage & Active Configs */}
         <section className={`space-y-4 lg:block ${mobileView === 'usage' ? '' : 'hidden'}`}>
-          <div className="flex items-center justify-between px-1">
-            <span className="text-[11.5px] font-medium uppercase tracking-[0.08em] text-[var(--text-muted)] max-lg:invisible">
+          <div className="hidden items-center justify-between px-1 lg:flex">
+            <span className="text-[11.5px] font-medium uppercase tracking-[0.08em] text-[var(--text-muted)]">
               Usage &amp; Runtime
             </span>
             <button
@@ -607,51 +628,22 @@ export function DesktopHomeView({ onCard, onCardVerb, onCreatePanel, onOpenTasks
             </button>
           </div>
 
-          {/* Usage & Model Spend: Signal Vermilion progress bar per Kite 00a/D01b */}
+          {/* Run limits */}
           <div className="hark-card rounded-[26px] p-5 sm:p-6">
-            <div className="flex items-baseline justify-between">
-              <h2 className="text-[16px] font-semibold tracking-[-0.015em] text-[var(--text)]">
-                Usage &amp; Model Spend
-              </h2>
-              <span className="text-[12px] font-medium text-[var(--text-muted)]">
-                Run Budget
-              </span>
-            </div>
-
-            <div className="mt-4 flex items-baseline gap-2">
-              <span
-                className="text-[38px] font-normal leading-none tracking-[-0.02em] tabular text-[var(--text)]"
-                style={{ fontFamily: 'var(--font-serif)' }}
-              >
-                ${dailyCap.toFixed(2)}
-              </span>
-              <span className="text-[13px] font-medium text-[var(--text-muted)]">
-                / ${monthlyCap.toFixed(2)} monthly cap
-              </span>
-            </div>
-
-            <div className="mt-4 h-[6px] w-full overflow-hidden rounded-full bg-[color-mix(in_srgb,var(--text)_10%,transparent)]">
-              <div
-                className="h-full rounded-full transition-all duration-300"
-                style={{ width: `${capRatioPct}%`, background: 'var(--signal-vermilion)' }}
-              />
-            </div>
-
+            <h2 className="text-[16px] font-semibold tracking-[-0.015em] text-[var(--text)]">
+              Run limits
+            </h2>
             <div className="mt-4 grid grid-cols-2 gap-2.5">
               <div className="rounded-[16px] bg-[var(--panel-inset-strong)] px-4 py-3.5">
-                <span className="text-[11.5px] font-medium text-[var(--text-muted)]">
-                  Monthly Cap
-                </span>
+                <span className="text-[11.5px] font-medium text-[var(--text-muted)]">Main agent</span>
                 <div className="mt-1.5 text-[14px] font-semibold tabular text-[var(--text)]">
-                  ${monthlyCap.toFixed(2)} / mo
+                  {maxSteps} steps
                 </div>
               </div>
               <div className="rounded-[16px] bg-[var(--panel-inset-strong)] px-4 py-3.5">
-                <span className="text-[11.5px] font-medium text-[var(--text-muted)]">
-                  Run Limits
-                </span>
+                <span className="text-[11.5px] font-medium text-[var(--text-muted)]">Sub-agents</span>
                 <div className="mt-1.5 text-[14px] font-semibold tabular text-[var(--text)]">
-                  Main {maxSteps} · Sub {subMaxSteps}
+                  {subMaxSteps} steps
                 </div>
               </div>
             </div>
@@ -664,7 +656,7 @@ export function DesktopHomeView({ onCard, onCardVerb, onCreatePanel, onOpenTasks
                 Provider Context
               </h2>
               <span className="truncate text-[12px] font-medium text-[var(--text-muted)]">
-                {ctx?.model ?? 'Loading...'}
+                {contextModelLabel}
               </span>
             </div>
 
@@ -696,39 +688,39 @@ export function DesktopHomeView({ onCard, onCardVerb, onCreatePanel, onOpenTasks
               />
             </div>
 
-            <div className="mt-4 grid gap-2.5 sm:grid-cols-3">
-              <div className="rounded-[16px] bg-[var(--panel-inset-strong)] px-3.5 py-3">
-                <span className="text-[11.5px] font-medium text-[var(--text-muted)]">
-                  System &amp; Memory
+            <div className="mt-4 grid grid-cols-3 gap-2 sm:gap-2.5">
+              <div className="rounded-[16px] bg-[var(--panel-inset-strong)] px-3 py-3 sm:px-3.5">
+                <span className="block truncate text-[11px] font-medium text-[var(--text-muted)] sm:text-[11.5px]">
+                  System
                 </span>
                 <div className="mt-1.5 text-[14px] font-semibold tabular text-[var(--text)]">
                   {formatTokenCount(ctx?.system_prompt_tokens)} tok
                 </div>
-                <span className="mt-1 block text-[11px] text-[var(--text-muted)]">
+                <span className="mt-1 hidden text-[11px] text-[var(--text-muted)] sm:block">
                   SOUL, USER &amp; skills
                 </span>
               </div>
-              <div className="rounded-[16px] bg-[var(--panel-inset-strong)] px-3.5 py-3">
-                <span className="text-[11.5px] font-medium text-[var(--text-muted)]">
-                  Tool Schemas
+              <div className="rounded-[16px] bg-[var(--panel-inset-strong)] px-3 py-3 sm:px-3.5">
+                <span className="block truncate text-[11px] font-medium text-[var(--text-muted)] sm:text-[11.5px]">
+                  Tools
                 </span>
                 <div className="mt-1.5 text-[14px] font-semibold tabular text-[var(--text)]">
                   {formatTokenCount(ctx?.tool_schemas_tokens)} tok
                 </div>
-                <span className="mt-1 block text-[11px] text-[var(--text-muted)]">
+                <span className="mt-1 hidden text-[11px] text-[var(--text-muted)] sm:block">
                   {ctx ? `${ctx.tool_count} tools declared` : 'Active tools'}
                 </span>
               </div>
-              <div className="rounded-[16px] bg-[var(--panel-inset-strong)] px-3.5 py-3">
-                <span className="text-[11.5px] font-medium text-[var(--text-muted)]">
-                  Session History
+              <div className="rounded-[16px] bg-[var(--panel-inset-strong)] px-3 py-3 sm:px-3.5">
+                <span className="block truncate text-[11px] font-medium text-[var(--text-muted)] sm:text-[11.5px]">
+                  History
                 </span>
                 <div className="mt-1.5 text-[14px] font-semibold tabular text-[var(--text)]">
                   {ctx
                     ? `${formatTokenCount(ctx.history_tokens + ctx.rolling_summary_tokens)} tok`
                     : '- tok'}
                 </div>
-                <span className="mt-1 block text-[11px] text-[var(--text-muted)]">
+                <span className="mt-1 hidden text-[11px] text-[var(--text-muted)] sm:block">
                   {ctx
                     ? `${ctx.uncompacted_turns} turns${ctx.rolling_summary_tokens > 0 ? ' + summary' : ''}`
                     : 'Active thread'}
@@ -766,18 +758,27 @@ export function DesktopHomeView({ onCard, onCardVerb, onCreatePanel, onOpenTasks
             </div>
 
             <div className="mt-3 divide-y divide-[var(--border)] text-[13px] font-medium">
-              <ConfigRow
-                label="Reasoning Model"
-                value={
-                  modelCatalog?.active_model_id ||
-                  userSettings?.preferred_model_id ||
-                  ctx?.model ||
-                  userSettings?.preferred_model_tier ||
-                  'balanced'
-                }
-                dotColor={activeModelDot}
+              <button
+                type="button"
                 onClick={() => navigate('/agent/settings/usage')}
-              />
+                className="-mx-2 flex w-[calc(100%+1rem)] items-center justify-between gap-3 rounded-[12px] px-2 py-2.5 text-left transition-colors hover:bg-[var(--panel-inset)]"
+              >
+                <span className="text-[var(--text-muted)]">Reasoning Model</span>
+                <span className="flex min-w-0 items-center gap-2 text-[var(--text)]">
+                  {activeProvSpec ? (
+                    <ProviderLogo slug={activeProvSpec.slug} size={14} className="text-[var(--text-muted)]" />
+                  ) : null}
+                  {activeModelDot ? (
+                    <span
+                      aria-hidden="true"
+                      className="h-1.5 w-1.5 shrink-0 rounded-full"
+                      style={{ background: activeModelDot }}
+                    />
+                  ) : null}
+                  <span className="truncate tabular">{activeModelLabel}</span>
+                  <ChevronRight size={13} className="shrink-0 text-[var(--text-muted)]" />
+                </span>
+              </button>
               <ConfigRow
                 label="Loop Limits"
                 value={`${maxSteps} main · ${subMaxSteps} sub`}
