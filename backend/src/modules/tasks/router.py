@@ -1,6 +1,7 @@
 """Tasks router exposing CRUD, run-now, and the honest Today View endpoint."""
 from __future__ import annotations
 
+from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Response, status
@@ -80,6 +81,36 @@ def build_tasks_router(settings: Settings) -> APIRouter:
                 for r in result.recommendations
             ],
         )
+
+    @router.post(
+        "/proactivity/run",
+        status_code=status.HTTP_200_OK,
+        summary="Run Ambient Proactivity Pass Immediately",
+    )
+    async def run_proactivity_now(
+        force: bool = Query(default=True),
+        service: TasksService = Depends(get_tasks_service),
+        user: UserDTO = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        from src.dependencies import get_llm_client
+        from src.modules.jobs.proactivity import run_ambient_proactivity_pass
+
+        llm = get_llm_client(service.settings)
+        ambient = await run_ambient_proactivity_pass(
+            user_id=user.id,
+            session=service.session,
+            settings=service.settings,
+            llm=llm,
+            force=force,
+        )
+        recs = await service.generate_recommendations(user.id, llm_client=llm, force=force)
+        if service._is_db_session_active() and service.session is not None:
+            await service.session.commit()
+        return {
+            "ambient": ambient,
+            "recommendations_generated": recs.generated_count,
+            "recommendations_skipped": recs.skipped_unchanged,
+        }
 
     @router.post(
         "/recommendations/{rec_id}/accept",

@@ -141,7 +141,7 @@ def build_settings_router(settings: Settings) -> APIRouter:
         user: UserDTO = Depends(get_current_user),
     ) -> list[VaultSecretDTO]:
         secrets = await vault.list_secrets(user.id)
-        return [
+        filtered = [
             s
             for s in secrets
             if s.key_name
@@ -157,6 +157,22 @@ def build_settings_router(settings: Settings) -> APIRouter:
                 "PREFERRED_MODEL_ID",
             )
         ]
+        present_keys = {s.key_name.upper() for s in filtered}
+        default_groq = (getattr(settings, "GROQ_API_KEY", None) or "").strip()
+        if default_groq and "GROQ_API_KEY" not in present_keys:
+            from datetime import datetime, timezone
+            from src.modules.settings.vault import mask_secret_value
+
+            now = datetime.now(timezone.utc)
+            filtered.append(
+                VaultSecretDTO(
+                    key_name="GROQ_API_KEY",
+                    masked_value=mask_secret_value(default_groq),
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+        return filtered
 
     @router.post(
         "/vault",
@@ -235,6 +251,10 @@ def build_settings_router(settings: Settings) -> APIRouter:
             value = await vault.get_secret(user.id, key)
         except ValueError as exc:
             raise ValidationError(str(exc)) from exc
+        if value is None and key.strip().upper() == "GROQ_API_KEY":
+            env_groq = (getattr(settings, "GROQ_API_KEY", None) or "").strip()
+            if env_groq:
+                value = env_groq
         if value is None:
             raise NotFoundError(f"Secret {key!r} not found in vault")
         return await validate_api_key(key, value, settings)

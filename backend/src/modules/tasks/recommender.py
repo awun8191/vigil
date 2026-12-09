@@ -212,18 +212,33 @@ class TaskRecommenderService:
         signals: list[dict[str, str]] = []
         existing_titles: set[str] = set()
 
-        # 1. Hermes USER.md & MEMORY.md
-        try:
-            vigil_home = Path(self.settings.VIGIL_HOME).expanduser()
-            mem_dir = vigil_home / "memories"
-            for fname, kind in (("USER.md", "user_md"), ("MEMORY.md", "user_md")):
-                path = mem_dir / fname
-                if path.is_file():
-                    text = path.read_text(encoding="utf-8", errors="ignore").strip()
+        # 1. Hermes USER.md & MEMORY.md (SQL curated memory first, local disk fallback)
+        loaded_curated = False
+        if self._is_db_session_active():
+            try:
+                from src.modules.memory.curated import CuratedMemoryService
+
+                curated = CuratedMemoryService(session=self.session, user_id=user_id)
+                for target, label in (("user", "USER.md"), ("memory", "MEMORY.md")):
+                    entries = await curated.get_entries(target)
+                    text = "\n".join(str(e).strip() for e in entries if str(e).strip()).strip()
                     if text:
-                        signals.append({"source_kind": kind, "label": fname, "text": text[:2000]})
-        except Exception:
-            pass
+                        signals.append({"source_kind": "user_md", "label": label, "text": text[:2000]})
+                        loaded_curated = True
+            except Exception:
+                pass
+        if not loaded_curated:
+            try:
+                vigil_home = Path(self.settings.VIGIL_HOME).expanduser()
+                mem_dir = vigil_home / "memories"
+                for fname, kind in (("USER.md", "user_md"), ("MEMORY.md", "user_md")):
+                    path = mem_dir / fname
+                    if path.is_file():
+                        text = path.read_text(encoding="utf-8", errors="ignore").strip()
+                        if text:
+                            signals.append({"source_kind": kind, "label": fname, "text": text[:2000]})
+            except Exception:
+                pass
 
         # 2. Unresolved 14-day errata clusters & raw entries
         errata_service = ErrataService(session=self.session, settings=self.settings)
@@ -254,8 +269,9 @@ class TaskRecommenderService:
             deferred: list[str] = []
             for t in task_rows:
                 existing_titles.add(_normalize_whitespace(t.title))
-                if (t.assignee == "user" and t.status == "pending") or (
-                    t.assignee == "vigil" and t.status in ("failed", "paused")
+                if (t.assignee == "user" and t.status in ("pending", "in_progress")) or (
+                    t.assignee == "vigil"
+                    and t.status in ("failed", "paused", "awaiting_approval", "in_progress")
                 ):
                     deferred.append(f"({t.assignee}/{t.status}) {t.title}")
             if deferred:
@@ -293,6 +309,105 @@ class TaskRecommenderService:
                         "text": "\n---\n".join(summaries)[:2500],
                     }
                 )
+
+            # 4. Recent chat turns (when rolling summaries haven't been compacted yet)
+            try:
+                from src.schemas.runtime import MessageModel
+
+                cutoff_msgs = current - timedelta(days=14)
+                msg_rows = (
+                    await self.session.execute(
+                        select(MessageModel.role, MessageModel.content)
+                        .join(ThreadModel, ThreadModel.id == MessageModel.session_id)
+                        .where(
+                            ThreadModel.user_id == user_id,
+                            MessageModel.role.in_(("user", "assistant")),
+                            MessageModel.content.is_not(None),
+                            MessageModel.created_at >= cutoff_msgs,
+                        )
+                        .order_by(MessageModel.created_at.desc())
+                        .limit(24)
+                    )
+                ).all()
+                convo_lines: list[str] = []
+                for role, content in reversed(msg_rows):
+                    clean = str(content or "").strip()
+                    if not clean or len(clean) < 4:
+                        continue
+                    convo_lines.append(f"{role}: {clean[:280]}")
+                if convo_lines:
+                    signals.append(
+                        {
+                            "source_kind": "recent_chat",
+                            "label": "recent_conversations_14d",
+                            "text": "\n".join(convo_lines)[:3000],
+                        }
+                    )
+            except Exception:
+                pass
+
+            # 5. Recent semantic memory chunks
+            try:
+                from src.schemas.memory import MemoryChunkModel
+
+                chunk_rows = (
+                    await self.session.execute(
+                        select(MemoryChunkModel.summary, MemoryChunkModel.content)
+                        .where(MemoryChunkModel.user_id == user_id)
+                        .order_by(MemoryChunkModel.created_at.desc())
+                        .limit(8)
+                    )
+                ).all()
+                chunk_lines = [
+                    str(summary or content or "").strip()[:300]
+                    for summary, content in chunk_rows
+                    if str(summary or content or "").strip()
+                ]
+                if chunk_lines:
+                    signals.append(
+                        {
+                            "source_kind": "memory",
+                            "label": "semantic_memory_chunks",
+                            "text": "\n".join(chunk_lines)[:1800],
+                        }
+                    )
+            except Exception:
+                pass
+
+            # 6. Recent connector items (emails / external inbox signals)
+            try:
+                from src.schemas.connectors import ConnectedAccountModel, ConnectorItemModel
+
+                item_rows = (
+                    await self.session.execute(
+                        select(
+                            ConnectorItemModel.sender,
+                            ConnectorItemModel.subject,
+                            ConnectorItemModel.body_text,
+                        )
+                        .join(
+                            ConnectedAccountModel,
+                            ConnectedAccountModel.id == ConnectorItemModel.connector_account_id,
+                        )
+                        .where(ConnectedAccountModel.user_id == user_id)
+                        .order_by(ConnectorItemModel.received_at.desc())
+                        .limit(8)
+                    )
+                ).all()
+                item_lines = [
+                    f"From {sender or 'unknown'} | {subject or '(no subject)'}: {str(body or '').strip()[:160]}"
+                    for sender, subject, body in item_rows
+                ]
+                if item_lines:
+                    signals.append(
+                        {
+                            "source_kind": "connector_item",
+                            "label": "recent_inbox_items",
+                            "text": "\n".join(item_lines)[:1800],
+                        }
+                    )
+            except Exception:
+                pass
 
         if extra_context:
             for item in extra_context:
@@ -385,7 +500,7 @@ class TaskRecommenderService:
             return None
         title = str(item.get("title") or "").strip()[:500]
         rationale = str(item.get("rationale") or "").strip()
-        evidence = str(item.get("evidence_quote") or "").strip()
+        evidence = str(item.get("evidence_quote") or "").strip().strip("\"'“”").strip()
         source_kind = str(item.get("source_kind") or "memory").strip()[:64] or "memory"
         if not title or not rationale or len(evidence) < 6:
             return None
@@ -404,12 +519,15 @@ class TaskRecommenderService:
             if not inst_clean:
                 return None
             # Pre-check external side-effect policy compatibility; saved suggestions always require approval.
-            validate_task_policy(
-                assignee="vigil",
-                title=title,
-                instruction=inst_clean,
-                approval_policy="require_approval",
-            )
+            try:
+                validate_task_policy(
+                    assignee="vigil",
+                    title=title,
+                    instruction=inst_clean,
+                    approval_policy="require_approval",
+                )
+            except Exception:
+                return None
             instruction = inst_clean
         else:
             instruction = str(instruction).strip() if isinstance(instruction, str) and instruction.strip() else None

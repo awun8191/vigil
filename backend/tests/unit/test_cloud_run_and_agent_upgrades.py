@@ -637,5 +637,61 @@ async def test_spawn_inline_job_constructs_valid_job_context_and_runs_process_jo
     assert completed is not None and completed.status == "completed"
 
 
+def test_reap_is_due_fires_first_sweep_on_fresh_container() -> None:
+    """Short-lived containers with monotonic uptime < 3600s must still run their first proactivity sweep."""
+    from src.worker import reap_is_due
+
+    assert reap_is_due(now_monotonic=45.0, last_reap=0.0, interval_seconds=3600.0) is True
+    assert reap_is_due(now_monotonic=100.0, last_reap=45.0, interval_seconds=3600.0) is False
+    assert reap_is_due(now_monotonic=3645.0, last_reap=45.0, interval_seconds=3600.0) is True
+
+
+def test_recommender_validation_strips_surrounding_quotes_and_skips_policy_failures() -> None:
+    from src.modules.tasks.recommender import TaskRecommenderService
+
+    corpus = "user: please audit my raregazzetto.me portfolio links before friday"
+    ok = TaskRecommenderService.validate_proposed_item(
+        {
+            "assignee": "vigil",
+            "title": "Audit portfolio links",
+            "rationale": "User asked to audit links before Friday.",
+            "evidence_quote": '"please audit my raregazzetto.me portfolio links"',
+            "source_kind": "recent_chat",
+            "proposed_instruction": "Open https://raregazzetto.me and verify all project links.",
+        },
+        corpus_normalized=corpus,
+        seen_titles=set(),
+    )
+    assert ok is not None
+    assert ok["evidence_quote"] == "please audit my raregazzetto.me portfolio links"
+
+
+def test_settings_vault_exposes_server_default_groq_key_masked() -> None:
+    from types import SimpleNamespace
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from src.dependencies import get_current_user, get_key_vault_service
+    from src.modules.settings.router import build_settings_router
+    from src.modules.settings.vault import KeyVaultService
+
+    settings = Settings(APP_ENV="test", GROQ_API_KEY="gsk_default_server_key_9999")
+    user = SimpleNamespace(id=uuid4())
+    vault = KeyVaultService(session=None, settings=settings)
+
+    app = FastAPI()
+    app.include_router(build_settings_router(settings), prefix="/api/v1")
+    app.dependency_overrides[get_current_user] = lambda: user
+    app.dependency_overrides[get_key_vault_service] = lambda: vault
+
+    client = TestClient(app)
+    res = client.get("/api/v1/settings/vault")
+    assert res.status_code == 200
+    keys = {item["key_name"]: item["masked_value"] for item in res.json()}
+    assert "GROQ_API_KEY" in keys
+    assert keys["GROQ_API_KEY"].startswith("gsk")
+    assert "default_server_key" not in keys["GROQ_API_KEY"]
+
+
+
 
 

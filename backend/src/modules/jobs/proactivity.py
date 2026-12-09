@@ -155,6 +155,8 @@ async def _gather_ambient_signals(
         "ambient_cards_today": ambient_today,
         "awaiting_approvals": [],
         "recent_connector_items": [],
+        "active_tasks": [],
+        "curated_memory": [],
     }
     if not isinstance(session, AsyncSession):
         return signals
@@ -162,6 +164,7 @@ async def _gather_ambient_signals(
     try:
         from src.schemas.connectors import ConnectedAccountModel, ConnectorItemModel
         from src.schemas.runtime import ApprovalModel, RunModel
+        from src.schemas.tasks import TaskModel
 
         approval_rows = (
             await session.execute(
@@ -176,6 +179,43 @@ async def _gather_ambient_signals(
             {"id": str(r.id), "tool_name": r.tool_name, "created_at": r.created_at.isoformat()}
             for r in approval_rows
         ]
+
+        task_rows = (
+            await session.execute(
+                select(
+                    TaskModel.id,
+                    TaskModel.title,
+                    TaskModel.assignee,
+                    TaskModel.status,
+                    TaskModel.due_at,
+                )
+                .where(
+                    TaskModel.user_id == user_id,
+                    TaskModel.status.in_(("pending", "in_progress", "awaiting_approval", "failed")),
+                )
+                .order_by(TaskModel.updated_at.desc())
+                .limit(10)
+            )
+        ).all()
+        signals["active_tasks"] = [
+            {
+                "id": str(r.id),
+                "title": r.title,
+                "assignee": r.assignee,
+                "status": r.status,
+                "due_at": r.due_at.isoformat() if r.due_at else None,
+            }
+            for r in task_rows
+        ]
+
+        try:
+            from src.modules.memory.curated import CuratedMemoryService
+
+            curated = CuratedMemoryService(session=session, user_id=user_id)
+            mem_entries = await curated.get_entries("memory")
+            signals["curated_memory"] = [str(e)[:200] for e in mem_entries[:8]]
+        except Exception:
+            pass
 
         item_rows = (
             await session.execute(

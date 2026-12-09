@@ -113,4 +113,72 @@ def build_ingress_router(settings: Settings) -> APIRouter:
             "renewed": 0,
         }
 
+    @router.post(
+        "/maintenance/proactivity",
+        status_code=status.HTTP_200_OK,
+        summary="Run Scheduled Proactivity Sweep and Due For-Vigil Tasks",
+    )
+    async def run_scheduled_proactivity(
+        authorization: str | None = Header(default=None, alias="Authorization"),
+    ) -> dict[str, Any]:
+        await verify_pubsub_oidc_token(authorization, settings)
+        from sqlalchemy import select
+        from src.dependencies import _get_sessionmaker, get_llm_client
+        from src.modules.jobs.inline_runner import (
+            should_dispatch_inline,
+            spawn_inline_job,
+        )
+        from src.modules.jobs.proactivity import run_ambient_proactivity_pass
+        from src.modules.tasks.recommender import TaskRecommenderService
+        from src.schemas.identity import UserModel
+        from src.schemas.system import JobModel
+        from src.worker import sweep_due_vigil_tasks
+
+        factory = _get_sessionmaker(settings)
+        llm = get_llm_client(settings)
+        due_enqueued = 0
+        users_checked = 0
+        cards_created = 0
+        recs_created = 0
+        async with factory() as session:
+            due_enqueued = await sweep_due_vigil_tasks(session=session, settings=settings)
+            if due_enqueued and should_dispatch_inline(settings):
+                pending_jobs = (
+                    await session.execute(
+                        select(JobModel.id).where(
+                            JobModel.type == "execute_vigil_task",
+                            JobModel.status == "pending",
+                        )
+                    )
+                ).scalars().all()
+                await session.commit()
+                for jid in pending_jobs:
+                    spawn_inline_job(jid, settings)
+
+            users = (await session.execute(select(UserModel).limit(20))).scalars().all()
+            recommender = TaskRecommenderService(
+                session=session, settings=settings, llm_client=llm
+            )
+            for user in users:
+                users_checked += 1
+                res = await run_ambient_proactivity_pass(
+                    user_id=user.id,
+                    session=session,
+                    settings=settings,
+                    llm=llm,
+                    user_settings=getattr(user, "settings", None),
+                )
+                cards_created += int(res.get("cards_created", 0) or 0)
+                rec_res = await recommender.generate_recommendations(user.id)
+                recs_created += rec_res.generated_count
+            await session.commit()
+
+        return {
+            "status": "ok",
+            "users_checked": users_checked,
+            "due_tasks_enqueued": due_enqueued,
+            "cards_created": cards_created,
+            "recommendations_created": recs_created,
+        }
+
     return router

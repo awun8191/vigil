@@ -1184,8 +1184,12 @@ def reap_is_due(
     """
     Return True when the fixed reaper interval has elapsed.
 
-    The first poll always reaps because last_reap starts at zero.
+    The first poll always reaps because last_reap starts at zero, even on a
+    freshly booted container whose monotonic uptime is smaller than
+    ``interval_seconds``.
     """
+    if last_reap <= 0.0:
+        return True
     return (now_monotonic - last_reap) >= interval_seconds
 
 
