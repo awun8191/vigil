@@ -109,7 +109,18 @@ export function useRun(runId: string | null): RunSubscription {
         list: mergeSteps(existing, buffered),
       };
     });
-  }, []);
+    // Publish the same frames to the steps query cache. The browser card, the
+    // thinking capsule and the artifact fallback read that cache, so without
+    // this they stayed on their first snapshot until a manual refresh.
+    queryClient.setQueryData<RunStepEvent[]>([...runStepsKey(bufferedRunId), 0], (current) =>
+      mergeSteps(current ?? [], buffered),
+    );
+    // A tool result can create an artifact (browser screenshot, delivered
+    // file). Refresh once per flush, not once per step.
+    if (buffered.some((step) => step.event_type === 'tool_result')) {
+      void queryClient.invalidateQueries({ queryKey: runArtifactsKey(bufferedRunId) });
+    }
+  }, [queryClient]);
 
   const scheduleFlush = useCallback(() => {
     if (rafRef.current !== null) return;
@@ -159,6 +170,11 @@ export function useRun(runId: string | null): RunSubscription {
             list: mergeSteps(existing, mapped),
           };
         });
+        // Seed the shared steps cache as well, so the first streamed flush
+        // merges into the history instead of replacing it.
+        queryClient.setQueryData<RunStepEvent[]>([...runStepsKey(runId), 0], (current) =>
+          mergeSteps(current ?? [], mapped),
+        );
       })
       .catch(() => {
         // The stream replays from the cursor anyway, an unreachable history is not fatal.
@@ -400,7 +416,7 @@ export function useSteerRun() {
 }
 
 export function useRunSteps(runId: string | null, sinceStep = 0) {
-  return useQuery<RunStep[]>({
+  return useQuery<RunStepEvent[]>({
     queryKey: [...runStepsKey(runId ?? 'none'), sinceStep],
     queryFn: () => api.getRunSteps(runId as string, sinceStep),
     enabled: Boolean(runId),

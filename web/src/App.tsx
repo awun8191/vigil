@@ -15,7 +15,9 @@ const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
       retry: 1,
-      refetchOnWindowFocus: false,
+      // Coming back to the tab is the cheapest freshness trigger. staleTime
+      // still stops a refetch of data younger than 10 s.
+      refetchOnWindowFocus: true,
       staleTime: 10_000,
     },
   },
