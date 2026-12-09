@@ -8,7 +8,7 @@ respects user quiet hours, and surfaces single-word actionable cards
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import re
 from typing import Any, Mapping
@@ -135,8 +135,9 @@ async def _gather_ambient_signals(
     session: AsyncSession | None,
     user_id: UUID,
     cards_service: CardsService,
+    settings: Settings | None = None,
 ) -> dict[str, Any]:
-    """Collect read-only signals for ambient proactivity without reading or writing chat."""
+    """Collect read-only, context-aware signals (tasks, inbox, USER.md, MEMORY.md, embeddings)."""
     existing_cards = await cards_service.list_cards_by_user(user_id=user_id, limit=25)
     open_cards = [
         {"id": str(c.id), "title": c.title, "verb": c.verb, "status": c.status, "thread_id": c.thread_id}
@@ -156,14 +157,17 @@ async def _gather_ambient_signals(
         "awaiting_approvals": [],
         "recent_connector_items": [],
         "active_tasks": [],
+        "user_profile": [],
         "curated_memory": [],
+        "recent_conversations": [],
+        "semantic_memory": [],
     }
     if not isinstance(session, AsyncSession):
         return signals
 
     try:
         from src.schemas.connectors import ConnectedAccountModel, ConnectorItemModel
-        from src.schemas.runtime import ApprovalModel, RunModel
+        from src.schemas.runtime import ApprovalModel, MessageModel, RunModel, ThreadModel
         from src.schemas.tasks import TaskModel
 
         approval_rows = (
@@ -212,8 +216,84 @@ async def _gather_ambient_signals(
             from src.modules.memory.curated import CuratedMemoryService
 
             curated = CuratedMemoryService(session=session, user_id=user_id)
+            user_entries = await curated.get_entries("user")
             mem_entries = await curated.get_entries("memory")
-            signals["curated_memory"] = [str(e)[:200] for e in mem_entries[:8]]
+            signals["user_profile"] = [str(e)[:240] for e in user_entries[:10] if str(e).strip()]
+            signals["curated_memory"] = [str(e)[:240] for e in mem_entries[:10] if str(e).strip()]
+        except Exception:
+            pass
+
+        try:
+            cutoff_chat = datetime.now(timezone.utc) - timedelta(days=7)
+            msg_rows = (
+                await session.execute(
+                    select(MessageModel.role, MessageModel.content)
+                    .join(ThreadModel, ThreadModel.id == MessageModel.session_id)
+                    .where(
+                        ThreadModel.user_id == user_id,
+                        MessageModel.role.in_(("user", "assistant")),
+                        MessageModel.content.is_not(None),
+                        MessageModel.created_at >= cutoff_chat,
+                    )
+                    .order_by(MessageModel.created_at.desc())
+                    .limit(12)
+                )
+            ).all()
+            signals["recent_conversations"] = [
+                f"{role}: {str(content).strip()[:220]}"
+                for role, content in reversed(msg_rows)
+                if str(content or "").strip()
+            ]
+        except Exception:
+            pass
+
+        # Semantic embedding recall anchored on the user's active tasks, profile, and recent topics
+        try:
+            query_parts: list[str] = []
+            for t in signals["active_tasks"][:4]:
+                query_parts.append(str(t["title"]))
+            for entry in signals["user_profile"][:3]:
+                query_parts.append(entry[:120])
+            for line in signals["recent_conversations"][-3:]:
+                query_parts.append(line[:140])
+            recall_query = " | ".join(p for p in query_parts if p).strip()[:500] or (
+                "current projects goals deadlines follow-ups"
+            )
+            recalled: list[dict[str, Any]] = []
+            if settings is not None:
+                from src.modules.memory.service import MemoryService
+
+                mem_svc = MemoryService(session=session, settings=settings)
+                hits = await mem_svc.search_memory(user_id=user_id, query=recall_query, top_n=6)
+                recalled = [
+                    {
+                        "content": (h.chunk.summary or h.chunk.content)[:360],
+                        "final_score": round(float(h.final_score), 3),
+                        "age_days": round(float(h.age_days), 1),
+                    }
+                    for h in hits
+                    if (h.chunk.summary or h.chunk.content)
+                ]
+            if not recalled:
+                from src.schemas.memory import MemoryChunkModel
+
+                chunk_rows = (
+                    await session.execute(
+                        select(MemoryChunkModel.summary, MemoryChunkModel.content)
+                        .where(
+                            MemoryChunkModel.user_id == user_id,
+                            MemoryChunkModel.excluded.is_(False),
+                        )
+                        .order_by(MemoryChunkModel.created_at.desc())
+                        .limit(6)
+                    )
+                ).all()
+                recalled = [
+                    {"content": str(summary or content).strip()[:360]}
+                    for summary, content in chunk_rows
+                    if str(summary or content or "").strip()
+                ]
+            signals["semantic_memory"] = recalled
         except Exception:
             pass
 
@@ -282,6 +362,9 @@ async def run_ambient_proactivity_pass(
         except Exception:
             resolved_settings = {}
 
+    if not force and resolved_settings.get("ambient_proactivity_enabled") is False:
+        return {"status": "disabled_by_user", "cards_created": 0}
+
     qh_enabled, start_hour, end_hour, tz_name = resolve_user_quiet_hours(
         resolved_settings, settings
     )
@@ -316,7 +399,9 @@ async def run_ambient_proactivity_pass(
         }
 
     cards_service = CardsService(session=session, settings=settings)
-    signals = await _gather_ambient_signals(session, user_id, cards_service)
+    signals = await _gather_ambient_signals(
+        session, user_id, cards_service, settings=settings
+    )
     if tick_result is not None and getattr(tick_result, "findings", None):
         signals["heartbeat_findings"] = [
             {
@@ -335,7 +420,11 @@ async def run_ambient_proactivity_pass(
         return {"status": "no_llm", "cards_created": 0}
 
     system_prompt = await build_core_system_prompt(
-        store=store, session=session, user_id=user_id, include_proactivity=True
+        store=store,
+        session=session,
+        user_id=user_id,
+        recalled_chunks=signals.get("semantic_memory") or None,
+        include_proactivity=True,
     )
     user_prompt = (
         "Evaluate the background signals below for the user's Home view. "

@@ -346,23 +346,47 @@ class TaskRecommenderService:
             except Exception:
                 pass
 
-            # 5. Recent semantic memory chunks
+            # 5. Semantic embedding recall anchored on USER.md, active tasks, and recent chat
             try:
+                from src.modules.memory.service import MemoryService
                 from src.schemas.memory import MemoryChunkModel
 
-                chunk_rows = (
-                    await self.session.execute(
-                        select(MemoryChunkModel.summary, MemoryChunkModel.content)
-                        .where(MemoryChunkModel.user_id == user_id)
-                        .order_by(MemoryChunkModel.created_at.desc())
-                        .limit(8)
+                chunk_lines: list[str] = []
+                query_seed = " | ".join(
+                    s["text"][:160]
+                    for s in signals[:3]
+                    if s.get("text")
+                ).strip()[:450] or "current projects goals priorities follow-ups"
+                try:
+                    mem_svc = MemoryService(session=self.session, settings=self.settings)
+                    hits = await mem_svc.search_memory(
+                        user_id=user_id, query=query_seed, top_n=6
                     )
-                ).all()
-                chunk_lines = [
-                    str(summary or content or "").strip()[:300]
-                    for summary, content in chunk_rows
-                    if str(summary or content or "").strip()
-                ]
+                    chunk_lines = [
+                        str(h.chunk.summary or h.chunk.content or "").strip()[:300]
+                        for h in hits
+                        if str(h.chunk.summary or h.chunk.content or "").strip()
+                    ]
+                except Exception:
+                    chunk_lines = []
+
+                if not chunk_lines:
+                    chunk_rows = (
+                        await self.session.execute(
+                            select(MemoryChunkModel.summary, MemoryChunkModel.content)
+                            .where(
+                                MemoryChunkModel.user_id == user_id,
+                                MemoryChunkModel.excluded.is_(False),
+                            )
+                            .order_by(MemoryChunkModel.created_at.desc())
+                            .limit(8)
+                        )
+                    ).all()
+                    chunk_lines = [
+                        str(summary or content or "").strip()[:300]
+                        for summary, content in chunk_rows
+                        if str(summary or content or "").strip()
+                    ]
                 if chunk_lines:
                     signals.append(
                         {

@@ -692,6 +692,22 @@ def test_settings_vault_exposes_server_default_groq_key_masked() -> None:
     assert "default_server_key" not in keys["GROQ_API_KEY"]
 
 
+@pytest.mark.asyncio
+async def test_ambient_proactivity_honors_per_user_opt_out() -> None:
+    from src.modules.jobs.proactivity import run_ambient_proactivity_pass
+
+    res = await run_ambient_proactivity_pass(
+        user_id=uuid4(),
+        session=None,
+        settings=Settings(APP_ENV="test"),
+        llm=None,
+        user_settings={"ambient_proactivity_enabled": False},
+    )
+    assert res["status"] == "disabled_by_user"
+    assert res["cards_created"] == 0
+
+
+
 
 
 
