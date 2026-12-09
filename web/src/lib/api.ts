@@ -447,7 +447,7 @@ const liveApi: VigilApi = {
   },
 
   listSessionSubagents(sessionId: string) {
-    return request<SubagentRun[]>(buildUrl('/runs/subagents', { session_id: sessionId }));
+    return request<SubagentRun[]>(`/runs/subagents?session_id=${encodeURIComponent(sessionId)}`);
   },
 
   viewSubagentRun(runId: string) {
@@ -480,6 +480,7 @@ const liveApi: VigilApi = {
       token: bearerToken,
       onEvent: handlers.onEvent,
       onUnauthorized: notifyAuthFailure,
+      closeOnCleanEnd: true,
       ...(handlers.onStateChange ? { onStateChange: handlers.onStateChange } : {}),
     });
   },

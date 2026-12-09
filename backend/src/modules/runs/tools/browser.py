@@ -90,9 +90,9 @@ class BrowserNavigateArgs(BaseModel):
         default="domcontentloaded",
         description="Navigation readiness milestone before returning.",
     )
-    driver: Literal["auto", "firecrawl", "cdp", "mcp"] | None = Field(
+    driver: Literal["auto", "firecrawl", "cdp", "mcp", "modal"] | None = Field(
         default=None,
-        description="Optional driver flag: 'auto' (default from user settings), 'firecrawl', 'cdp', or 'mcp'.",
+        description="Optional driver flag: 'auto' (default from user settings), 'firecrawl', 'cdp', 'mcp', or 'modal'.",
     )
 
 
@@ -320,6 +320,171 @@ class MCPBrowserSession:
 
     def is_expired(self) -> bool:
         return False
+
+
+@dataclass
+class ModalBrowserSession:
+    """One stateful browser session backed by Vigil's dedicated Modal ``vigil-browser`` app."""
+
+    id: str
+    app_name: str
+    current_url: str = ""
+    cookies: list[dict[str, Any]] = field(default_factory=list)
+    driver: str = "modal_browser"
+
+    def is_expired(self) -> bool:
+        return False
+
+
+def _modal_browser_available(settings: Settings) -> bool:
+    """Return True when Modal credentials and app name are configured for remote browser runs."""
+    import os
+
+    app_name = (getattr(settings, "MODAL_BROWSER_APP_NAME", "") or "").strip()
+    if not app_name:
+        return False
+    token_id = (
+        os.environ.get("MODAL_TOKEN_ID")
+        or os.environ.get("MODAL_TOKEN")
+        or ""
+    ).strip()
+    token_secret = (os.environ.get("MODAL_TOKEN_SECRET") or "").strip()
+    if token_id and not os.environ.get("MODAL_TOKEN_ID"):
+        os.environ["MODAL_TOKEN_ID"] = token_id
+    return bool(token_id and token_secret)
+
+
+async def _call_modal_browser(
+    *,
+    action: str,
+    url: str,
+    context: ToolContext,
+    session: ModalBrowserSession | None = None,
+    selector: str | None = None,
+    x: float | None = None,
+    y: float | None = None,
+    text: str | None = None,
+    clear_first: bool = True,
+    press_enter: bool = False,
+    direction: str = "down",
+    amount: int = 500,
+    key: str | None = None,
+    wait_after_ms: int = 350,
+    max_elements: int = 60,
+    capture_screenshot: bool = True,
+    only_main_content: bool = True,
+) -> ToolResult:
+    """Execute one bounded Chromium action on Modal ``vigil-browser`` and save its PNG locally."""
+    import os
+    import modal
+
+    settings = get_settings()
+    app_name = (
+        session.app_name
+        if session is not None
+        else (getattr(settings, "MODAL_BROWSER_APP_NAME", "vigil-browser") or "vigil-browser")
+    )
+    if not os.environ.get("MODAL_TOKEN_ID") and os.environ.get("MODAL_TOKEN"):
+        os.environ["MODAL_TOKEN_ID"] = os.environ["MODAL_TOKEN"]
+
+    fn = modal.Function.from_name(app_name, "execute_browser_action")
+    rel_shot = (
+        f"browser_shots/{context.run_id or 'run'}/{hashlib.sha256(f'{action}:{url}:{datetime.now(timezone.utc).isoformat()}'.encode()).hexdigest()[:12]}.png"
+        if capture_screenshot
+        else None
+    )
+    v2_kwargs: dict[str, Any] = {
+        "action": action,
+        "url": url,
+        "selector": selector,
+        "x": x,
+        "y": y,
+        "text": text,
+        "clear_first": clear_first,
+        "press_enter": press_enter,
+        "direction": direction,
+        "amount": amount,
+        "key": key,
+        "wait_after_ms": wait_after_ms,
+        "max_elements": max_elements,
+        "capture_screenshot": capture_screenshot,
+        "screenshot_rel_path": rel_shot,
+        "viewport_width": DEFAULT_VIEWPORT_WIDTH,
+        "viewport_height": DEFAULT_VIEWPORT_HEIGHT,
+        "cookies": session.cookies if session is not None else None,
+        "only_main_content": only_main_content,
+    }
+    try:
+        res = await fn.remote.aio(**v2_kwargs)
+    except TypeError:
+        # Backward compatibility with v1 vigil-browser deployment signature
+        v1_kwargs = {
+            "action": action if action in ("navigate", "click", "type") else "navigate",
+            "url": url,
+            "selector": selector,
+            "text": text,
+            "screenshot_rel_path": rel_shot,
+            "viewport_width": DEFAULT_VIEWPORT_WIDTH,
+            "viewport_height": DEFAULT_VIEWPORT_HEIGHT,
+        }
+        res = await fn.remote.aio(**v1_kwargs)
+    except Exception as exc:  # noqa: BLE001
+        return ToolResult.failure(f"Modal browser {action} failed: {exc}")
+
+    if not isinstance(res, dict) or not res.get("ok"):
+        err_msg = res.get("error") if isinstance(res, dict) else "unexpected empty response"
+        return ToolResult.failure(f"Modal browser {action} failed: {err_msg}")
+
+    resolved_url = str(res.get("url") or url)
+    active_session = session or ModalBrowserSession(
+        id=f"modal-{context.run_id or 'session'}",
+        app_name=app_name,
+        current_url=resolved_url,
+    )
+    active_session.current_url = resolved_url
+    if isinstance(res.get("cookies"), list):
+        active_session.cookies = res["cookies"]
+    _SESSIONS[str(context.delivery_dir)] = active_session
+
+    artifact_ref: str | None = None
+    if capture_screenshot:
+        png_bytes: bytes | None = None
+        raw_b64 = res.get("screenshot_b64")
+        if isinstance(raw_b64, str) and raw_b64:
+            with contextlib.suppress(Exception):
+                png_bytes = base64.b64decode(raw_b64)
+        if png_bytes is None and isinstance(res.get("path"), str) and res["path"]:
+            vol_name = os.environ.get("MODAL_WORKSPACE_VOLUME", "vigil-workspaces")
+            try:
+                vol = modal.Volume.from_name(vol_name)
+                chunks: list[bytes] = []
+                async for chunk in vol.read_file.aio(str(res["path"]).lstrip("/")):
+                    chunks.append(chunk)
+                if chunks:
+                    png_bytes = b"".join(chunks)
+            except Exception:  # noqa: BLE001
+                logger.warning("Failed reading Modal browser screenshot from volume", exc_info=True)
+        if png_bytes:
+            target = _screenshot_path(context, f"{action}-{resolved_url}")
+            target.write_bytes(png_bytes)
+            artifact_ref = str(target)
+
+    content: dict[str, Any] = {
+        "url": resolved_url,
+        "title": str(res.get("title") or resolved_url),
+        "status": int(res.get("status") or 200),
+        "action": action,
+        "elements": res.get("elements") or [],
+        "text_excerpt": res.get("text_excerpt") or "",
+        "viewport": res.get("viewport") or {
+            "width": DEFAULT_VIEWPORT_WIDTH,
+            "height": DEFAULT_VIEWPORT_HEIGHT,
+        },
+        **_session_fields(active_session),
+    }
+    if action == "extract":
+        content["markdown"] = str(res.get("text_excerpt") or "")
+    return ToolResult.success(content=content, artifact_ref=artifact_ref)
 
 
 # =============================================================================
@@ -1300,14 +1465,14 @@ def _resolve_driver(
         return "disabled", api_key, base_url
     if pref == "mock":
         return "mock", api_key, base_url
-    if pref in ("firecrawl", "cdp", "mcp"):
+    if pref in ("firecrawl", "cdp", "mcp", "modal"):
         if pref in disabled:
             return f"blocked:{pref}", api_key, base_url
         if pref == "firecrawl":
             return ("firecrawl" if api_key else "mock"), api_key, base_url
         return pref, api_key, base_url
 
-    # "auto": Firecrawl when enabled & key present -> connected browser MCP -> local CDP -> mock
+    # "auto": Firecrawl when enabled & key present -> connected browser MCP -> local CDP -> Modal vigil-browser -> mock
     if api_key and "firecrawl" not in disabled:
         return "firecrawl", api_key, base_url
     if "mcp" not in disabled and _find_mcp_browser_server() is not None:
@@ -1319,6 +1484,13 @@ def _resolve_driver(
         and _find_chromium_binary(settings)
     ):
         return "cdp", None, base_url
+    if (
+        "modal" not in disabled
+        and settings.APP_ENV != "test"
+        and context.run_id is not None
+        and _modal_browser_available(settings)
+    ):
+        return "modal", None, base_url
     return "mock", None, base_url
 
 
@@ -1458,6 +1630,17 @@ async def browser_navigate(args: BrowserNavigateArgs, context: ToolContext) -> T
             artifact_ref=artifact_ref,
         )
 
+    elif driver == "modal":
+        return await _call_modal_browser(
+            action="navigate",
+            url=url_clean,
+            context=context,
+            session=_active_session(context)
+            if isinstance(_active_session(context), ModalBrowserSession)
+            else None,
+            capture_screenshot=args.capture_screenshot,
+        )
+
     # Deterministic fallback when unconfigured or Firecrawl request fails.
     fallback = {
         "url": url_clean,
@@ -1534,6 +1717,16 @@ async def browser_snapshot(args: BrowserSnapshotArgs, context: ToolContext) -> T
                 "snapshot": output,
                 **_session_fields(session),
             }
+        )
+
+    if isinstance(session, ModalBrowserSession):
+        return await _call_modal_browser(
+            action="snapshot",
+            url=session.current_url,
+            context=context,
+            session=session,
+            max_elements=args.max_elements,
+            capture_screenshot=args.capture_screenshot,
         )
 
     return ToolResult.failure("Unsupported browser session state.")
@@ -1676,6 +1869,19 @@ async def browser_click(args: BrowserClickArgs, context: ToolContext) -> ToolRes
                 "output": output[:2000],
                 **_session_fields(session),
             }
+        )
+
+    if isinstance(session, ModalBrowserSession):
+        return await _call_modal_browser(
+            action="click",
+            url=session.current_url,
+            context=context,
+            session=session,
+            selector=args.selector,
+            x=args.x,
+            y=args.y,
+            wait_after_ms=args.wait_after_ms,
+            capture_screenshot=args.capture_screenshot,
         )
 
     return ToolResult.failure("Unsupported browser session state.")
@@ -1827,6 +2033,22 @@ async def browser_type(args: BrowserTypeArgs, context: ToolContext) -> ToolResul
             }
         )
 
+    if isinstance(session, ModalBrowserSession):
+        return await _call_modal_browser(
+            action="type",
+            url=session.current_url,
+            context=context,
+            session=session,
+            selector=args.selector,
+            x=args.x,
+            y=args.y,
+            text=args.text,
+            clear_first=args.clear_first,
+            press_enter=args.press_enter,
+            wait_after_ms=args.wait_after_ms,
+            capture_screenshot=args.capture_screenshot,
+        )
+
     return ToolResult.failure("Unsupported browser session state.")
 
 
@@ -1944,6 +2166,17 @@ async def browser_scroll(args: BrowserScrollArgs, context: ToolContext) -> ToolR
             }
         )
 
+    if isinstance(session, ModalBrowserSession):
+        return await _call_modal_browser(
+            action="scroll",
+            url=session.current_url,
+            context=context,
+            session=session,
+            direction=args.direction,
+            amount=args.amount,
+            capture_screenshot=args.capture_screenshot,
+        )
+
     return ToolResult.failure("Unsupported browser session state.")
 
 
@@ -2034,6 +2267,17 @@ async def browser_press_key(args: BrowserPressKeyArgs, context: ToolContext) -> 
             }
         )
 
+    if isinstance(session, ModalBrowserSession):
+        return await _call_modal_browser(
+            action="press_key",
+            url=session.current_url,
+            context=context,
+            session=session,
+            key=args.key,
+            wait_after_ms=args.wait_after_ms,
+            capture_screenshot=args.capture_screenshot,
+        )
+
     return ToolResult.failure("Unsupported browser session state.")
 
 
@@ -2077,6 +2321,17 @@ async def browser_extract(args: BrowserExtractArgs, context: ToolContext) -> Too
                             **_session_fields(session),
                         }
                     )
+
+        elif isinstance(session, ModalBrowserSession):
+            return await _call_modal_browser(
+                action="extract",
+                url=session.current_url,
+                context=context,
+                session=session,
+                selector=args.selector,
+                capture_screenshot=False,
+                only_main_content=args.only_main_content,
+            )
 
     if args.url is None:
         return ToolResult.failure(
@@ -2161,6 +2416,17 @@ async def browser_extract(args: BrowserExtractArgs, context: ToolContext) -> Too
                 )
         except Exception as exc:  # noqa: BLE001
             return ToolResult.failure(f"Local Chromium CDP extract failed: {exc}")
+
+    elif driver == "modal":
+        return await _call_modal_browser(
+            action="extract",
+            url=url_clean,
+            context=context,
+            session=session if isinstance(session, ModalBrowserSession) else None,
+            selector=args.selector,
+            capture_screenshot=False,
+            only_main_content=args.only_main_content,
+        )
 
     # Deterministic fallback mock
     markdown = f"# Content for {url_clean}\n\nExtracted readable content for {url_clean}."

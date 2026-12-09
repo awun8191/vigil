@@ -201,7 +201,8 @@ export function useRun(runId: string | null): RunSubscription {
         // The stream replays from the cursor anyway, an unreachable history is not fatal.
       });
 
-    const close = api.openRunStream(runId, {
+    let closeStream: (() => void) | null = null;
+    closeStream = api.openRunStream(runId, {
       handlers: {
         onEvent(event) {
           if (cancelled) return;
@@ -221,6 +222,14 @@ export function useRun(runId: string | null): RunSubscription {
             items: [...prevItems, { ...parsed, event_type: eventType }],
           };
           scheduleFlush();
+          if (
+            eventType === 'run_completed' ||
+            eventType === 'run_failed' ||
+            eventType === 'run_paused' ||
+            eventType === 'approval_required'
+          ) {
+            closeStream?.();
+          }
         },
         onStateChange(state) {
           if (cancelled) return;
@@ -235,7 +244,7 @@ export function useRun(runId: string | null): RunSubscription {
         window.cancelAnimationFrame(rafRef.current);
         rafRef.current = null;
       }
-      close();
+      closeStream?.();
     };
   }, [runId, queryClient, scheduleFlush]);
 

@@ -282,3 +282,146 @@ def test_ingress_webhooks_enforce_oidc_and_isolation(monkeypatch: pytest.MonkeyP
     )
     assert ok_renew.status_code == 200
     assert ok_renew.json()["window_hours"] == 48
+
+
+# ---------------------------------------------------------------------------
+# Regression Tests: Inline Run Tool Executor & Modal Browser Driver
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_spawn_inline_run_wires_real_tool_executor(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Inline Cloud Run dispatch must always construct a RunToolExecutor (never tools=None)."""
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+    from src.modules.runs.service import spawn_inline_run
+
+    run_id = uuid4()
+    built_executors: list[object] = []
+    received_tools: list[object] = []
+    closed_flags: list[bool] = []
+
+    class _FakeSession:
+        async def commit(self) -> None:
+            pass
+
+        async def rollback(self) -> None:
+            pass
+
+    @asynccontextmanager
+    async def _fake_factory():
+        yield _FakeSession()
+
+    class _FakeExecutor:
+        async def close(self, *, close_browser: bool = True) -> None:
+            closed_flags.append(close_browser)
+
+    class _FakeRunsSvc:
+        def __init__(self, tools=None) -> None:
+            self.tools = tools
+            self.journal = SimpleNamespace(get_run=self._get_run)
+
+        async def _get_run(self, _rid):
+            return SimpleNamespace(id=run_id, status="queued")
+
+        async def process(self, _rid):
+            received_tools.append(self.tools)
+            return SimpleNamespace(id=run_id, status="completed")
+
+    def _fake_build_executor(session, settings, rid, **kwargs):
+        ex = _FakeExecutor()
+        built_executors.append(ex)
+        return ex
+
+    def _fake_build_runs_service(session, settings, run_id=None, llm=None, tools=None, **kwargs):
+        return _FakeRunsSvc(tools=tools)
+
+    monkeypatch.setattr("src.dependencies._get_sessionmaker", lambda _s: _fake_factory)
+    monkeypatch.setattr("src.dependencies.build_tool_executor", _fake_build_executor)
+    monkeypatch.setattr("src.dependencies.build_runs_service", _fake_build_runs_service)
+
+    settings = Settings(RUN_DISPATCH_MODE="inline")
+    task = spawn_inline_run(run_id, settings)
+    await task
+
+    assert len(built_executors) == 1
+    assert received_tools == [built_executors[0]]
+    assert closed_flags == [True]
+
+
+@pytest.mark.asyncio
+async def test_modal_browser_driver_navigate_click_and_screenshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When local Chromium and Firecrawl are absent, browser_* uses Modal vigil-browser."""
+    from types import SimpleNamespace
+    from src.modules.runs.tools import browser as browser_mod
+
+    run_id = uuid4()
+    ctx = ToolContext(
+        run_id=run_id,
+        user_id=uuid4(),
+        runner=None,  # type: ignore[arg-type]
+        container_id="local",
+        delivery_dir=tmp_path,
+    )
+
+    monkeypatch.setenv("MODAL_TOKEN_ID", "ak-test")
+    monkeypatch.setenv("MODAL_TOKEN_SECRET", "as-test")
+    monkeypatch.setattr(browser_mod, "_find_chromium_binary", lambda _s: None)
+    monkeypatch.setattr(browser_mod, "_find_mcp_browser_server", lambda: None)
+    monkeypatch.setattr(browser_mod, "_firecrawl_key", lambda _c: (None, "https://api.firecrawl.dev"))
+    monkeypatch.setattr(
+        browser_mod,
+        "get_settings",
+        lambda: Settings(
+            APP_ENV="production",
+            SECRET_KEY="unit-test-only-non-default-secret-key-0123456789",
+            MODAL_BROWSER_APP_NAME="vigil-browser",
+        ),
+    )
+
+    driver, _, _ = browser_mod._resolve_driver(ctx)
+    assert driver == "modal"
+
+    calls: list[dict] = []
+    png_b64 = base64.b64encode(browser_mod.FALLBACK_PNG_BYTES).decode("ascii")
+
+    async def _fake_remote_aio(**kwargs):
+        calls.append(kwargs)
+        next_url = "https://example.com/about" if kwargs["action"] == "click" else kwargs["url"]
+        return {
+            "ok": True,
+            "url": next_url,
+            "title": "About Page" if kwargs["action"] == "click" else "Home Page",
+            "status": 200,
+            "action": kwargs["action"],
+            "driver": "modal_browser",
+            "screenshot_b64": png_b64,
+            "elements": [{"ref": "@e1", "tag": "a", "text": "About", "href": "/about"}],
+            "text_excerpt": "Welcome to Example",
+            "cookies": [{"name": "sid", "value": "1"}],
+        }
+
+    fake_fn = SimpleNamespace(remote=SimpleNamespace(aio=_fake_remote_aio))
+    monkeypatch.setattr("modal.Function.from_name", lambda app, name: fake_fn)
+
+    nav = await browser_mod.browser_navigate(
+        browser_mod.BrowserNavigateArgs(url="https://example.com", capture_screenshot=True),
+        ctx,
+    )
+    assert nav.ok is True
+    assert nav.content["driver"] == "modal_browser"
+    assert nav.content["title"] == "Home Page"
+    assert nav.artifact_ref is not None and Path(nav.artifact_ref).is_file()
+
+    clk = await browser_mod.browser_click(
+        browser_mod.BrowserClickArgs(selector="@e1", capture_screenshot=True),
+        ctx,
+    )
+    assert clk.ok is True
+    assert clk.content["url"] == "https://example.com/about"
+    assert calls[1]["cookies"] == [{"name": "sid", "value": "1"}]
+
+    await browser_mod.close_browser_session(tmp_path)
+

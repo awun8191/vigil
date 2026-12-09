@@ -7,6 +7,8 @@ export interface EventStreamOptions {
   onStateChange?: (state: StreamState) => void;
   onUnauthorized?: () => void;
   maxAttempts?: number;
+  /** When true, a clean server-initiated EOF (HTTP 200 stream completion) closes instead of reconnecting. */
+  closeOnCleanEnd?: boolean;
 }
 
 const BASE_BACKOFF_MS = 500;
@@ -115,7 +117,14 @@ export function createEventStream(options: EventStreamOptions): () => void {
 
       for (;;) {
         const { value, done } = await reader.read();
-        if (done) break;
+        if (done) {
+          if (options.closeOnCleanEnd) {
+            closed = true;
+            setState('closed');
+            return;
+          }
+          break;
+        }
         buffer = (buffer + value).replace(/\r\n/g, '\n');
 
         let boundary = buffer.indexOf('\n\n');

@@ -436,11 +436,14 @@ class ApprovalsService:
 
     async def _enqueue_resume(self, approval: ApprovalDTO) -> None:
         """
-        Enqueue the one job that wakes the paused run.
+        Enqueue the one job that wakes the paused run (worker mode only; inline
+        mode spawns after the decision transaction commits).
 
         Args:
             approval: The decided approval.
         """
+        if self.settings.RUN_DISPATCH_MODE == "inline":
+            return
         await self.jobs_service.enqueue(
             JobCreateDTO(
                 type=RESUME_JOB_TYPE,
@@ -573,7 +576,13 @@ class ApprovalsService:
             except Exception:
                 await self._rollback_quietly()
 
-        # The decision is durable now. The audit write comes after the commit on
+        # The decision is durable now. In inline mode, wake the run immediately.
+        if self.settings.RUN_DISPATCH_MODE == "inline":
+            from src.modules.runs.service import spawn_inline_run
+
+            spawn_inline_run(decided.run_id, self.settings)
+
+        # The audit write comes after the commit on
         # purpose: a failed audit write must not undo a recorded decision.
         # record_event logs the failure and returns, so this call cannot raise.
         await record_event(

@@ -18,6 +18,86 @@ from uuid import UUID, uuid4
 #: Holds strong references to inline Cloud Run background tasks until completion.
 _INLINE_RUN_TASKS: set[asyncio.Task[Any]] = set()
 
+
+def spawn_inline_run(
+    run_id: UUID,
+    settings: Settings,
+    *,
+    llm: LLMClientProtocol | None = None,
+) -> asyncio.Task[Any]:
+    """Launch ``run_id`` directly inside the control-plane process with a real tool executor.
+
+    Mirrors ``worker._drive_run`` so Cloud Run executes user turns, subagents,
+    and approval resumes with the full ``RunToolExecutor`` (including browser,
+    sandbox, memory, tasks, and MCP tools) without waking a separate worker.
+    """
+    logger = get_logger("src.modules.runs.inline")
+
+    async def _drive() -> None:
+        from src.dependencies import (
+            _get_sessionmaker,
+            build_runs_service,
+            build_tool_executor,
+        )
+        from src.modules.runs.state import AWAITING_RUN_STATUSES
+
+        factory = _get_sessionmaker(settings)
+        # Yield briefly so the outer HTTP request transaction commits cleanly
+        # before this fresh DB session loads the run and any decided approvals.
+        await asyncio.sleep(0.05)
+        for _ in range(20):
+            async with factory() as probe_session:
+                probe_svc = build_runs_service(
+                    session=probe_session,
+                    settings=settings,
+                    run_id=run_id,
+                    llm=llm,
+                )
+                row = await probe_svc.journal.get_run(run_id)
+                if row is not None:
+                    break
+            await asyncio.sleep(0.05)
+
+        async with factory() as bg_session:
+            executor = build_tool_executor(
+                bg_session,
+                settings,
+                run_id,
+                llm=llm,
+            )
+            svc = build_runs_service(
+                session=bg_session,
+                settings=settings,
+                run_id=run_id,
+                llm=llm,
+                tools=executor,
+            )
+            run_result = None
+            try:
+                run_result = await svc.process(run_id)
+                await bg_session.commit()
+            except Exception:  # noqa: BLE001
+                await bg_session.rollback()
+                logger.exception("Inline control-plane run failed", run_id=str(run_id))
+            finally:
+                keep_browser = (
+                    run_result is not None
+                    and run_result.status in AWAITING_RUN_STATUSES
+                )
+                try:
+                    await executor.close(close_browser=not keep_browser)
+                except Exception:  # noqa: BLE001
+                    logger.warning(
+                        "Failed closing inline tool executor",
+                        run_id=str(run_id),
+                        exc_info=True,
+                    )
+
+    task = asyncio.create_task(_drive())
+    _INLINE_RUN_TASKS.add(task)
+    task.add_done_callback(_INLINE_RUN_TASKS.discard)
+    return task
+
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config.exceptions import NotFoundError, ValidationError
@@ -885,10 +965,13 @@ class RunsService:
             ttl_seconds=resolved_ttl,
             default_ttl_seconds=default_sub_ttl,
         )
-        await self.journal.enqueue_job(
-            job_type="execute_run",
-            payload=stamped_payload,
-        )
+        if self.settings.RUN_DISPATCH_MODE == "inline":
+            self._spawn_inline_run(child.id)
+        else:
+            await self.journal.enqueue_job(
+                job_type="execute_run",
+                payload=stamped_payload,
+            )
         upsert_sub = getattr(self.journal, "upsert_subagent_run", None)
         if callable(upsert_sub):
             parent_session_id = await self._resolve_run_session_id(parent)
@@ -1804,33 +1887,7 @@ class RunsService:
 
     def _spawn_inline_run(self, run_id: UUID) -> None:
         """Launch ``run_id`` directly on the control plane without booting a separate worker."""
-        import asyncio
-
-        settings = self.settings
-        llm = self.llm
-        tools = self.tools
-
-        async def _drive() -> None:
-            from src.dependencies import _get_sessionmaker, build_runs_service
-
-            factory = _get_sessionmaker(settings)
-            async with factory() as bg_session:
-                svc = build_runs_service(
-                    session=bg_session,
-                    settings=settings,
-                    llm=llm,
-                    tools=tools,
-                )
-                try:
-                    await svc.process(run_id)
-                    await bg_session.commit()
-                except Exception:  # noqa: BLE001
-                    await bg_session.rollback()
-                    self.logger.exception("Inline control-plane run failed", run_id=str(run_id))
-
-        task = asyncio.create_task(_drive())
-        _INLINE_RUN_TASKS.add(task)
-        task.add_done_callback(_INLINE_RUN_TASKS.discard)
+        spawn_inline_run(run_id, self.settings, llm=self.llm)
 
     async def process(
         self,
@@ -2271,14 +2328,17 @@ class RunsService:
                 payload={"reason": "user_resumed"},
             )
         )
-        if self.jobs is not None:
+        await self.journal.checkpoint()
+        if self.settings.RUN_DISPATCH_MODE == "inline":
+            self._spawn_inline_run(run_id)
+        elif self.jobs is not None:
             await self.jobs.enqueue(
                 JobCreateDTO(
                     type="execute_run",
                     payload={"run_id": str(run_id), "kind": "run"},
                 )
             )
-        await self.journal.checkpoint()
+            await self.journal.checkpoint()
         return updated
 
     async def cancel_run(self, run_id: UUID) -> RunDTO:
