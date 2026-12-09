@@ -412,6 +412,7 @@ class RunLoop:
         # writes carries it, so the memory indexer sees the whole session.
         self._session_id: UUID | None = None
         self._last_noop_compact_len: int | None = None
+        self._local_step_seq: dict[UUID, int] = {}
 
     # -- public API -------------------------------------------------------
 
@@ -1516,22 +1517,46 @@ class RunLoop:
     async def _record_step(
         self, run_id: UUID, event_type: str, payload: dict[str, Any]
     ) -> None:
-        """Append one step event to the journal.
+        """Append one step event to the journal (or stream ephemeral deltas in memory).
 
-        The step number is left to the journal. ``append_step`` reads the
-        highest number of the run under its own row lock, so the loop does not
-        load every step row of the run only to count them.
+        In inline Cloud Run mode, ``message_delta`` chunks publish straight onto
+        :data:`RUN_EVENT_BUS` without paying a remote Postgres row-lock + INSERT +
+        COMMIT per 48-char fragment. Durable steps still advance past the local
+        sequence floor so client step ordering remains strictly monotonic.
         """
+        from src.config.settings import get_settings
+        from src.modules.runs.repository import RunStepDTO
         from src.modules.runs.stream import RUN_EVENT_BUS
 
+        if (
+            event_type == "message_delta"
+            and getattr(get_settings(), "RUN_DISPATCH_MODE", "worker") == "inline"
+            and RUN_EVENT_BUS.is_locally_active(run_id)
+        ):
+            seq = self._local_step_seq.get(run_id, 0) + 1
+            self._local_step_seq[run_id] = seq
+            RUN_EVENT_BUS.publish_step(
+                RunStepDTO(
+                    id=uuid4(),
+                    run_id=run_id,
+                    step_number=seq,
+                    event_type=event_type,
+                    payload=dict(payload),
+                    created_at=datetime.now(timezone.utc),
+                )
+            )
+            return
+
+        next_floor = self._local_step_seq.get(run_id, 0) + 1
         step = await self.journal.append_step(
             RunStepCreateDTO(
                 run_id=run_id,
-                step_number=0,
+                step_number=next_floor,
                 event_type=event_type,
                 payload=payload,
             )
         )
+        self._local_step_seq[run_id] = step.step_number
         # The step journal is a live feed and the SSE reader has its own session,
         # so each step must leave the transaction before subscribers wake.
         await self.journal.checkpoint()
