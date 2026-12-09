@@ -1,0 +1,14 @@
+# Keep Cloud Build context under 2 MB and never bundle local secrets or test caches
+.venv/
+venv/
+.env
+.env.*
+*.env
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+tests/
+dist/
+*.log

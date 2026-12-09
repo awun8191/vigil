@@ -71,7 +71,7 @@ import { mockApi } from './mock';
 
 /** Hosted Vigil API. Self-host and Docker override this with `VITE_API_BASE=/api/v1`. */
 export const LIVE_API_BASE =
-  'https://nasirdaud2015--vigil-vigil-api.us-east.modal.run/api/v1';
+  'https://vigil-api-320283489516.us-east1.run.app/api/v1';
 
 const configuredBase = (import.meta.env['VITE_API_BASE'] as string | undefined)?.trim();
 const BASE = (configuredBase || LIVE_API_BASE).replace(/\/$/, '');

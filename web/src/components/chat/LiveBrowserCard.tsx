@@ -177,7 +177,9 @@ export function buildBrowserPreviews(
     preview.url = text(content?.url) ?? preview.url;
     preview.title = text(content?.title) ?? preview.title;
     preview.driver = text(content?.driver) ?? preview.driver;
-    if (Array.isArray(content?.elements)) {
+    if (typeof content?.element_count === 'number') {
+      preview.elementCount = content.element_count;
+    } else if (Array.isArray(content?.elements)) {
       preview.elementCount = content.elements.length;
     }
     preview.liveViewUrl = text(content?.live_view_url) ?? preview.liveViewUrl;

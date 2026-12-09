@@ -43,6 +43,7 @@ MODULE_FACTORIES: list[tuple[str, str]] = [
     ("tasks", "build_tasks_router"),
     ("errata", "build_errata_router"),
     ("widgets", "build_widgets_router"),
+    ("ingress", "build_ingress_router"),
 ]
 
 

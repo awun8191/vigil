@@ -1,7 +1,8 @@
 """Artifacts router factory providing file metadata, registration, and downloads."""
+from pathlib import Path
 from typing import Literal
 from uuid import UUID
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from fastapi.responses import PlainTextResponse, StreamingResponse
 
 from src.config.exceptions import NotFoundError
@@ -22,6 +23,23 @@ from src.modules.artifacts.signing import (
 from src.modules.auth.repository import DeviceDTO
 
 
+MAX_WORKSPACE_UPLOAD_BYTES = 25 * 1024 * 1024
+
+
+def safe_join_workspace_path(root: Path, relative_path: str) -> Path:
+    """Resolve ``relative_path`` strictly inside ``root``, rejecting traversal or absolute escapes."""
+    raw = (relative_path or "").strip().replace("\\", "/")
+    if not raw or raw.startswith("/") or "\x00" in raw:
+        raise ValueError("Workspace upload path must be a clean relative path")
+    resolved_root = root.resolve()
+    candidate = (resolved_root / raw).resolve()
+    try:
+        candidate.relative_to(resolved_root)
+    except ValueError as exc:
+        raise ValueError("Workspace upload path escapes project workspace root") from exc
+    return candidate
+
+
 def build_artifacts_router(settings: Settings) -> APIRouter:
     """
     Build and configure artifacts APIRouter instance.
@@ -32,6 +50,44 @@ def build_artifacts_router(settings: Settings) -> APIRouter:
       - POST /api/v1/artifacts
     """
     router = APIRouter(prefix="/artifacts", tags=["Artifacts"])
+
+    @router.post(
+        "/workspace/upload",
+        status_code=status.HTTP_201_CREATED,
+        summary="Upload File Into Scoped Project Workspace",
+    )
+    async def upload_workspace_file(
+        file: UploadFile = File(...),
+        relative_path: str = Form(default=""),
+        device: DeviceDTO = Depends(get_current_device),
+    ) -> dict[str, object]:
+        """Write a user-uploaded file strictly under the user's scoped workspace root."""
+        target_name = (relative_path or file.filename or "upload.bin").strip()
+        workspace_root = Path(settings.WORKSPACE_BASE_PATH) / "users" / str(device.user_id)
+        try:
+            dest = safe_join_workspace_path(workspace_root, target_name)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(exc),
+            ) from exc
+
+        payload = await file.read()
+        if len(payload) > MAX_WORKSPACE_UPLOAD_BYTES:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail="Uploaded file exceeds 25 MB workspace limit",
+            )
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(payload)
+        from src.integrations.workspace_volume import commit_workspace_volume
+
+        await commit_workspace_volume()
+        return {
+            "status": "uploaded",
+            "path": str(dest.relative_to(workspace_root.resolve())),
+            "size_bytes": len(payload),
+        }
 
     @router.post(
         "",

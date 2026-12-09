@@ -7,12 +7,16 @@ state machine and the journal in :mod:`state`, and the barrier invariant in
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, AsyncIterator, Mapping, Sequence
 from uuid import UUID, uuid4
+
+#: Holds strong references to inline Cloud Run background tasks until completion.
+_INLINE_RUN_TASKS: set[asyncio.Task[Any]] = set()
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -1784,16 +1788,49 @@ class RunsService:
                     content=effective_prompt,
                 )
             )
-        await self.journal.enqueue_job(
-            job_type="execute_run",
-            payload={"run_id": str(run.id), "kind": "run"},
-        )
-        # A chat turn cannot wait for the schedule. Poking the worker keeps the
-        # wake cadence slow without adding latency to a reply.
-        from src.integrations.worker_wake import wake_worker_now
+        if self.settings.RUN_DISPATCH_MODE == "inline":
+            self._spawn_inline_run(run.id)
+        else:
+            await self.journal.enqueue_job(
+                job_type="execute_run",
+                payload={"run_id": str(run.id), "kind": "run"},
+            )
+            # A chat turn cannot wait for the schedule. Poking the worker keeps the
+            # wake cadence slow without adding latency to a reply.
+            from src.integrations.worker_wake import wake_worker_now
 
-        await wake_worker_now()
+            await wake_worker_now()
         return run
+
+    def _spawn_inline_run(self, run_id: UUID) -> None:
+        """Launch ``run_id`` directly on the control plane without booting a separate worker."""
+        import asyncio
+
+        settings = self.settings
+        llm = self.llm
+        tools = self.tools
+
+        async def _drive() -> None:
+            from src.dependencies import _get_sessionmaker, build_runs_service
+
+            factory = _get_sessionmaker(settings)
+            async with factory() as bg_session:
+                svc = build_runs_service(
+                    session=bg_session,
+                    settings=settings,
+                    llm=llm,
+                    tools=tools,
+                )
+                try:
+                    await svc.process(run_id)
+                    await bg_session.commit()
+                except Exception:  # noqa: BLE001
+                    await bg_session.rollback()
+                    self.logger.exception("Inline control-plane run failed", run_id=str(run_id))
+
+        task = asyncio.create_task(_drive())
+        _INLINE_RUN_TASKS.add(task)
+        task.add_done_callback(_INLINE_RUN_TASKS.discard)
 
     async def process(
         self,

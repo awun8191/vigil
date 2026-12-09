@@ -34,7 +34,13 @@ export function useToday() {
   return useQuery<TodayResponse>({
     queryKey: TODAY_KEY,
     queryFn: () => api.getToday(),
-    refetchInterval: 30_000,
+    refetchInterval: (query) => {
+      const items = query.state.data?.for_vigil?.items ?? [];
+      const hasRunning = items.some(
+        (it) => it.status === 'in_progress' || it.status === 'awaiting_approval',
+      );
+      return hasRunning ? 5_000 : false;
+    },
   });
 }
 

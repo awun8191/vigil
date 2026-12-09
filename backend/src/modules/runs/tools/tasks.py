@@ -271,6 +271,52 @@ async def manage_tasks(args: ManageTasksArgs, context: ToolContext) -> ToolResul
     return ToolResult.success(_as_content(tasks))
 
 
+PlanStepStatus = Literal["pending", "in_progress", "completed"]
+
+
+class PlanStep(BaseModel):
+    """One ordered step in an active run's live working checklist."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    step: str = Field(..., min_length=1, max_length=240, description="Short imperative step title.")
+    status: PlanStepStatus = Field(default="pending", description="Current step state.")
+
+
+class UpdatePlanArgs(BaseModel):
+    """Arguments for the ``update_plan`` live run checklist tool."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    steps: list[PlanStep] = Field(
+        ...,
+        min_length=1,
+        max_length=12,
+        description="Full ordered checklist of 1 to 12 steps for the current multi-step turn.",
+    )
+    summary: str | None = Field(
+        default=None,
+        max_length=280,
+        description="Optional 1-line summary of the current phase.",
+    )
+
+
+async def update_plan(args: UpdatePlanArgs, context: ToolContext) -> ToolResult:
+    """Validate and emit an updated live working plan for the active run."""
+    steps = [item.model_dump() for item in args.steps]
+    completed = sum(1 for item in args.steps if item.status == "completed")
+    in_progress = [item.step for item in args.steps if item.status == "in_progress"]
+    return ToolResult.success(
+        {
+            "steps": steps,
+            "summary": args.summary,
+            "completed_count": completed,
+            "total_count": len(steps),
+            "active_step": in_progress[0] if in_progress else None,
+        }
+    )
+
+
 TASK_TOOLS: tuple[Tool, ...] = (
     Tool.define(
         name="manage_tasks",
@@ -282,6 +328,16 @@ TASK_TOOLS: tuple[Tool, ...] = (
         args_model=ManageTasksArgs,
         handler=manage_tasks,
     ),
+    Tool.define(
+        name="update_plan",
+        description=(
+            "Create or update a live 1-to-12 step working checklist (pending/in_progress/completed) "
+            "for multi-step work inside the current run. Streams live progress to the user without pausing."
+        ),
+        level="local",
+        args_model=UpdatePlanArgs,
+        handler=update_plan,
+    ),
 )
 
 
@@ -289,7 +345,11 @@ __all__ = [
     "MAX_TASKS",
     "TASK_TOOLS",
     "ManageTasksArgs",
+    "PlanStep",
+    "PlanStepStatus",
     "TaskItem",
     "TaskStatus",
+    "UpdatePlanArgs",
     "manage_tasks",
+    "update_plan",
 ]

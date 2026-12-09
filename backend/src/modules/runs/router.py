@@ -158,9 +158,13 @@ def build_runs_router(settings: Settings) -> APIRouter:
         thread = await chat.get_session(session_id)
         if thread is None or thread.user_id != user.id:
             raise NotFoundError(f"Chat session {session_id} not found")
+        # Bound legacy subagent SSE lifetime so idle tabs cannot hold Cloud Run instances open.
         return StreamingResponse(
             stream_session_subagent_events(
-                service, session_id, last_event_id=last_event_id
+                service,
+                session_id,
+                last_event_id=last_event_id,
+                max_duration_seconds=60.0,
             ),
             media_type="text/event-stream",
             headers=SSE_HEADERS,

@@ -11,6 +11,8 @@ import pytest
 
 from src.modules.runs.stream import (
     STREAMED_EVENT_TYPES,
+    STREAMED_UI_TOOL_NAMES,
+    compact_sse_payload,
     format_sse_event,
     should_stream,
 )
@@ -90,3 +92,63 @@ def test_reasoning_thoughts_are_not_streamed() -> None:
 @pytest.mark.parametrize("event_type", ["", "unknown_type", "TOOL_CALL"])
 def test_unknown_types_are_not_streamed(event_type: str) -> None:
     assert should_stream(event_type) is False
+
+
+@pytest.mark.parametrize(
+    "tool_name",
+    [
+        "browser_navigate",
+        "browser_snapshot",
+        "browser_click",
+        "deliver_file",
+        "generate_document",
+        "create_widget",
+        "update_widget",
+        "update_plan",
+    ],
+)
+def test_visual_ui_tools_stream_live_without_page_refresh(tool_name: str) -> None:
+    """Visual UI tools stream tool_call and tool_result so LiveBrowserCard and deliverables render live."""
+    assert tool_name in STREAMED_UI_TOOL_NAMES
+    assert should_stream("tool_call", {"tool_name": tool_name, "arguments": {}}) is True
+    assert should_stream("tool_result", {"tool_name": tool_name, "result": {"ok": True}}) is True
+
+
+@pytest.mark.parametrize("tool_name", ["memory_search", "read", "bash", "web_fetch", ""])
+def test_internal_tools_stay_hidden_from_live_sse(tool_name: str) -> None:
+    assert should_stream("tool_call", {"tool_name": tool_name}) is False
+    assert should_stream("tool_result", {"tool_name": tool_name}) is False
+
+
+def test_browser_tool_result_compacts_bulky_dom_while_preserving_ui_fields() -> None:
+    payload = {
+        "tool_name": "browser_navigate",
+        "tool_call_id": "call-1",
+        "result": {
+            "ok": True,
+            "artifact_id": "art-123",
+            "content": {
+                "url": "https://example.com/dashboard",
+                "title": "Dashboard",
+                "driver": "cdp",
+                "live_view_url": "https://live.example.com/v",
+                "interactive_live_view_url": "https://live.example.com/i",
+                "path": "/deliverables/shot.png",
+                "elements": [{"ref": "@e1"}, {"ref": "@e2"}, {"ref": "@e3"}],
+                "page_text": "x" * 20_000,
+                "html": "<html>" + ("y" * 40_000) + "</html>",
+            },
+        },
+    }
+    compacted = compact_sse_payload("tool_result", payload)
+    content = compacted["result"]["content"]
+    assert content["url"] == "https://example.com/dashboard"
+    assert content["title"] == "Dashboard"
+    assert content["driver"] == "cdp"
+    assert content["element_count"] == 3
+    assert content["live_view_url"] == "https://live.example.com/v"
+    assert "elements" not in content
+    assert "page_text" not in content
+    assert "html" not in content
+    # Original DB payload must never be mutated in place.
+    assert "elements" in payload["result"]["content"]

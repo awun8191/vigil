@@ -141,3 +141,7 @@ Thumbs.db
 .kiro/
 .opencode/
 .pi/
+deploy/.env.cloudrun.yaml
+
+# Supabase CLI temp metadata
+supabase/.temp/

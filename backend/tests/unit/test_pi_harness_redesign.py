@@ -43,7 +43,7 @@ async def test_core_prompt_is_slim_and_embeds_six_principles(tmp_path: Path) -> 
     for principle in (
         "Verify before asserting",
         "Read primary sources, not just previews",
-        "Do the unblocked work first, then ask once",
+        "Be inquisitive and ask well",
         "Current conversation always overrides stored memory",
         "Talk like a capable peer, not a template",
         "Verify math and units with Python",

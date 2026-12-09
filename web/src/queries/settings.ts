@@ -40,7 +40,7 @@ export function useHealth() {
   return useQuery<HealthStatus>({
     queryKey: HEALTH_KEY,
     queryFn: () => api.health(),
-    refetchInterval: 30_000,
+    staleTime: 30_000,
     retry: 1,
   });
 }

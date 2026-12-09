@@ -69,21 +69,33 @@ class WorkersAIEmbeddingModel:
     @property
     def endpoint(self) -> str:
         """Workers AI run URL for the configured account and model."""
-        account = self.settings.EMBEDDING_WORKERS_AI_ACCOUNT_ID.strip()
+        account = (
+            self.settings.EMBEDDING_WORKERS_AI_ACCOUNT_ID
+            or self.settings.CLOUDFLARE_ACCOUNT_ID
+            or ""
+        ).strip()
         return f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/{self.model_id}"
 
     @property
     def api_token(self) -> str:
         """Cloudflare API token, or empty when not configured."""
-        return (self.settings.EMBEDDING_API_KEY or "").strip()
+        return (
+            self.settings.EMBEDDING_API_KEY
+            or self.settings.CLOUDFLARE_API_TOKEN
+            or ""
+        ).strip()
 
     def _require_config(self) -> tuple[str, str]:
-        account = self.settings.EMBEDDING_WORKERS_AI_ACCOUNT_ID.strip()
+        account = (
+            self.settings.EMBEDDING_WORKERS_AI_ACCOUNT_ID
+            or self.settings.CLOUDFLARE_ACCOUNT_ID
+            or ""
+        ).strip()
         token = self.api_token
         if not account or not token:
             raise EmbeddingError(
-                "Workers AI embedding needs EMBEDDING_WORKERS_AI_ACCOUNT_ID "
-                "and EMBEDDING_API_KEY"
+                "Workers AI embedding needs CLOUDFLARE_ACCOUNT_ID / EMBEDDING_WORKERS_AI_ACCOUNT_ID "
+                "and CLOUDFLARE_API_TOKEN / EMBEDDING_API_KEY"
             )
         return account, token
 
@@ -182,8 +194,9 @@ def get_workers_ai_embedder(settings: Settings) -> WorkersAIEmbeddingModel:
 
 def get_embedder(settings: Settings) -> EmbeddingModel:
     """Return the configured embedder. Local stays the offline fallback."""
-    from src.integrations.embedding.local import get_local_embedder
-
     if settings.EMBEDDING_PROVIDER == "workers_ai":
         return WorkersAIEmbeddingModel(settings)
+
+    from src.integrations.embedding.local import get_local_embedder
+
     return get_local_embedder(settings)

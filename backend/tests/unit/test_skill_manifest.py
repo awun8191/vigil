@@ -236,7 +236,8 @@ async def test_bundled_skills_have_valid_manifests_and_core_context_embeds_philo
     prompt = await build_core_system_prompt(skills=DEFAULT_BUNDLED_SKILLS, store=store)
     assert "Verify before asserting" in prompt
     assert "Read primary sources, not just previews" in prompt
-    assert "Do the unblocked work first, then ask once" in prompt
+    assert "Be inquisitive and ask well" in prompt
+    assert "Track multi-step work and follow-through with tasks" in prompt
     assert "Current conversation always overrides stored memory" in prompt
     assert "Talk like a capable peer, not a template" in prompt
     assert "Audit before replying" in prompt

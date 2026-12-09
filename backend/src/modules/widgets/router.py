@@ -77,8 +77,14 @@ def build_widgets_router(settings: Settings) -> APIRouter:
                 refresh_config=(
                     payload.refresh.model_dump() if payload.refresh is not None else None
                 ),
-                refresh_interval_minutes=payload.refresh_interval_minutes,
-                next_refresh_at=_next_refresh_at(payload.refresh_interval_minutes),
+                refresh_interval_minutes=(
+                    payload.refresh_interval_minutes if settings.WIDGET_REFRESH_ENABLED else None
+                ),
+                next_refresh_at=(
+                    _next_refresh_at(payload.refresh_interval_minutes)
+                    if settings.WIDGET_REFRESH_ENABLED
+                    else None
+                ),
             )
         )
         return _to_response(created)
@@ -113,8 +119,16 @@ def build_widgets_router(settings: Settings) -> APIRouter:
         id, version, payload, and timestamp.
         """
         cursor = parse_widget_cursor(last_event_id, fallback=since)
+        # Retired idle persistent streaming on Cloud Run: flush one catch-up pass
+        # and close unless background widget refresh is explicitly enabled.
+        max_duration = None if settings.WIDGET_REFRESH_ENABLED else 0.05
         return StreamingResponse(
-            stream_widget_events(service, user.id, cursor),
+            stream_widget_events(
+                service,
+                user.id,
+                cursor,
+                max_duration_seconds=max_duration,
+            ),
             media_type="text/event-stream",
             headers=SSE_HEADERS,
         )

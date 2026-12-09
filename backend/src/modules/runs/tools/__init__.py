@@ -30,7 +30,7 @@ ApprovalLevel = Literal["read", "local", "external"]
 APPROVAL_LEVELS: tuple[ApprovalLevel, ...] = ("read", "local", "external")
 
 #: The harness exposes built-in tools.
-TOOL_COUNT = 33
+TOOL_COUNT = 34
 
 
 class ToolResult(BaseModel):

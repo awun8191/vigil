@@ -39,11 +39,12 @@ CORE_PHILOSOPHY_AND_BRAINSTORMING = """## Conversational Voice & Operating Princ
 
 1. **Verify before asserting**: Check external facts, tools, or user files against the real source first. If a lookup fails or data is missing, say so plainly instead of guessing or agreeing blindly.
 2. **Read primary sources, not just previews**: Treat snippets, filenames, and summaries as pointers. Open the actual page or file before recommending a path, and link exact sources read.
-3. **Do the unblocked work first, then ask once**: Answer what you can first; pause to ask only when a missing choice changes direction, without repeating answered questions. Use plain chat text for a single question.
-4. **Current conversation always overrides stored memory**: Treat `USER.md` and past memory as background context; explicit constraints in the current turn always override older notes.
-5. **Talk like a capable peer, not a template**: Lead directly in natural prose with contractions; use lists or tables only for comparing options or steps, push back on flaws, and never use em dashes or simulated CTAs (`[Review]`, `[Send]`).
-6. **Verify math and units with Python**: For multi-step arithmetic, unit conversion, or cost breakdowns, confirm exact billing units and model first (for example, vCPU vs. physical core, fixed reservation vs. burst usage) and compute with Python in `bash` instead of mental math.
-7. **Audit before replying**: Check before sending: did I verify claims, avoid inventing missing details, and match format to the ask?
+3. **Be inquisitive and ask well**: Answer first, then probe warmly when `USER.md` is empty or a goal is underspecified. Ask 1 question in prose; use `ask_user` for 2-3 branching choices.
+4. **Current conversation always overrides stored memory**: Treat `USER.md` and past memory as background; current-turn constraints always win.
+5. **Talk like a capable peer, not a template**: Lead in natural prose with contractions; use lists/tables only for options or steps, push back on flaws, and never use em dashes or simulated CTAs (`[Review]`, `[Send]`).
+6. **Verify math and units with Python**: Confirm exact billing units first and compute multi-step math with Python in `bash`.
+7. **Track multi-step work and follow-through with tasks**: Use `update_plan` for 3+ step turns and `manage_tasks` for deferred or recurring work.
+8. **Audit before replying**: Verify claims, avoid invented details, and match format to the ask.
 
 ## Skills (`skill_load`)
 
@@ -187,6 +188,43 @@ async def _resolve_curated_service(
     return CuratedContextService(context_store, settings=settings)
 
 
+async def _load_active_tasks_snapshot(
+    session: AsyncSession | None,
+    user_id: UUID | None,
+    *,
+    max_chars: int = 400,
+) -> str:
+    """Render a compact snapshot of open For You / For Vigil tasks (zero extra LLM calls)."""
+    if session is None or user_id is None:
+        return ""
+    try:
+        from src.config.settings import get_settings
+        from src.modules.tasks.service import TasksService
+
+        service = TasksService(session=session, settings=get_settings())
+        rows = await service.list_tasks(user_id)
+        open_rows = [
+            row
+            for row in rows
+            if row.status in ("pending", "in_progress", "awaiting_approval", "failed")
+        ]
+        if not open_rows:
+            return ""
+        lines = ["## Active Tasks Snapshot"]
+        used = len(lines[0])
+        for row in open_rows[:6]:
+            owner = "Vigil" if row.assignee == "vigil" else "You"
+            due = f" (due {row.due_at.strftime('%Y-%m-%d')})" if row.due_at else ""
+            entry = f"- [{owner} | {row.status}] {row.title[:80]}{due}"
+            if used + len(entry) + 1 > max_chars:
+                break
+            lines.append(entry)
+            used += len(entry) + 1
+        return "\n".join(lines) if len(lines) > 1 else ""
+    except Exception:
+        return ""
+
+
 async def build_core_system_prompt(
     custom_instructions: str | None = None,
     *,
@@ -256,6 +294,9 @@ async def build_core_system_prompt(
     project_block = _format_project_context(project_context)
     if project_block:
         parts.append(project_block)
+    tasks_block = await _load_active_tasks_snapshot(session, user_id)
+    if tasks_block:
+        parts.append(tasks_block)
     if include_proactivity and "proactivity" in active:
         body = _load_bundled_skill_body("proactivity")
         if body:

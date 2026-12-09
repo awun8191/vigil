@@ -246,6 +246,26 @@ class Settings(BaseSettings):
     # the API cannot create sandbox containers, so every run it claims fails.
     # Set true only for single-process local development.
     EMBED_WORKER: bool = False
+    # Control-plane run dispatch strategy:
+    # - "worker": enqueue a Postgres job and wake the separate worker process/Modal function.
+    # - "inline": execute user runs directly inside the Cloud Run API process (0 worker cold-start)
+    #   while keeping Modal strictly for lazy /workspace sandboxes and vigil-browser.
+    RUN_DISPATCH_MODE: Literal["worker", "inline"] = "worker"
+
+    # --- Cloudflare Workers AI ---
+    CLOUDFLARE_ACCOUNT_ID: str = ""
+    CLOUDFLARE_API_TOKEN: str = ""
+
+    # --- Dedicated Modal Browser Build ---
+    MODAL_BROWSER_APP_NAME: str = "vigil-browser"
+
+    # --- Event-Driven Triage & GCP Pub/Sub (v2.2) ---
+    TRIAGE_ENGINE: Literal["thin", "jev"] = "thin"
+    PUBSUB_PROJECT_ID: str = ""
+    PUBSUB_ESCALATIONS_TOPIC: str = "vigil-escalations"
+    PUBSUB_WEBHOOK_AUDIENCE: str = ""
+    PUBSUB_SERVICE_ACCOUNT_EMAIL: str = ""
+    MAX_DAILY_AMBIENT_CARDS: int = Field(default=6, ge=1, le=50)
 
     # --- Scheduled Ambient Proactivity Worker ---
     AMBIENT_PROACTIVITY_ENABLED: bool = True

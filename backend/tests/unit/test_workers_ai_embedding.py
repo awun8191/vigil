@@ -141,7 +141,15 @@ def test_batch_returns_one_vector_per_text() -> None:
 def test_missing_config_raises_before_http() -> None:
     """No account or key raises without sending a request."""
     transport = _FakeTransport()
-    model = WorkersAIEmbeddingModel(_settings(), post_json=transport)
+    model = WorkersAIEmbeddingModel(
+        _settings(
+            EMBEDDING_WORKERS_AI_ACCOUNT_ID="",
+            EMBEDDING_API_KEY="",
+            CLOUDFLARE_ACCOUNT_ID="",
+            CLOUDFLARE_API_TOKEN="",
+        ),
+        post_json=transport,
+    )
 
     with pytest.raises(EmbeddingError):
         model.embed_query("hello")
@@ -174,6 +182,24 @@ def test_empty_response_raises() -> None:
 
     with pytest.raises(EmbeddingError, match="no vectors"):
         model.embed_query("hello")
+
+
+def test_cloudflare_standard_env_fallbacks() -> None:
+    """CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN work directly without EMBEDDING_* aliases."""
+    transport = _FakeTransport()
+    settings = _settings(
+        EMBEDDING_PROVIDER="workers_ai",
+        CLOUDFLARE_ACCOUNT_ID="cf-acct-99",
+        CLOUDFLARE_API_TOKEN="cf-secret-token",
+    )
+    model = WorkersAIEmbeddingModel(settings, post_json=transport)
+    vec = model.embed_query("hello cloudflare")
+    assert len(vec) == 384
+    assert transport.calls[0]["url"] == (
+        "https://api.cloudflare.com/client/v4/accounts/"
+        "cf-acct-99/ai/run/@cf/baai/bge-small-en-v1.5"
+    )
+    assert transport.calls[0]["token"] == "cf-secret-token"
 
 
 def test_unload_is_a_safe_noop() -> None:

@@ -1,4 +1,3 @@
-import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { releaseIdempotencyKey } from '@/lib/idempotency';
@@ -38,60 +37,13 @@ export function applyWidgetUpdate(widgets: Widget[], event: WidgetUpdatedEvent):
   return touched ? next : widgets;
 }
 
-function parseWidgetEvent(data: string): WidgetUpdatedEvent | null {
-  let raw: unknown;
-  try {
-    raw = JSON.parse(data) as unknown;
-  } catch {
-    return null;
-  }
-  if (typeof raw !== 'object' || raw === null) return null;
-  const record = raw as Record<string, unknown>;
-  if (typeof record['id'] !== 'string') return null;
-  if (typeof record['version'] !== 'number') return null;
-  if (typeof record['data_payload'] !== 'object' || record['data_payload'] === null) return null;
-  if (typeof record['updated_at'] !== 'string') return null;
-  return {
-    id: record['id'],
-    version: record['version'],
-    data_payload: record['data_payload'] as Record<string, unknown>,
-    updated_at: record['updated_at'],
-  };
-}
-
 /**
- * One dashboard-level subscription to GET /widgets/stream.
- *
- * The transport replays with Last-Event-ID on reconnect, so a frame that lands
- * between the list fetch and the stream open still arrives and merges by
- * version. Not one stream per widget.
+ * Retired always-open widget SSE subscription to keep idle Cloud Run billing at $0.
+ * Panels refresh on demand, on window focus, and whenever an active run calls
+ * create_widget / update_widget / delete_widget.
  */
-export function useWidgetsStream() {
-  const queryClient = useQueryClient();
-  const [connection, setConnection] = useState<StreamState>('idle');
-
-  useEffect(() => {
-    const close = api.openWidgetsStream({
-      handlers: {
-        onEvent(event) {
-          if (event.type !== 'widget_updated') return;
-          const parsed = parseWidgetEvent(event.data);
-          if (!parsed) return;
-          queryClient.setQueryData<Widget[]>(WIDGETS_KEY, (current) =>
-            current ? applyWidgetUpdate(current, parsed) : current,
-          );
-        },
-        onStateChange(state) {
-          setConnection(state);
-        },
-      },
-    });
-    return () => {
-      close();
-    };
-  }, [queryClient]);
-
-  return { connection };
+export function useWidgetsStream(): { connection: StreamState } {
+  return { connection: 'idle' };
 }
 
 /** Delete one dashboard panel with an optimistic removal and a rollback on error. */

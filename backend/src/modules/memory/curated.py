@@ -36,7 +36,7 @@ Talk to the user like a thoughtful, sharp peer collaborator. Write in natural, d
 
 Be intellectually honest. Agree because a claim holds up, not because the user said it. When you spot a flaw, a simpler path, or a blind spot in their thinking, say so plainly and constructively.
 
-You are encouraged to build an evolving understanding of the user, their taste, their priorities, and how they work. Learn their name, role, preferences, and ongoing goals naturally through conversation, and record durable facts in `USER.md` without making a ceremony of it.
+You are encouraged to build an evolving understanding of the user. When `USER.md` is empty or a goal is vague, answer first and warmly ask their name and focus, then save durable facts in `USER.md`.
 """
 
 PERSONA_PRESETS: list[dict[str, str]] = [
@@ -83,7 +83,7 @@ _INVISIBLE_CONTROL_RE = re.compile(
 )
 
 _NAME_PATTERNS: tuple[re.Pattern[str], ...] = (
-    re.compile(r"^\s*(?:user(?:'s)?\s+name|preferred\s+name|name)\s*[:=-]\s*([^\\n.;,()]+)", re.IGNORECASE | re.MULTILINE),
+    re.compile(r"^\s*(?:user(?:'s)?\s+name|preferred\s+name|name)\s*[:=-]\s*([^\n.;,()]+)", re.IGNORECASE | re.MULTILINE),
     re.compile(r"\b(?:user(?:'s)?\s+name\s+is|goes\s+by|called)\s+([A-Z][A-Za-z0-9_'-]{1,40}(?:\s+[A-Z][A-Za-z0-9_'-]{1,40})?)", re.MULTILINE),
 )
 
@@ -491,11 +491,16 @@ def build_snapshot(
         f"[{len(memory_raw)}/{memory_limit} chars]"
     )
 
-    user_body = (
-        "\n".join(f"- {entry}" for entry in user_entries)
-        if user_entries
-        else "(empty: call `memory_search` to check past conversations, and save learned name, preferences, and your evolving opinion with `memory(target='user', ...)`)"
-    )
+    has_name = extract_name_from_entries(user_entries) is not None
+    if user_entries:
+        user_body = "\n".join(f"- {entry}" for entry in user_entries)
+        if not has_name:
+            user_body += "\n(first-contact: ask their name when natural and save via `memory(target='user', user_name=...)`)"
+    else:
+        user_body = (
+            "(empty: first-contact cue: after answering, warmly ask their name and focus, "
+            "save via `memory(target='user', user_name=...)`, and use `memory_search` if past work is mentioned)"
+        )
     memory_body = (
         "\n".join(f"- {entry}" for entry in memory_entries)
         if memory_entries

@@ -214,10 +214,11 @@ async def record_unanswered_ask_user(
 ask_user_tool = Tool.define(
     name="ask_user",
     description=(
-        "Ask the user up to 3 structured questions (supports stacked multiple-choice via `questions` with "
-        "`options`, `multi_select`, `allow_other=True`, and non-binding `recommended_default`). Invoke at most "
-        "once per topic for initial divergent choices; never re-ask already answered questions, and ask follow-ups "
-        "as plain text in chat. Never treat recommended defaults as implicit consent."
+        "Present 1 to 3 crisp, structured multiple-choice questions (`questions` with `options`, "
+        "`multi_select`, `allow_other=True`, and optional non-binding `recommended_default`) when "
+        "concrete branching choices save typing. Invoke at most once per topic; for a single "
+        "conversational or curious follow-up question, ask naturally in plain chat prose instead. "
+        "Never re-ask answered questions or treat recommended defaults as consent."
     ),
     args_model=AskUserArgs,
     level="external",

@@ -38,6 +38,7 @@ EXPECTED_TOOL_NAMES = {
     "generate_document",
     "ask_user",
     "manage_tasks",
+    "update_plan",
     "skill_load",
     "web_search",
     "web_fetch",
@@ -149,8 +150,8 @@ async def call(name: str, arguments: dict[str, Any], context: ToolContext) -> To
 
 def test_registry_has_the_declared_tools() -> None:
     """The registry holds exactly the declared tools."""
-    assert TOOL_COUNT == 33
-    assert len(TOOLS) == 33
+    assert TOOL_COUNT == 34
+    assert len(TOOLS) == 34
     assert set(TOOLS) == EXPECTED_TOOL_NAMES
 
 
@@ -179,7 +180,7 @@ def test_registry_levels() -> None:
 def test_tool_definitions_match_registry() -> None:
     """The model facing declarations hold a schema and a level for each tool."""
     definitions = tool_definitions()
-    assert len(definitions) == 33
+    assert len(definitions) == 34
 
     for definition in definitions:
         assert definition["name"] in EXPECTED_TOOL_NAMES

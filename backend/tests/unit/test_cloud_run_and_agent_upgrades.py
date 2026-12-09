@@ -1,0 +1,284 @@
+"""Comprehensive unit and HTTP tests for Phases 1-5 (Cloud Run, SSE Bus, Agent Upgrades, Ingress)."""
+from __future__ import annotations
+
+import base64
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+from uuid import uuid4
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
+import pytest
+
+from src.config.exceptions import register_exception_handlers
+from src.config.settings import Settings
+from src.modules.ingress.router import build_ingress_router
+from src.modules.memory.curated import (
+    DEFAULT_SOUL_MD,
+    MEMORY_CHAR_LIMIT,
+    USER_CHAR_LIMIT,
+    build_snapshot,
+)
+from src.modules.runs.repository import RunStepDTO
+from src.modules.runs.stream import (
+    RunEventBus,
+    STREAMED_UI_TOOL_NAMES,
+    compact_sse_payload,
+    should_stream,
+)
+from src.modules.runs.tools import ToolContext
+from src.modules.runs.tools.tasks import PlanStep, UpdatePlanArgs, update_plan
+
+
+# ---------------------------------------------------------------------------
+# Phase 1: Live Visual SSE, Compact Payloads & In-Memory RunEventBus
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "tool_name",
+    ["browser_navigate", "browser_snapshot", "browser_click", "deliver_file", "update_plan", "create_widget"],
+)
+def test_should_stream_allows_visual_ui_tools(tool_name: str) -> None:
+    assert should_stream("tool_call", {"tool_name": tool_name}) is True
+    assert should_stream("tool_result", {"tool_name": tool_name}) is True
+
+
+@pytest.mark.parametrize("tool_name", ["bash", "read", "write", "memory_search", "web_fetch"])
+def test_should_stream_suppresses_internal_tools(tool_name: str) -> None:
+    assert should_stream("tool_call", {"tool_name": tool_name}) is False
+    assert should_stream("tool_result", {"tool_name": tool_name}) is False
+
+
+def test_compact_sse_payload_strips_bulky_browser_dom_and_preserves_ui_metadata() -> None:
+    payload = {
+        "tool_name": "browser_snapshot",
+        "result": {
+            "ok": True,
+            "content": {
+                "url": "https://example.com/dashboard",
+                "title": "Dashboard",
+                "live_view_url": "https://live.example.com/view",
+                "artifact_id": "art-123",
+                "elements": [{"id": i, "tag": "button"} for i in range(42)],
+                "html": "<html>" + ("x" * 50000) + "</html>",
+                "page_text": "very long page text" * 500,
+            },
+        },
+    }
+    compacted = compact_sse_payload("tool_result", payload)
+    content = compacted["result"]["content"]
+    assert content["url"] == "https://example.com/dashboard"
+    assert content["title"] == "Dashboard"
+    assert content["live_view_url"] == "https://live.example.com/view"
+    assert content["artifact_id"] == "art-123"
+    assert content["element_count"] == 42
+    assert "elements" not in content
+    assert "html" not in content
+    assert "page_text" not in content
+    # Original dict must not be mutated in place (Postgres audit copy stays intact)
+    assert len(payload["result"]["content"]["elements"]) == 42
+
+
+def test_run_event_bus_fanout_and_cleanup() -> None:
+    bus = RunEventBus()
+    run_id = uuid4()
+    assert bus.is_locally_active(run_id) is False
+    bus.mark_active(run_id)
+    assert bus.is_locally_active(run_id) is True
+
+    step = RunStepDTO(
+        id=uuid4(),
+        run_id=run_id,
+        step_number=1,
+        event_type="tool_call",
+        payload={"tool_name": "browser_navigate", "args": {"url": "https://example.com"}},
+        created_at=datetime.now(timezone.utc),
+    )
+
+    with bus.subscribe(run_id) as q1, bus.subscribe(run_id) as q2:
+        bus.publish_step(step)
+        assert q1.get_nowait() == step
+        assert q2.get_nowait() == step
+
+        bus.mark_inactive(run_id, terminal_status="completed")
+        assert bus.is_locally_active(run_id) is False
+        n1 = q1.get_nowait()
+        n2 = q2.get_nowait()
+        assert getattr(n1, "status", None) == "completed"
+        assert getattr(n2, "status", None) == "completed"
+
+    # Both queues exited context manager -> subscriber bucket cleaned up
+    assert run_id not in bus._subscribers
+
+
+# ---------------------------------------------------------------------------
+# Phase 2: Free-Tier Cloud Run & Modal Browser Guardrails
+# ---------------------------------------------------------------------------
+
+
+def test_cloud_run_and_modal_browser_deployment_guardrails() -> None:
+    repo_root = Path(__file__).resolve().parents[3]
+    cloud_run_sh = (repo_root / "deploy" / "cloud_run.sh").read_text()
+    assert "--min-instances=0" in cloud_run_sh
+    assert "--cpu-throttling" in cloud_run_sh
+    assert "--memory=512Mi" in cloud_run_sh
+    assert "keepCount" in cloud_run_sh
+
+    modal_browser = (repo_root / "deploy" / "modal_browser.py").read_text()
+    assert '"vigil-browser"' in modal_browser
+    assert "modal.App(name=BROWSER_APP_NAME)" in modal_browser
+    assert "scaledown_window=60" in modal_browser
+    assert "modal.forward" not in modal_browser
+
+    settings = Settings(
+        RUN_DISPATCH_MODE="inline",
+        EMBEDDING_PROVIDER="workers_ai",
+        WIDGET_REFRESH_ENABLED=False,
+        TRIAGE_ENGINE="thin",
+        MODAL_BROWSER_APP_NAME="vigil-browser",
+    )
+    assert settings.RUN_DISPATCH_MODE == "inline"
+    assert settings.WIDGET_REFRESH_ENABLED is False
+    assert settings.MODAL_BROWSER_APP_NAME == "vigil-browser"
+
+
+# ---------------------------------------------------------------------------
+# Phase 3: First-Contact Curiosity & Dual-Layer Task System (update_plan)
+# ---------------------------------------------------------------------------
+
+
+def test_build_snapshot_injects_first_contact_cue_only_when_user_name_missing() -> None:
+    empty_snap = build_snapshot([], [], USER_CHAR_LIMIT, MEMORY_CHAR_LIMIT)
+    assert "first-contact" in empty_snap.lower()
+    assert "—" not in empty_snap  # Core prompt policy forbids em dashes
+    assert "—" not in DEFAULT_SOUL_MD
+
+    nameless_snap = build_snapshot(["Prefers concise answers"], [], USER_CHAR_LIMIT, MEMORY_CHAR_LIMIT)
+    assert "first-contact" in nameless_snap.lower()
+
+    known_snap = build_snapshot(["Name: Nasir", "Role: Founder"], [], USER_CHAR_LIMIT, MEMORY_CHAR_LIMIT)
+    assert "first-contact" not in known_snap.lower()
+    assert "Nasir" in known_snap
+
+
+@pytest.mark.asyncio
+async def test_update_plan_tracks_progress_and_validates_bounds(tmp_path: Path) -> None:
+    ctx = ToolContext(
+        run_id=uuid4(),
+        user_id=uuid4(),
+        runner=None,  # type: ignore[arg-type]
+        container_id="local",
+        delivery_dir=tmp_path,
+    )
+    args = UpdatePlanArgs(
+        summary="Deploying Cloud Run API",
+        steps=[
+            PlanStep(step="Build Docker image", status="completed"),
+            PlanStep(step="Deploy to Cloud Run", status="in_progress"),
+            PlanStep(step="Verify health endpoint", status="pending"),
+        ],
+    )
+    result = await update_plan(args, ctx)
+    assert result.ok is True
+    assert result.content["completed_count"] == 1
+    assert result.content["total_count"] == 3
+    assert result.content["active_step"] == "Deploy to Cloud Run"
+    assert "update_plan" in STREAMED_UI_TOOL_NAMES
+
+    with pytest.raises(ValidationError):
+        UpdatePlanArgs(steps=[])
+
+    with pytest.raises(ValidationError):
+        UpdatePlanArgs(steps=[PlanStep(step=f"Step {i}") for i in range(13)])
+
+
+# ---------------------------------------------------------------------------
+# Phase 4: Verified Pub/Sub Ingress & Escalation HTTP Endpoints
+# ---------------------------------------------------------------------------
+
+
+def _make_pubsub_body(data: dict) -> dict:
+    encoded = base64.b64encode(json.dumps(data).encode("utf-8")).decode("ascii")
+    return {"message": {"data": encoded, "messageId": "msg-1"}, "subscription": "projects/p/subscriptions/s"}
+
+
+def test_ingress_webhooks_enforce_oidc_and_isolation(monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = Settings(
+        APP_ENV="production",
+        SECRET_KEY="unit-test-only-non-default-secret-key-0123456789",
+        TRIAGE_ENGINE="thin",
+        PUBSUB_PUSH_AUDIENCE="https://vigil-api.run.app",
+        PUBSUB_SERVICE_ACCOUNT_EMAIL="pubsub@vigil-cloud-api.iam.gserviceaccount.com",
+    )
+    app = FastAPI()
+    register_exception_handlers(app)
+    app.include_router(build_ingress_router(settings), prefix="/api/v1")
+    client = TestClient(app)
+
+    # 1. Missing Authorization header -> 401
+    res = client.post(
+        "/api/v1/webhooks/gmail",
+        json=_make_pubsub_body({"emailAddress": "nasir@example.com", "historyId": "9901"}),
+    )
+    assert res.status_code == 401
+
+    res_esc = client.post("/api/v1/webhooks/escalations", json=_make_pubsub_body({}))
+    assert res_esc.status_code == 401
+
+    res_renew = client.post("/api/v1/webhooks/maintenance/renew-watches")
+    assert res_renew.status_code == 401
+
+    # 2. Bypass OIDC verification via monkeypatch to test valid push handling
+    async def _allow_oidc(_auth, _settings):
+        return {"email": "pubsub@vigil-cloud-api.iam.gserviceaccount.com"}
+
+    monkeypatch.setattr("src.modules.ingress.router.verify_pubsub_oidc_token", _allow_oidc)
+
+    ok_gmail = client.post(
+        "/api/v1/webhooks/gmail",
+        headers={"Authorization": "Bearer valid-test-token"},
+        json=_make_pubsub_body({"emailAddress": "nasir@example.com", "historyId": "9901"}),
+    )
+    assert ok_gmail.status_code == 200
+    assert ok_gmail.json()["status"] == "accepted"
+    assert ok_gmail.json()["history_id"] == "9901"
+
+    bad_gmail = client.post(
+        "/api/v1/webhooks/gmail",
+        headers={"Authorization": "Bearer valid-test-token"},
+        json=_make_pubsub_body({"emailAddress": "nasir@example.com"}),
+    )
+    assert bad_gmail.status_code == 400
+
+    # 3. Escalation consumer enforces isolated origin, thread_id=None, and read-only toolset
+    envelope = {
+        "event_id": str(uuid4()),
+        "user_id": str(uuid4()),
+        "source": "gmail",
+        "external_id": "msg-abc",
+        "verdict": "escalate_subagent",
+        "relevance_score": 0.92,
+        "urgency": "high",
+    }
+    ok_esc = client.post(
+        "/api/v1/webhooks/escalations",
+        headers={"Authorization": "Bearer valid-test-token"},
+        json=_make_pubsub_body(envelope),
+    )
+    assert ok_esc.status_code == 200
+    body = ok_esc.json()
+    assert body["origin"] == "escalation_subagent"
+    assert body["thread_id"] is None
+    assert "gmail_send" not in body["allowed_tools"]
+    assert "bash" not in body["allowed_tools"]
+
+    # 4. Watch renewal returns 200 with 48h renewal window
+    ok_renew = client.post(
+        "/api/v1/webhooks/maintenance/renew-watches",
+        headers={"Authorization": "Bearer valid-test-token"},
+    )
+    assert ok_renew.status_code == 200
+    assert ok_renew.json()["window_hours"] == 48

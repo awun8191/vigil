@@ -429,17 +429,26 @@ class RunLoop:
             LoopLimitExceeded: The run did not stop inside ``max_iterations``.
             InvariantViolation: The history breaks the barrier.
         """
+        from src.modules.runs.stream import RUN_EVENT_BUS
+
         last: RunDTO | None = None
-        for _ in range(self.max_iterations):
-            iteration = await self.iterate(run_id)
-            last = iteration.run
-            if last.status in TERMINAL_RUN_STATUSES or last.status in AWAITING_RUN_STATUSES:
-                return last
-        if last is None:
-            raise RunNotFound(f"run {run_id} is absent from the journal")
-        raise LoopLimitExceeded(
-            f"run {run_id} is still {last.status!r} after {self.max_iterations} iterations"
-        )
+        RUN_EVENT_BUS.mark_active(run_id)
+        try:
+            for _ in range(self.max_iterations):
+                iteration = await self.iterate(run_id)
+                last = iteration.run
+                if last.status in TERMINAL_RUN_STATUSES or last.status in AWAITING_RUN_STATUSES:
+                    return last
+            if last is None:
+                raise RunNotFound(f"run {run_id} is absent from the journal")
+            raise LoopLimitExceeded(
+                f"run {run_id} is still {last.status!r} after {self.max_iterations} iterations"
+            )
+        finally:
+            RUN_EVENT_BUS.mark_inactive(
+                run_id,
+                terminal_status=last.status if last is not None else None,
+            )
 
     async def iterate(self, run_id: UUID) -> LoopIteration:
         """
@@ -1513,7 +1522,9 @@ class RunLoop:
         highest number of the run under its own row lock, so the loop does not
         load every step row of the run only to count them.
         """
-        await self.journal.append_step(
+        from src.modules.runs.stream import RUN_EVENT_BUS
+
+        step = await self.journal.append_step(
             RunStepCreateDTO(
                 run_id=run_id,
                 step_number=0,
@@ -1522,8 +1533,9 @@ class RunLoop:
             )
         )
         # The step journal is a live feed and the SSE reader has its own session,
-        # so each step must leave the transaction before the run ends.
+        # so each step must leave the transaction before subscribers wake.
         await self.journal.checkpoint()
+        RUN_EVENT_BUS.publish_step(step)
 
     @staticmethod
     def _iteration(
