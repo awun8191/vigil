@@ -1,9 +1,10 @@
 # VIGIL Cloud v2.2 Implementation Plan
 
-**Status:** Draft for owner review
-**Repo:** `~/projects/virgil-agent` at `main` `41d24a0`
-**Architecture source:** "Vigil Cloud Architecture & ERD Plan", master plan v2.2, edited 2026-12-06 18:15 UTC
-**Schema head:** `0023_agent_config_owner`
+**Status:** Implemented & Deployed (Phases 1–5 complete as of 2026-12-09; Cloud Run `vigil-api`, Supabase `vigil-prod` at `0027`, Modal `vigil-browser`, Cloudflare Workers AI, GCP Pub/Sub)
+**Repo:** `awun8191/vigil` (`main`)
+**Architecture source:** "Vigil Cloud Architecture & ERD Plan", master plan v2.2
+**Schema head:** `0027_connector_items_envelope`
+**Execution plan & checklist:** See [`tasks/plan.md`](../tasks/plan.md) and [`tasks/todo.md`](../tasks/todo.md).
 
 ---
 

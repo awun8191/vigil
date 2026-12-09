@@ -10,14 +10,14 @@ Vigil watches your inbox, tasks, and deadlines. It triages each event with a che
 sends you an action card, and runs the long jobs inside a Docker sandbox.
 Every action that leaves your machine waits for your approval.
 
-[Live](https://nasirdaud2015--vigil-vigil-api.us-east.modal.run/api/v1/health) · [Quickstart](#quickstart) · [Documentation](#documentation) · [Configuration](#configuration) · [Development](#development)
+[Live](https://vigil-api-320283489516.us-east1.run.app/api/v1/health) · [Quickstart](#quickstart) · [Documentation](#documentation) · [Configuration](#configuration) · [Development](#development)
 
 [![CI](https://github.com/awun8191/vigil/actions/workflows/ci.yml/badge.svg)](https://github.com/awun8191/vigil/actions/workflows/ci.yml)
 ![License](https://img.shields.io/badge/license-Apache--2.0-blue)
 ![Python](https://img.shields.io/badge/python-3.12%2B-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.115%2B-009688?logo=fastapi&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16%20%2B%20pgvector-4169E1?logo=postgresql&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-612-informational)
+![Tests](https://img.shields.io/badge/tests-1200%2B-informational)
 ![Status](https://img.shields.io/badge/status-alpha-orange)
 
 </div>
@@ -159,7 +159,7 @@ env -u PYTHONPATH uv sync --quiet
 env -u PYTHONPATH uv run pytest -q
 ```
 
-The suite has 612 tests. Tests that need PostgreSQL or Docker skip when the
+The backend unit suite has 1,200+ tests. Tests that need external services skip when the
 service is absent. Read the skip count before you read the pass count.
 
 ---
@@ -179,7 +179,13 @@ These keys matter most:
 | `JEV_API_KEY` | empty | Key for the cheap triage classifier. |
 | `FAST_LLM_MODEL` | `gpt-4o-mini` | Model for summaries and compaction. |
 | `REASONING_LLM_MODEL` | `muse-spark-1.3-contributor` | Model for the tool loop. |
-| `EMBEDDING_MODEL` | `bge-small-en-v1.5` | Local int8 ONNX embedder, 384 dimensions, CLS pooling. |
+| `EMBEDDING_PROVIDER` | `local` | `workers_ai` (Cloudflare `@cf/baai/bge-small-en-v1.5`, 384d) or `local` (int8 ONNX). |
+| `CLOUDFLARE_ACCOUNT_ID` | empty | Cloudflare account ID for Workers AI embeddings. |
+| `CLOUDFLARE_API_TOKEN` | empty | Cloudflare API token with Workers AI Read permission. |
+| `RUN_DISPATCH_MODE` | `worker` | `inline` (execute inside Cloud Run API) or `worker` (Postgres queue / Modal). |
+| `MODAL_BROWSER_APP_NAME` | `vigil-browser` | Dedicated Modal app for isolated headless Chromium browser actions. |
+| `TRIAGE_ENGINE` | `jev` | `thin` (single-call relevance gate + Pub/Sub) or `jev` (legacy two-stage). |
+| `WIDGET_REFRESH_ENABLED` | `false` | Enables/disables scheduled background A2UI widget polling. |
 | `MEMORY_RETRIEVAL_HALF_LIFE_DAYS` | `30.0` | Decay rate for memory scores. |
 | `SANDBOX_IMAGE` | `vigil-sandbox:latest` | Image for the sandbox runner. |
 | `WORKSPACE_BASE_PATH` | `/var/vigil/workspaces` | Host path for workspace snapshots. |
@@ -220,10 +226,11 @@ vigil/
 ├── assets/           Social preview images
 ├── backend/          FastAPI service, worker, migrations, tests
 │   └── connectors/   MCP connector servers (Gmail)
-├── deploy/           Docker Compose stack
+├── deploy/           Cloud Run, Modal (sandbox + vigil-browser), Pub/Sub, Docker Compose
 ├── docs/             Architecture, reviews, benchmarks, guides
+├── mobile/           Flutter mobile companion app
 ├── scripts/          Benchmark harness, helper scripts
-└── web/              React 19 + Vite client
+└── web/              React 19 + Vite client (Vercel)
 ```
 
 ---

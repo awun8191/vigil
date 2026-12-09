@@ -40,7 +40,13 @@ Provides modular domain endpoints, pgvector long-term memory, PostgreSQL-backed 
    ```bash
    env -u PYTHONPATH uv run python -m src.worker
    ```
-   > **Note**: The API process does not poll the job queue by default. For single-process development, set `EMBED_WORKER=true` in `.env` to run the worker inside the API lifespan, or run the root startup script (`../start.sh`).
+   > **Note**: In local development, the API process does not poll the job queue by default (`RUN_DISPATCH_MODE=worker`). For single-process execution, set `RUN_DISPATCH_MODE=inline` (used on Cloud Run) or `EMBED_WORKER=true` in `.env`, or run `../start.sh`.
+
+## Cloud Deployment
+
+- **Cloud Run Control Plane**: Deploy with `../deploy/cloud_run.sh` (scale-to-zero, `512Mi`, `1 vCPU`, `RUN_DISPATCH_MODE=inline`, `EMBEDDING_PROVIDER=workers_ai`).
+- **Modal Browser Sub-Agent**: Deploy the isolated Chromium worker with `uv run modal deploy ../deploy/modal_browser.py`.
+- **GCP Pub/Sub Ingress**: Provision free-tier topics (`vigil-ingress`, `vigil-escalations`, `vigil-dlq`) and OIDC push subscriptions with `../deploy/setup_pubsub.sh`.
 
 ---
 

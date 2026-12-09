@@ -36,6 +36,7 @@ Vigil acts as an autonomous personal chief of staff. It continuously monitors in
 2. **Stateless Process Deallocation**: When an execution pauses for human approval or an asynchronous background task, the worker process **releases all memory and terminates**. Run state is serialized entirely within PostgreSQL. Approvals hours or days later resume execution seamlessly, surviving server restarts and container evictions.
 3. **Single Datastore Simplicity**: By running relational state, the atomic worker queue (`FOR UPDATE SKIP LOCKED`), and vector memory (`pgvector`) within PostgreSQL 16+, Vigil eliminates the operational complexity of Redis, Celery, or external vector databases for self-hosters.
 4. **Decoupled Connectors via Model Context Protocol (MCP)**: External services (Gmail, Google Calendar, Slack, GitHub) are not hardcoded into core application logic. They are implemented as standalone MCP connectors that expose polling capabilities and tools governed by standard approval policies.
+5. **Cloud Deployment Topology (v2.2)**: In hosted production, Vigil runs its FastAPI control plane on **Google Cloud Run** (`vigil-api`, `RUN_DISPATCH_MODE=inline`, in-memory `RunEventBus` SSE without 0.2 s DB polling, scale-to-zero), **PostgreSQL + pgvector** on **Supabase**, 384-d embeddings on **Cloudflare Workers AI** (`@cf/baai/bge-small-en-v1.5`), isolated headless Chromium on **Modal** (`vigil-browser`), and verified Gmail/escalation webhooks on **GCP Pub/Sub** (`modules/ingress/`).
 
 ---
 
