@@ -425,3 +425,44 @@ async def test_modal_browser_driver_navigate_click_and_screenshot(
 
     await browser_mod.close_browser_session(tmp_path)
 
+
+@pytest.mark.asyncio
+async def test_inline_mode_streams_message_deltas_in_memory_without_db_writes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """In RUN_DISPATCH_MODE=inline, message_delta publishes onto RUN_EVENT_BUS with 0 DB writes."""
+    from src.modules.runs.loop import RunLoop
+    from src.modules.runs.state import InMemoryRunJournal
+    from src.modules.runs.stream import RUN_EVENT_BUS
+
+    journal = InMemoryRunJournal()
+    loop = RunLoop(journal=journal)
+    run_id = uuid4()
+
+    monkeypatch.setattr(
+        "src.config.settings.get_settings",
+        lambda: Settings(RUN_DISPATCH_MODE="inline"),
+    )
+
+    RUN_EVENT_BUS.mark_active(run_id)
+    try:
+        with RUN_EVENT_BUS.subscribe(run_id) as q:
+            await loop._record_step(run_id, "message_delta", {"delta": "Hello "})
+            await loop._record_step(run_id, "message_delta", {"delta": "world!"})
+            await loop._record_step(run_id, "thought", {"content": "Hello world!"})
+
+            s1 = q.get_nowait()
+            s2 = q.get_nowait()
+            s3 = q.get_nowait()
+            assert (s1.step_number, s1.event_type) == (1, "message_delta")
+            assert (s2.step_number, s2.event_type) == (2, "message_delta")
+            assert (s3.step_number, s3.event_type) == (3, "thought")
+    finally:
+        RUN_EVENT_BUS.mark_inactive(run_id)
+
+    persisted = await journal.list_steps(run_id)
+    assert len(persisted) == 1
+    assert persisted[0].event_type == "thought"
+    assert persisted[0].step_number == 3
+
+
