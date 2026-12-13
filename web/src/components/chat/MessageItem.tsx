@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { motion, useReducedMotion } from 'framer-motion';
 import {
@@ -54,10 +54,11 @@ const DEFAULT_ATTACHMENT_PROMPT = 'Please inspect the attached file(s) and help 
 function parseUserMessageContent(rawContent: string): {
   cleanText: string;
   parsedAttachments: RunAttachmentItem[];
+  hasAttachmentMarker: boolean;
 } {
   const markerIdx = rawContent.indexOf(ATTACHED_BLOCK_MARKER);
   if (markerIdx === -1) {
-    return { cleanText: rawContent, parsedAttachments: [] };
+    return { cleanText: rawContent, parsedAttachments: [], hasAttachmentMarker: false };
   }
   const head = rawContent.slice(0, markerIdx).trim();
   const cleanText = head === DEFAULT_ATTACHMENT_PROMPT ? '' : head;
@@ -76,7 +77,90 @@ function parseUserMessageContent(rawContent: string): {
       });
     }
   }
-  return { cleanText, parsedAttachments };
+  return { cleanText, parsedAttachments, hasAttachmentMarker: true };
+}
+
+type IntersectionCallback = () => void;
+
+const LAZY_ROOT_MARGIN = '300px';
+let sharedObserver: IntersectionObserver | null = null;
+let sharedObserverCtor: typeof IntersectionObserver | null = null;
+const observerCallbacks = new Map<Element, IntersectionCallback>();
+
+function getSharedIntersectionObserver(): IntersectionObserver | null {
+  if (typeof IntersectionObserver === 'undefined') return null;
+  if (sharedObserver && sharedObserverCtor === IntersectionObserver) {
+    return sharedObserver;
+  }
+  if (sharedObserver) {
+    sharedObserver.disconnect();
+  }
+  sharedObserverCtor = IntersectionObserver;
+  sharedObserver = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        const cb = observerCallbacks.get(entry.target);
+        if (cb) {
+          observerCallbacks.delete(entry.target);
+          sharedObserver?.unobserve(entry.target);
+          cb();
+        }
+      }
+      if (observerCallbacks.size === 0 && sharedObserver) {
+        sharedObserver.disconnect();
+        sharedObserver = null;
+        sharedObserverCtor = null;
+      }
+    },
+    { rootMargin: LAZY_ROOT_MARGIN },
+  );
+  return sharedObserver;
+}
+
+/**
+ * One-way visibility latch backed by a shared IntersectionObserver (300px rootMargin).
+ * Falls back to eager visibility when IntersectionObserver is unavailable (e.g. jsdom/SSR).
+ */
+function useLazyVisible(eager: boolean) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [visible, setVisible] = useState<boolean>(
+    () => eager || typeof IntersectionObserver === 'undefined',
+  );
+
+  useEffect(() => {
+    if (visible) return undefined;
+    if (eager || typeof IntersectionObserver === 'undefined') {
+      setVisible(true);
+      return undefined;
+    }
+    const el = ref.current;
+    if (!el) return undefined;
+
+    const observer = getSharedIntersectionObserver();
+    if (!observer) {
+      setVisible(true);
+      return undefined;
+    }
+
+    const onIntersect = () => {
+      setVisible(true);
+    };
+    observerCallbacks.set(el, onIntersect);
+    observer.observe(el);
+
+    return () => {
+      observerCallbacks.delete(el);
+      observer.unobserve(el);
+      if (observerCallbacks.size === 0 && sharedObserver === observer) {
+        observer.disconnect();
+        sharedObserver = null;
+        sharedObserverCtor = null;
+      }
+    };
+  }, [visible, eager]);
+
+  return [ref, visible] as const;
 }
 
 /** Inline 4-point Vigil spark SVG mark (zero emoji, crisp at 14px). */
@@ -141,25 +225,60 @@ export const MessageItem = memo(function MessageItem({
 
   const [copied, setCopied] = useState(false);
 
+  const {
+    cleanText: userDisplayText,
+    parsedAttachments,
+    hasAttachmentMarker,
+  } = useMemo(
+    () =>
+      mine
+        ? parseUserMessageContent(message.content)
+        : { cleanText: message.content, parsedAttachments: [], hasAttachmentMarker: false },
+    [mine, message.content],
+  );
+
+  const hasUserAttachments =
+    (message.attachments?.length ?? 0) > 0 || hasAttachmentMarker;
+  const needsRunData = Boolean(message.run_id) && (!mine || hasUserAttachments);
+  const [containerRef, isVisible] = useLazyVisible(isActiveRun || !needsRunData);
+  const shouldFetchRunData = isVisible || isActiveRun;
+
   const runStepsQuery = useRunSteps(
     !mine && message.run_id ? message.run_id : null,
     0,
-    isActiveRun,
+    { enabled: shouldFetchRunData, isActive: isActiveRun },
   );
   const runArtifactsQuery = useRunArtifacts(
     message.run_id ? message.run_id : null,
-    isActiveRun,
+    {
+      enabled: shouldFetchRunData && (!mine || hasUserAttachments),
+      isActive: isActiveRun,
+    },
   );
   const queryClient = useQueryClient();
 
   // While a run streams, new deliver_file/generate_document results land in
   // steps before the artifacts row is queryable. Refetch once per new step so
   // the step-only fallback (artifactId null) upgrades to the saved row without
-  // a manual refresh. Historical runs are already complete and skip this effect.
+  // a manual refresh. Historical runs are guarded by a per-run ref so each run
+  // invalidates at most once if an expected artifact row is absent.
+  const invalidatedRunsRef = useRef<Set<string>>(new Set());
+  const activeInvalidatedStepRef = useRef<{ runId: string; stepCount: number } | null>(null);
   const stepCount = runStepsQuery.data?.length ?? 0;
   useEffect(() => {
-    if (!isActiveRun || !message.run_id || stepCount === 0) return;
-    if (runArtifactsQuery.isFetching) return;
+    const runId = message.run_id;
+    if (mine || !runId || !shouldFetchRunData || stepCount === 0) return;
+    if (runArtifactsQuery.isFetching || !runArtifactsQuery.isFetched) return;
+    if (isActiveRun) {
+      if (
+        activeInvalidatedStepRef.current?.runId === runId &&
+        activeInvalidatedStepRef.current.stepCount === stepCount
+      ) {
+        return;
+      }
+    } else if (invalidatedRunsRef.current.has(runId)) {
+      return;
+    }
     const hasUnlinkedDeliverable = (runStepsQuery.data ?? []).some((step) => {
       if (step.event_type !== 'tool_result') return false;
       const toolName = String(step.payload?.tool_name ?? '');
@@ -188,9 +307,25 @@ export const MessageItem = memo(function MessageItem({
       return !(runArtifactsQuery.data ?? []).some((a) => a.path === path);
     });
     if (hasUnlinkedDeliverable) {
-      void queryClient.invalidateQueries({ queryKey: runArtifactsKey(message.run_id) });
+      if (isActiveRun) {
+        activeInvalidatedStepRef.current = { runId, stepCount };
+      } else {
+        invalidatedRunsRef.current.add(runId);
+      }
+      void queryClient.invalidateQueries({ queryKey: runArtifactsKey(runId) });
     }
-  }, [isActiveRun, message.run_id, stepCount, runArtifactsQuery.data, runArtifactsQuery.isFetching, queryClient]);
+  }, [
+    mine,
+    isActiveRun,
+    shouldFetchRunData,
+    message.run_id,
+    stepCount,
+    runStepsQuery.data,
+    runArtifactsQuery.data,
+    runArtifactsQuery.isFetching,
+    runArtifactsQuery.isFetched,
+    queryClient,
+  ]);
 
   const mappedSteps = (runStepsQuery.data ?? [])
     .filter((step) => step.event_type !== 'message_delta')
@@ -208,14 +343,6 @@ export const MessageItem = memo(function MessageItem({
   const browserPreviews = !mine && message.run_id
     ? buildBrowserPreviews(mappedSteps, runArtifactsQuery.data ?? [])
     : [];
-
-  const { cleanText: userDisplayText, parsedAttachments } = useMemo(
-    () =>
-      mine
-        ? parseUserMessageContent(message.content)
-        : { cleanText: message.content, parsedAttachments: [] },
-    [mine, message.content],
-  );
 
   const userAttachments: DeliverableItem[] = useMemo(() => {
     if (!mine) return [];
@@ -293,6 +420,7 @@ export const MessageItem = memo(function MessageItem({
 
   return (
     <motion.div
+      ref={containerRef}
       initial={reduced ? { opacity: 0 } : { opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
       transition={reduced ? { duration: 0.2 } : { ...enterSpring, delay }}

@@ -388,11 +388,22 @@ export function useSteerRun() {
   });
 }
 
-export function useRunSteps(runId: string | null, sinceStep = 0, isActive = false) {
+export interface RunQueryOptions {
+  enabled?: boolean;
+  isActive?: boolean;
+}
+
+export function useRunSteps(
+  runId: string | null,
+  sinceStep = 0,
+  options?: boolean | RunQueryOptions,
+) {
+  const isActive = typeof options === 'boolean' ? options : (options?.isActive ?? false);
+  const enabledOption = typeof options === 'boolean' ? true : (options?.enabled ?? true);
   return useQuery<RunStepEvent[]>({
     queryKey: [...runStepsKey(runId ?? 'none'), sinceStep],
     queryFn: () => api.getRunSteps(runId as string, sinceStep),
-    enabled: Boolean(runId),
+    enabled: Boolean(runId) && enabledOption,
     staleTime: isActive ? 0 : Infinity,
     refetchOnWindowFocus: isActive,
   });
@@ -407,11 +418,16 @@ export function useRunMessages(runId: string | null, active = false) {
   });
 }
 
-export function useRunArtifacts(runId: string | null, isActive = false) {
+export function useRunArtifacts(
+  runId: string | null,
+  options?: boolean | RunQueryOptions,
+) {
+  const isActive = typeof options === 'boolean' ? options : (options?.isActive ?? false);
+  const enabledOption = typeof options === 'boolean' ? true : (options?.enabled ?? true);
   return useQuery<Artifact[]>({
     queryKey: runArtifactsKey(runId ?? 'none'),
     queryFn: () => api.listRunArtifacts(runId as string),
-    enabled: Boolean(runId),
+    enabled: Boolean(runId) && enabledOption,
     staleTime: isActive ? 0 : Infinity,
     refetchOnWindowFocus: isActive,
   });
