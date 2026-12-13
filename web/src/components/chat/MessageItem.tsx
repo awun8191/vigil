@@ -31,6 +31,8 @@ interface Props {
    * cold bounces in sequence instead of landing as one slab.
    */
   staggerIndex?: number;
+  /** True only when this message belongs to the currently active streaming run. */
+  isActiveRun?: boolean;
 }
 
 const metaTime = (iso: string): string =>
@@ -130,6 +132,7 @@ export const MessageItem = memo(function MessageItem({
   message,
   divider,
   staggerIndex = 0,
+  isActiveRun = false,
 }: Props) {
   const mine = message.role === 'user';
   const time = metaTime(message.created_at);
@@ -138,17 +141,24 @@ export const MessageItem = memo(function MessageItem({
 
   const [copied, setCopied] = useState(false);
 
-  const runStepsQuery = useRunSteps(!mine && message.run_id ? message.run_id : null);
-  const runArtifactsQuery = useRunArtifacts(message.run_id ? message.run_id : null);
+  const runStepsQuery = useRunSteps(
+    !mine && message.run_id ? message.run_id : null,
+    0,
+    isActiveRun,
+  );
+  const runArtifactsQuery = useRunArtifacts(
+    message.run_id ? message.run_id : null,
+    isActiveRun,
+  );
   const queryClient = useQueryClient();
 
   // While a run streams, new deliver_file/generate_document results land in
   // steps before the artifacts row is queryable. Refetch once per new step so
   // the step-only fallback (artifactId null) upgrades to the saved row without
-  // a manual refresh. Old runs hit this at most once: their step count is stable.
+  // a manual refresh. Historical runs are already complete and skip this effect.
   const stepCount = runStepsQuery.data?.length ?? 0;
   useEffect(() => {
-    if (!message.run_id || stepCount === 0) return;
+    if (!isActiveRun || !message.run_id || stepCount === 0) return;
     if (runArtifactsQuery.isFetching) return;
     const hasUnlinkedDeliverable = (runStepsQuery.data ?? []).some((step) => {
       if (step.event_type !== 'tool_result') return false;
@@ -180,7 +190,7 @@ export const MessageItem = memo(function MessageItem({
     if (hasUnlinkedDeliverable) {
       void queryClient.invalidateQueries({ queryKey: runArtifactsKey(message.run_id) });
     }
-  }, [message.run_id, stepCount, runArtifactsQuery.data, runArtifactsQuery.isFetching, queryClient]);
+  }, [isActiveRun, message.run_id, stepCount, runArtifactsQuery.data, runArtifactsQuery.isFetching, queryClient]);
 
   const mappedSteps = (runStepsQuery.data ?? [])
     .filter((step) => step.event_type !== 'message_delta')
