@@ -1,8 +1,11 @@
 """Approvals router factory providing human-in-the-loop approval endpoints."""
 from uuid import UUID
+from typing import Any
+
 from fastapi import APIRouter, Depends, status
 
 from src.config.exceptions import NotFoundError
+from src.config.router import resolve_router
 from src.config.settings import Settings
 from src.dependencies import get_approvals_service, get_current_device
 from src.modules.approvals.data import (
@@ -14,7 +17,7 @@ from src.modules.approvals.repository import ApprovalsRepository
 from src.modules.auth.repository import DeviceDTO
 
 
-def build_approvals_router(settings: Settings) -> APIRouter:
+def build_approvals_router(settings: Settings, target: Any | None = None) -> APIRouter:
     """
     Build and configure approvals APIRouter instance.
     Endpoints:
@@ -22,7 +25,7 @@ def build_approvals_router(settings: Settings) -> APIRouter:
       - GET /api/v1/approvals/{id}
       - POST /api/v1/approvals/{id}/decision
     """
-    router = APIRouter(prefix="/approvals", tags=["Approvals"])
+    router = resolve_router(target, prefix="/approvals", tags=["Approvals"])
 
     @router.get(
         "",

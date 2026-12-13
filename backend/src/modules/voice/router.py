@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, File, UploadFile, status
 import httpx
 
 from src.config.exceptions import BadGatewayError, ServiceUnavailableError
+from src.config.router import resolve_router
 from src.config.settings import Settings
 from src.dependencies import get_current_user, get_key_vault_service
 from src.modules.auth.repository import UserDTO
@@ -31,9 +32,9 @@ async def _call_groq_whisper(
         return resp.status_code, resp.text
 
 
-def build_voice_router(settings: Settings) -> APIRouter:
+def build_voice_router(settings: Settings, target: Any | None = None) -> APIRouter:
     """Build and configure voice APIRouter instance."""
-    router = APIRouter(prefix="/voice", tags=["Voice"])
+    router = resolve_router(target, prefix="/voice", tags=["Voice"])
 
     @router.post(
         "/transcribe",

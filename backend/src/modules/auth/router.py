@@ -1,7 +1,10 @@
 """Auth router factory providing device pairing and identity endpoints."""
 from datetime import datetime, timezone
+from typing import Any
+
 from fastapi import APIRouter, Depends, Request, status
 
+from src.config.router import resolve_router
 from src.config.settings import Settings
 from src.dependencies import get_auth_service, get_current_device, get_current_user
 from src.modules.auth.data import (
@@ -32,7 +35,7 @@ def _session_response(tokens: SessionTokens) -> SessionResponse:
     )
 
 
-def build_auth_router(settings: Settings) -> APIRouter:
+def build_auth_router(settings: Settings, target: Any | None = None) -> APIRouter:
     """
     Build and configure auth APIRouter instance.
     Endpoints:
@@ -40,7 +43,7 @@ def build_auth_router(settings: Settings) -> APIRouter:
       - GET /api/v1/auth/me
       - POST /api/v1/auth/revoke
     """
-    router = APIRouter(prefix="/auth", tags=["Auth"])
+    router = resolve_router(target, prefix="/auth", tags=["Auth"])
 
     @router.post(
         "/pair",

@@ -1,11 +1,14 @@
 """Errata ledger router exposing capture, listing, 14-day clustering, and resolution."""
 from __future__ import annotations
 
+from typing import Any
+
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, status
 
 from src.config.exceptions import NotFoundError
+from src.config.router import resolve_router
 from src.config.settings import Settings
 from src.dependencies import get_current_user, get_errata_service
 from src.modules.auth.repository import UserDTO
@@ -18,9 +21,9 @@ from src.modules.errata.repository import ErrataCreateDTO
 from src.modules.errata.service import ErrataService
 
 
-def build_errata_router(settings: Settings) -> APIRouter:
+def build_errata_router(settings: Settings, target: Any | None = None) -> APIRouter:
     """Build and configure the /errata APIRouter instance."""
-    router = APIRouter(prefix="/errata", tags=["Errata"])
+    router = resolve_router(target, prefix="/errata", tags=["Errata"])
 
     @router.get(
         "",

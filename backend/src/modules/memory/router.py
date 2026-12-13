@@ -1,9 +1,12 @@
 """Memory router factory providing pgvector semantic memory search and chunk management."""
 from uuid import UUID
+from typing import Any
+
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config.exceptions import NotFoundError, ValidationError
+from src.config.router import resolve_router
 from src.config.settings import Settings
 from src.dependencies import get_current_user, get_db_session, get_memory_service
 from src.modules.auth.repository import UserDTO
@@ -40,7 +43,7 @@ def _to_items(results: list) -> list[MemorySearchResultItem]:
     ]
 
 
-def build_memory_router(settings: Settings) -> APIRouter:
+def build_memory_router(settings: Settings, target: Any | None = None) -> APIRouter:
     """
     Build and configure memory APIRouter instance.
     Endpoints:
@@ -50,7 +53,7 @@ def build_memory_router(settings: Settings) -> APIRouter:
       - PATCH /api/v1/memory/chunks/{id}/exclude
       - DELETE /api/v1/memory/chunks/{id}
     """
-    router = APIRouter(prefix="/memory", tags=["Memory"])
+    router = resolve_router(target, prefix="/memory", tags=["Memory"])
 
     @router.get(
         "/search",

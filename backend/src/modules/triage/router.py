@@ -1,8 +1,11 @@
 """Triage router factory providing proactive triage endpoints."""
 from uuid import UUID
+from typing import Any
+
 from fastapi import APIRouter, Depends, status
 
 from src.config.exceptions import NotFoundError
+from src.config.router import resolve_router
 from src.config.settings import Settings
 from src.dependencies import get_current_device, get_triage_service
 from src.modules.auth.repository import DeviceDTO
@@ -10,7 +13,7 @@ from src.modules.triage.data import TriageItemRequest, TriageResultResponse
 from src.modules.triage.repository import TriageRepository
 
 
-def build_triage_router(settings: Settings) -> APIRouter:
+def build_triage_router(settings: Settings, target: Any | None = None) -> APIRouter:
     """
     Build and configure triage APIRouter instance.
     Endpoints:
@@ -18,7 +21,7 @@ def build_triage_router(settings: Settings) -> APIRouter:
       - GET /api/v1/triage/items/{item_id}
       - GET /api/v1/triage/recent
     """
-    router = APIRouter(prefix="/triage", tags=["Triage"])
+    router = resolve_router(target, prefix="/triage", tags=["Triage"])
 
     @router.post(
         "/items/{item_id}",

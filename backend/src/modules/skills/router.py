@@ -5,10 +5,13 @@ An install requires a pinned commit SHA. Enable and disable change the
 """
 from uuid import UUID
 
+from typing import Any
+
 from fastapi import APIRouter, Depends, Query, status
 
 from src.config.exceptions import NotFoundError
 from src.config.logging import get_logger
+from src.config.router import resolve_router
 from src.config.settings import Settings
 from src.dependencies import get_current_device, get_skills_service
 from src.modules.auth.repository import DeviceDTO
@@ -18,7 +21,7 @@ from src.modules.skills.service import SkillsService
 logger = get_logger("vigil.skills")
 
 
-def build_skills_router(settings: Settings) -> APIRouter:
+def build_skills_router(settings: Settings, target: Any | None = None) -> APIRouter:
     """Build and configure the skills APIRouter.
 
     Endpoints:
@@ -28,7 +31,7 @@ def build_skills_router(settings: Settings) -> APIRouter:
       - POST /api/v1/skills/{skill_id}/enable
       - POST /api/v1/skills/{skill_id}/disable
     """
-    router = APIRouter(prefix="/skills", tags=["Skills"])
+    router = resolve_router(target, prefix="/skills", tags=["Skills"])
 
     @router.get(
         "",

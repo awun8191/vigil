@@ -2,6 +2,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Query, status
 
 from src.config.exceptions import NotFoundError, ValidationError
+from src.config.router import resolve_router
 from src.config.settings import Settings
 from src.dependencies import (
     get_current_user,
@@ -30,7 +31,7 @@ from src.modules.settings.validators import (
 )
 
 
-def build_settings_router(settings: Settings) -> APIRouter:
+def build_settings_router(settings: Settings, target: Any | None = None) -> APIRouter:
     """
     Build and configure settings APIRouter instance.
     Endpoints:
@@ -40,7 +41,7 @@ def build_settings_router(settings: Settings) -> APIRouter:
       - GET /api/v1/settings/spend
       - GET /api/v1/settings/audit-logs
     """
-    router = APIRouter(prefix="/settings", tags=["Settings"])
+    router = resolve_router(target, prefix="/settings", tags=["Settings"])
 
     @router.get(
         "",

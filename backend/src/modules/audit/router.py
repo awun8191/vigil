@@ -3,8 +3,11 @@
 There is no write route by design. A stored event cannot be created, changed,
 or removed through the API. The business services append the events.
 """
+from typing import Any
+
 from fastapi import APIRouter, Depends, Query, status
 
+from src.config.router import resolve_router
 from src.config.settings import Settings
 from src.dependencies import get_audit_service, get_current_user
 from src.modules.audit.data import AuditLogResponse, AuditPageResponse
@@ -13,7 +16,7 @@ from src.modules.audit.service import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE
 from src.modules.auth.repository import UserDTO
 
 
-def build_audit_router(settings: Settings) -> APIRouter:
+def build_audit_router(settings: Settings, target: Any | None = None) -> APIRouter:
     """
     Build and configure the audit APIRouter instance.
 
@@ -22,7 +25,7 @@ def build_audit_router(settings: Settings) -> APIRouter:
 
     The log is append only. No POST, PUT, PATCH, or DELETE route exists.
     """
-    router = APIRouter(prefix="/audit", tags=["Audit"])
+    router = resolve_router(target, prefix="/audit", tags=["Audit"])
 
     @router.get(
         "",

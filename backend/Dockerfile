@@ -32,4 +32,4 @@ RUN uv sync --frozen --no-dev
 EXPOSE 8080
 
 # Cloud Run injects $PORT (default 8080); run single async uvicorn worker with high concurrency.
-CMD ["sh", "-c", "uvicorn src.main:app --host 0.0.0.0 --port ${PORT:-8080} --proxy-headers --forwarded-allow-ips='*'"]
+CMD ["sh", "-c", "uvicorn --factory src.main:create_app --host 0.0.0.0 --port ${PORT:-8080} --proxy-headers --forwarded-allow-ips='*'"]

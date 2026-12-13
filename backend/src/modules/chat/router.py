@@ -5,8 +5,11 @@ run (``POST /runs`` with the thread as ``session_id``) and the RunLoop persists
 the reply into the same ``messages`` table this module reads.
 """
 from uuid import UUID
+from typing import Any
+
 from fastapi import APIRouter, Depends, Query, status
 
+from src.config.router import resolve_router
 from src.config.settings import Settings
 from src.dependencies import get_chat_service, get_current_user
 from src.modules.auth.repository import UserDTO
@@ -19,7 +22,7 @@ from src.modules.chat.data import (
 from src.modules.chat.repository import ChatRepository
 
 
-def build_chat_router(settings: Settings) -> APIRouter:
+def build_chat_router(settings: Settings, target: Any | None = None) -> APIRouter:
     """
     Build and configure chat APIRouter instance.
     Endpoints:
@@ -28,7 +31,7 @@ def build_chat_router(settings: Settings) -> APIRouter:
       - GET /api/v1/chat/sessions/{id}/messages
       - POST /api/v1/chat/sessions/{id}/messages
     """
-    router = APIRouter(prefix="/chat", tags=["Chat"])
+    router = resolve_router(target, prefix="/chat", tags=["Chat"])
 
     @router.get(
         "/primary",

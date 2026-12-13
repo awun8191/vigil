@@ -6,6 +6,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Response, status
 
+from src.config.router import resolve_router
 from src.config.settings import Settings
 from src.dependencies import get_current_user, get_tasks_service
 from src.modules.auth.repository import UserDTO
@@ -23,9 +24,9 @@ from src.modules.tasks.repository import TaskCreateDTO, TaskUpdateDTO
 from src.modules.tasks.service import TasksService
 
 
-def build_tasks_router(settings: Settings) -> APIRouter:
+def build_tasks_router(settings: Settings, target: Any | None = None) -> APIRouter:
     """Build and configure tasks APIRouter instance."""
-    router = APIRouter(prefix="/tasks", tags=["Tasks"])
+    router = resolve_router(target, prefix="/tasks", tags=["Tasks"])
 
     @router.get(
         "/today",

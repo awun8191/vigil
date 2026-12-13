@@ -2,14 +2,14 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
-from typing import AsyncGenerator
+from typing import Any, AsyncGenerator
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from src.config.exceptions import register_exception_handlers
 from src.config.logging import configure_logging, get_logger
-from src.config.router import create_api_router
+from src.config.router import mount_api_routes
 from src.config.settings import Settings, get_settings, is_unsafe_secret_key
 from src.middlewares.idempotency import IdempotencyMiddleware
 from src.middlewares.request_id import RequestIdMiddleware
@@ -163,11 +163,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # 4. Attach uniform exception handlers
     register_exception_handlers(app)
 
-    # 5. Mount root API router aggregating all 15 domain modules
-    app.include_router(create_api_router(settings))
+    # 5. Mount all 22 domain modules directly onto app in a single pass
+    mount_api_routes(app, settings)
 
     return app
 
 
-# Default application instance for ASGI servers (e.g. uvicorn src.main:app)
-app = create_app()
+_DEFAULT_APP: FastAPI | None = None
+
+
+def __getattr__(name: str) -> Any:
+    """Lazily build and cache the default ASGI app for legacy ``src.main:app`` callers."""
+    global _DEFAULT_APP
+    if name == "app":
+        if _DEFAULT_APP is None:
+            _DEFAULT_APP = create_app()
+        return _DEFAULT_APP
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

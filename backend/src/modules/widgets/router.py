@@ -2,11 +2,14 @@
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
+from typing import Any
+
 from fastapi import APIRouter, Depends, Header, Query, status
 from fastapi.responses import StreamingResponse
 from pydantic import ValidationError as PydanticValidationError
 
 from src.config.exceptions import NotFoundError, ValidationError
+from src.config.router import resolve_router
 from src.config.settings import Settings
 from src.dependencies import get_current_user, get_widgets_service
 from src.modules.auth.repository import UserDTO
@@ -38,7 +41,7 @@ def _to_response(widget: object) -> WidgetResponse:
     return WidgetResponse.model_validate(widget)
 
 
-def build_widgets_router(settings: Settings) -> APIRouter:
+def build_widgets_router(settings: Settings, target: Any | None = None) -> APIRouter:
     """Build and configure the widgets APIRouter instance.
 
     Endpoints:
@@ -51,7 +54,7 @@ def build_widgets_router(settings: Settings) -> APIRouter:
     ``GET /stream`` is registered before ``PATCH /{id}`` so the stream path
     never reaches the UUID path parser.
     """
-    router = APIRouter(prefix="/widgets", tags=["Widgets"])
+    router = resolve_router(target, prefix="/widgets", tags=["Widgets"])
 
     @router.post(
         "",

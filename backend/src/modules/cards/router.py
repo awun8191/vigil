@@ -1,8 +1,11 @@
 """Cards router factory providing Action Card feed management endpoints."""
 from uuid import UUID
+from typing import Any
+
 from fastapi import APIRouter, Depends, Query, status
 
 from src.config.exceptions import NotFoundError
+from src.config.router import resolve_router
 from src.config.settings import Settings
 from src.dependencies import get_cards_service, get_current_user
 from src.modules.auth.repository import UserDTO
@@ -21,7 +24,7 @@ from src.modules.cards.repository import (
 )
 
 
-def build_cards_router(settings: Settings) -> APIRouter:
+def build_cards_router(settings: Settings, target: Any | None = None) -> APIRouter:
     """
     Build and configure cards APIRouter instance.
     Endpoints:
@@ -32,7 +35,7 @@ def build_cards_router(settings: Settings) -> APIRouter:
       - POST /api/v1/cards/{id}/feedback
       - POST /api/v1/cards/{id}/dismiss
     """
-    router = APIRouter(prefix="/cards", tags=["Cards"])
+    router = resolve_router(target, prefix="/cards", tags=["Cards"])
 
     @router.get(
         "",
