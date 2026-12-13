@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Check, LayoutGrid, MessageSquarePlus, Plus, X, Zap } from 'lucide-react';
+import { Check, ChevronRight, LayoutGrid, MessageSquarePlus, Plus, X, Zap } from 'lucide-react';
 
 import { WidgetView } from '@/components/widgets/registry';
 import { compareCards, relativeTime } from '@/lib/format';
@@ -60,15 +60,15 @@ function PanelHeader({
   dot?: boolean;
 }) {
   return (
-    <div className="flex items-center justify-between gap-2">
+    <span className="flex items-center justify-between gap-2">
       <span className="truncate text-[13.5px] font-semibold tracking-[-0.01em] text-[var(--text)]">
         {title}
       </span>
-      <div className="flex shrink-0 items-center gap-2">
+      <span className="flex shrink-0 items-center gap-2">
         {trailing}
         {dot ? <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--text)]" /> : null}
-      </div>
-    </div>
+      </span>
+    </span>
   );
 }
 
@@ -222,15 +222,16 @@ export const HarkLeftRail = memo(function HarkLeftRail({ mode }: Props) {
       </div>
 
       {panels.includes('today') ? (
-        <section
+        <button
+          type="button"
           onClick={() => navigate('/agent')}
-          className="hark-card cursor-pointer rounded-[26px] p-4 transition-transform hover:scale-[1.005]"
+          className="hark-card w-full cursor-pointer rounded-[26px] p-4 text-left transition-transform hover:scale-[1.005]"
         >
           <PanelHeader
             title={now.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}
             dot
           />
-          <div className="mt-2.5 flex items-baseline justify-between rounded-[16px] bg-[var(--panel-inset-strong)] px-3.5 py-3">
+          <span className="mt-2.5 flex items-baseline justify-between rounded-[16px] bg-[var(--panel-inset-strong)] px-3.5 py-3">
             <span className="text-[22px] font-semibold leading-none tracking-[-0.03em] tabular text-[var(--text)]">
               {now.toLocaleTimeString(undefined, {
                 hour: 'numeric',
@@ -241,23 +242,32 @@ export const HarkLeftRail = memo(function HarkLeftRail({ mode }: Props) {
             <span className="text-[12px] font-medium text-[var(--text-muted)]">
               {waitingCount > 0 ? `${waitingCount} waiting` : `${accountCount} synced`}
             </span>
-          </div>
-        </section>
+          </span>
+        </button>
       ) : null}
 
       {panels.includes('usage') ? (
-        <section
+        <button
+          type="button"
           onClick={() => navigate('/agent/settings/usage')}
-          className="hark-card cursor-pointer rounded-[26px] p-4 transition-transform hover:scale-[1.005]"
+          className="hark-card group w-full cursor-pointer rounded-[26px] p-4 text-left transition-transform hover:scale-[1.005]"
         >
-          <div className="text-[12.5px] font-semibold text-[var(--text)]">Run limits</div>
+          <span className="flex items-center justify-between gap-2">
+            <span className="text-[12.5px] font-semibold text-[var(--text)]">Run limits</span>
+            <ChevronRight
+              size={14}
+              strokeWidth={1.75}
+              aria-hidden="true"
+              className="shrink-0 text-[var(--text-muted)] transition-colors group-hover:text-[var(--text)]"
+            />
+          </span>
           {limits.data ? (
-            <div className="mt-2 flex items-center justify-between text-[11px] font-medium text-[var(--text-muted)]">
+            <span className="mt-2 flex items-center justify-between text-[11px] font-medium text-[var(--text-muted)]">
               <span>{limits.data.max_steps_per_run} steps / run</span>
               <span>{limits.data.docker_memory_limit}</span>
-            </div>
+            </span>
           ) : null}
-        </section>
+        </button>
       ) : null}
 
       {panels.includes('agenda') && agendaCards.length > 0 ? (

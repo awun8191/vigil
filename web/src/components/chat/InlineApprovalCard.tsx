@@ -3,6 +3,7 @@ import { Check, Loader2, X } from 'lucide-react';
 import { useApproval, useDecideApproval } from '@/queries/approvals';
 import { AskUserQuestionCard } from './AskUserQuestionCard';
 import { HarkEmailCard } from '@/components/hark/HarkEmailCard';
+import { ScrollableRegion } from '@/components/ui/ScrollableRegion';
 import type { Approval } from '@/types';
 
 interface Props {
@@ -101,9 +102,13 @@ export function InlineApprovalCard({ approvalId, initialData, initialApproval }:
           {toolName}
         </div>
         {Object.keys(args).length > 0 ? (
-          <pre className="scroll-soft mt-1.5 max-h-44 overflow-auto text-[12px] leading-relaxed text-[var(--text-secondary)]">
+          <ScrollableRegion
+            as="pre"
+            label={`${toolName} arguments`}
+            className="scroll-soft mt-1.5 max-h-44 overflow-auto rounded-[8px] text-[12px] leading-relaxed text-[var(--text-secondary)]"
+          >
             {JSON.stringify(args, null, 2)}
-          </pre>
+          </ScrollableRegion>
         ) : (
           <div className="mt-1.5 text-[12px] text-[var(--text-muted)]">
             No arguments passed

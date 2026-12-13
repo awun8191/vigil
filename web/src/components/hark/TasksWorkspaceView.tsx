@@ -312,12 +312,15 @@ function MobileSwipeTaskRow({
   };
 
   const done = task.status === 'completed';
+  const swipeRevealed = offsetX > 12;
 
   return (
     <div className="relative overflow-hidden">
       {canDelegate ? (
         <button
           type="button"
+          tabIndex={swipeRevealed ? 0 : -1}
+          aria-hidden={!swipeRevealed}
           onClick={() => {
             setOffsetX(0);
             onDelegate();
@@ -326,7 +329,7 @@ function MobileSwipeTaskRow({
           style={{
             width: Math.max(SWIPE_SNAP, offsetX),
             opacity: offsetX > 4 ? 1 : 0,
-            pointerEvents: offsetX > 12 ? 'auto' : 'none',
+            pointerEvents: swipeRevealed ? 'auto' : 'none',
           }}
           className="absolute inset-y-0 left-0 flex flex-col items-center justify-center gap-1 rounded-[16px] bg-[var(--btn-primary-bg)] text-[var(--btn-primary-ink)] transition-opacity"
         >
@@ -340,34 +343,48 @@ function MobileSwipeTaskRow({
         onTouchMove={handleTouchMove}
         onTouchEnd={finishSwipe}
         onTouchCancel={finishSwipe}
-        onClick={() => {
-          if (offsetX > 0) {
-            setOffsetX(0);
-            return;
-          }
-          onPress();
-        }}
         style={{
           transform: `translate3d(${offsetX}px, 0, 0)`,
           transition: dragging ? 'none' : 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1)',
         }}
-        className="relative flex cursor-pointer items-center gap-3.5 bg-[var(--bg)] py-3.5 pl-1 pr-2 touch-pan-y select-none"
+        className="relative flex items-center gap-3.5 bg-[var(--bg)] py-3.5 pl-1 pr-2 touch-pan-y select-none"
       >
         <TaskStatusGlyph
           task={task}
           delegating={delegating}
           onToggle={task.assignee === 'user' ? onToggleUser : undefined}
         />
-        <div className="min-w-0 flex-1">
-          <p
-            className={`truncate text-[15px] font-medium tracking-[-0.01em] ${
+        <button
+          type="button"
+          onClick={() => {
+            if (offsetX > 0) {
+              setOffsetX(0);
+              return;
+            }
+            onPress();
+          }}
+          className="min-w-0 flex-1 cursor-pointer rounded-[10px] text-left"
+        >
+          <span
+            className={`block truncate text-[15px] font-medium tracking-[-0.01em] ${
               done ? 'text-[var(--text-muted)] line-through' : 'text-[var(--text)]'
             }`}
           >
             {task.title}
-          </p>
+          </span>
           <TaskSubtext task={task} delegating={delegating} />
-        </div>
+        </button>
+        {canDelegate ? (
+          <button
+            type="button"
+            onClick={onDelegate}
+            aria-label={`Delegate ${task.title} to Agent`}
+            className="sr-only focus-visible:not-sr-only focus-visible:inline-flex focus-visible:h-8 focus-visible:shrink-0 focus-visible:items-center focus-visible:gap-1 focus-visible:rounded-full focus-visible:bg-[var(--btn-primary-bg)] focus-visible:px-3 focus-visible:text-[11.5px] focus-visible:font-semibold focus-visible:text-[var(--btn-primary-ink)]"
+          >
+            <AgentTargetIcon size={13} />
+            <span>Delegate</span>
+          </button>
+        ) : null}
       </div>
     </div>
   );

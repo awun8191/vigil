@@ -9,6 +9,7 @@ import {
   MousePointerClick,
 } from 'lucide-react';
 import { DocumentModal } from '@/components/ui/DocumentModal';
+import { ScrollableRegion } from '@/components/ui/ScrollableRegion';
 import { api } from '@/lib/api';
 import type { Artifact, RunStepEvent } from '@/types';
 
@@ -477,13 +478,16 @@ export function LiveBrowserCard({
               className="h-full w-full border-0 bg-white"
             />
           ) : screenshotUrl ? (
-            <div className="flex h-full items-center justify-center overflow-auto p-4">
+            <ScrollableRegion
+              label={preview.title ? `Browser screenshot: ${preview.title}` : 'Browser screenshot'}
+              className="scroll-soft flex h-full items-center justify-center overflow-auto p-4"
+            >
               <img
                 src={screenshotUrl}
                 alt={preview.title ? `Browser preview: ${preview.title}` : 'Browser preview'}
                 className="h-auto max-w-full rounded-[14px] object-contain"
               />
-            </div>
+            </ScrollableRegion>
           ) : (
             <div className="flex h-full flex-col items-center justify-center gap-2 px-8 text-center">
               <Globe size={20} strokeWidth={1.7} className="text-[var(--text-muted)]" />

@@ -2,6 +2,7 @@ import { memo, useRef, useState } from 'react';
 import { Bot, ChevronDown, ChevronUp, Download, Eye, FileText, Send, Square, X } from 'lucide-react';
 import { MarkdownContent } from '@/components/chat/MarkdownContent';
 import { DocumentModal } from '@/components/ui/DocumentModal';
+import { ScrollableRegion } from '@/components/ui/ScrollableRegion';
 import { api } from '@/lib/api';
 import { useCancelRun, useRunArtifacts, useSessionSubagents, useSteerRun, useViewSubagent } from '@/queries/runs';
 import type { SteeringPriority, SubagentDocumentRef, SubagentRun } from '@/types';
@@ -527,9 +528,12 @@ export const SubagentTray = memo(function SubagentTray({
                 <div className="text-[11.5px] font-semibold uppercase tracking-[0.06em] text-[var(--text-muted)]">
                   Compressed Provenance Summary (Used for Follow-up Context)
                 </div>
-                <div className="mt-2 max-h-[28vh] overflow-y-auto text-[12.5px]">
+                <ScrollableRegion
+                  label="Compressed provenance summary"
+                  className="scroll-soft mt-2 max-h-[28vh] overflow-y-auto rounded-[10px] text-[12.5px]"
+                >
                   <MarkdownContent content={viewedRun.compressed_summary} />
-                </div>
+                </ScrollableRegion>
               </div>
             ) : null}
 
@@ -542,9 +546,12 @@ export const SubagentTray = memo(function SubagentTray({
                   {viewedRun.error}
                 </p>
               ) : null}
-              <div className="mt-2 max-h-[45vh] overflow-y-auto text-[13px]">
+              <ScrollableRegion
+                label="Archived full output"
+                className="scroll-soft mt-2 max-h-[45vh] overflow-y-auto rounded-[10px] text-[13px]"
+              >
                 <MarkdownContent content={viewedRun.full_output || '(No output produced.)'} />
-              </div>
+              </ScrollableRegion>
             </div>
           </div>
         ) : null}

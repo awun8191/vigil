@@ -416,9 +416,13 @@ h6,
   background: color-mix(in srgb, var(--sky-accent) 24%, transparent);
 }
 
-:where(button, a):focus-visible {
+:where(button, a, [tabindex="0"], .scroll-soft):focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 3px;
+}
+
+.scroll-soft:focus-visible {
+  outline-offset: -2px;
 }
 
 .glass {
