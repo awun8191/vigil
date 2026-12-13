@@ -104,6 +104,13 @@ class JobModel(Base):
             postgresql_where=sa.text("status = 'pending'"),
         ),
         Index("ix_jobs_stale_heartbeat", "status", "heartbeat_at"),
+        Index(
+            "ix_jobs_payload_run_id_created_id",
+            payload["run_id"].astext,
+            "created_at",
+            "id",
+            postgresql_where=sa.text("(payload ->> 'run_id') IS NOT NULL"),
+        ),
     )
 
 

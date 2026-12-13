@@ -449,6 +449,23 @@ def test_composite_indexes() -> None:
     assert stale_idx is not None
     assert [c.name for c in stale_idx.columns] == ["status", "heartbeat_at"]
 
+    payload_run_idx = next(
+        (idx for idx in jobs.indexes if idx.name == "ix_jobs_payload_run_id_created_id"),
+        None,
+    )
+    assert payload_run_idx is not None
+    assert (
+        str(payload_run_idx.dialect_options["postgresql"]["where"])
+        == "(payload ->> 'run_id') IS NOT NULL"
+    )
+    compiled_ddl = str(
+        CreateIndex(payload_run_idx).compile(dialect=postgresql.dialect())
+    )
+    assert "CREATE INDEX ix_jobs_payload_run_id_created_id ON jobs" in compiled_ddl
+    assert "(payload ->> 'run_id')" in compiled_ddl
+    assert "created_at, id" in compiled_ddl
+    assert "WHERE (payload ->> 'run_id') IS NOT NULL" in compiled_ddl
+
     # cards
     cards = Base.metadata.tables["cards"]
     card_prio_idx = next((idx for idx in cards.indexes if idx.name == "ix_cards_user_status_urgency"), None)

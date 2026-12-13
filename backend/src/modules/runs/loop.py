@@ -912,7 +912,7 @@ class RunLoop:
 
         rows = {str(row.tool_call_id): row for row in assembled.tool_rows}
         approvals = {row.tool_call_id: row for row in await self.journal.list_approvals(run.id)}
-        jobs = {str(job.payload.get("tool_call_id")): job for job in await self.journal.list_jobs(run.id)}
+        jobs: dict[str, Any] | None = None
 
         for call in self._calls_by_id(assembled.assistant):
             if call.id not in call_ids:
@@ -945,6 +945,11 @@ class RunLoop:
                 continue
 
             if partition == "background":
+                if jobs is None:
+                    jobs = {
+                        str(job.payload.get("tool_call_id")): job
+                        for job in await self.journal.list_jobs(run.id)
+                    }
                 job = jobs.get(call.id)
                 if job is None:
                     job = await self.journal.enqueue_job(

@@ -130,6 +130,13 @@ def test_alembic_offline_sql_generation(alembic_config: Config, capsys: pytest.C
     assert "CREATE TABLE system_heartbeats" in sql_text
     assert "ADD COLUMN dedupe_key VARCHAR(255)" in sql_text
 
+    # Verify partial composite JSONB index on jobs (0028)
+    assert (
+        "CREATE INDEX IF NOT EXISTS ix_jobs_payload_run_id_created_id "
+        "ON jobs ((payload ->> 'run_id'), created_at, id) "
+        "WHERE (payload ->> 'run_id') IS NOT NULL"
+    ) in sql_text
+
 
 @pytest.mark.asyncio
 async def test_alembic_live_upgrade_downgrade_lifecycle(alembic_config: Config) -> None:
@@ -433,5 +440,61 @@ async def test_referential_cascades_and_pgvector_query(alembic_config: Config) -
             )
             assert m_count.scalar() == 0, "Expected memory_chunk to be CASCADE deleted"
 
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_migration_0028_jobs_payload_run_id_index_upgrade_and_downgrade(
+    alembic_config: Config,
+) -> None:
+    """Verify 0028 creates ix_jobs_payload_run_id_created_id and downgrading to 0027 drops it."""
+    settings = get_settings()
+    engine = create_async_engine(settings.DATABASE_URL)
+
+    try:
+        async with engine.connect() as conn:
+            await conn.execute(sa.text("SELECT 1;"))
+    except Exception as exc:
+        await engine.dispose()
+        pytest.skip(f"PostgreSQL test database not available: {exc}")
+
+    try:
+        command.upgrade(alembic_config, "0028")
+        async with engine.connect() as conn:
+            idx_res = await conn.execute(
+                sa.text(
+                    "SELECT indexdef FROM pg_indexes "
+                    "WHERE schemaname = 'public' AND tablename = 'jobs' "
+                    "AND indexname = 'ix_jobs_payload_run_id_created_id';"
+                )
+            )
+            idx_def = idx_res.scalar()
+            assert idx_def is not None
+            assert "payload ->> 'run_id'" in idx_def
+            assert "created_at" in idx_def
+            assert "WHERE ((payload ->> 'run_id'::text) IS NOT NULL)" in idx_def
+
+        command.downgrade(alembic_config, "0027")
+        async with engine.connect() as conn:
+            idx_after_down = await conn.execute(
+                sa.text(
+                    "SELECT indexdef FROM pg_indexes "
+                    "WHERE schemaname = 'public' AND tablename = 'jobs' "
+                    "AND indexname = 'ix_jobs_payload_run_id_created_id';"
+                )
+            )
+            assert idx_after_down.scalar() is None
+
+        command.upgrade(alembic_config, "head")
+        async with engine.connect() as conn:
+            idx_after_reup = await conn.execute(
+                sa.text(
+                    "SELECT indexdef FROM pg_indexes "
+                    "WHERE schemaname = 'public' AND tablename = 'jobs' "
+                    "AND indexname = 'ix_jobs_payload_run_id_created_id';"
+                )
+            )
+            assert idx_after_reup.scalar() is not None
     finally:
         await engine.dispose()
