@@ -3,8 +3,32 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 from uuid import UUID
+
+
+@dataclass(frozen=True)
+class ChatRunStepDTO:
+    """Embedded run step event attached to a chat message."""
+    id: UUID
+    run_id: UUID
+    step_number: int
+    event_type: str
+    payload: dict[str, Any]
+    created_at: datetime
+
+
+@dataclass(frozen=True)
+class ChatArtifactDTO:
+    """Embedded run artifact attached to a chat message."""
+    id: UUID
+    run_id: UUID
+    kind: str
+    path: str
+    size_bytes: int
+    preview: str | None
+    created_at: datetime
+    sha256: str | None = None
 
 
 @dataclass(frozen=True)
@@ -31,6 +55,8 @@ class ChatMessageDTO:
     content: str
     created_at: datetime
     run_id: UUID | None = None
+    run_steps: list[ChatRunStepDTO] | None = None
+    run_artifacts: list[ChatArtifactDTO] | None = None
 
 
 @dataclass(frozen=True)

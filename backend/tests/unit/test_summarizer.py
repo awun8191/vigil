@@ -536,3 +536,150 @@ async def test_token_reduction() -> None:
     recent_ids = {f"bulk-{turn}" for turn in range(24, 30)}
     assembled_ids = {message["id"] for message in context.messages}
     assert recent_ids <= assembled_ids
+
+
+def _reference_build_prompt(
+    sources: list[SummarySource],
+    limit: int = SOURCE_CHARS_LIMIT,
+    max_chars: int = MAX_PROMPT_CHARS,
+) -> str:
+    from src.modules.compaction.summarizer import bound_source
+
+    blocks = [
+        f"[{source.verdict}] {source.kind.value} {source.unit_id} "
+        f"({source.tokens} tokens)\n{bound_source(source.content, limit)}"
+        for source in sources
+    ]
+    selected = list(blocks)
+    omitted = 0
+    while selected and len("\n".join(selected)) > max_chars:
+        selected = selected[1:]
+        omitted += 1
+    lines = ["Removed history follows."]
+    if omitted:
+        lines.append(f"[... {omitted} earlier removed units omitted from this prompt ...]")
+    lines.extend(selected)
+    return "\n".join(lines)
+
+
+def _reference_build_rolling_prompt(
+    previous_summary: str | None,
+    sources: list[SummarySource],
+    limit: int = SOURCE_CHARS_LIMIT,
+    max_chars: int = MAX_PROMPT_CHARS,
+) -> str:
+    from src.modules.compaction.summarizer import bound_source, strip_thinking_blocks
+
+    parts: list[str] = []
+    if previous_summary and previous_summary.strip():
+        parts.append(f"Previous session summary:\n{previous_summary.strip()}")
+    blocks = [
+        f"{source.role}: {bound_source(strip_thinking_blocks(source.content), limit)}"
+        for source in sources
+        if strip_thinking_blocks(source.content)
+    ]
+    budget = max(1000, max_chars - sum(len(p) for p in parts))
+    selected = list(blocks)
+    omitted = 0
+    while selected and len("\n".join(selected)) > budget:
+        selected = selected[1:]
+        omitted += 1
+    parts.append("Newly rolled-off conversation turns:")
+    if omitted:
+        parts.append(f"[... {omitted} earlier turns omitted ...]")
+    parts.extend(selected)
+    return "\n\n".join(parts)
+
+
+@pytest.mark.parametrize("block_count", [0, 1, 50, 500])
+def test_build_prompt_and_rolling_prompt_match_reference(block_count: int) -> None:
+    """Linear suffix trimming matches the reference implementation byte-for-byte."""
+    from src.modules.compaction.summarizer import build_rolling_prompt
+
+    sources = [
+        SummarySource(
+            unit_id=f"u-{index:04d}",
+            kind=UnitKind.TOOL_RESULT if index % 2 == 0 else UnitKind.ASSISTANT,
+            role="user" if index % 2 == 0 else "assistant",
+            content=(
+                f"<think>internal {index}</think>\n"
+                + f"Turn {index}: "
+                + ("payload text " * 25)
+            ),
+            tokens=120,
+            verdict="drop",
+        )
+        for index in range(block_count)
+    ]
+
+    assert build_prompt(sources) == _reference_build_prompt(sources)
+    assert build_rolling_prompt(
+        "Earlier summary.", sources
+    ) == _reference_build_rolling_prompt("Earlier summary.", sources)
+    assert build_rolling_prompt(None, sources) == _reference_build_rolling_prompt(
+        None, sources
+    )
+
+
+def test_prompt_builders_omit_all_when_single_final_block_exceeds_limit() -> None:
+    """When even the final block exceeds max_chars/budget, all blocks are omitted with marker."""
+    from src.modules.compaction.summarizer import build_rolling_prompt
+
+    oversized = SummarySource(
+        unit_id="huge-1",
+        kind=UnitKind.ASSISTANT,
+        role="assistant",
+        content="X" * 2000,
+        tokens=500,
+        verdict="drop",
+    )
+
+    assert build_prompt([oversized], limit=2000, max_chars=50) == _reference_build_prompt(
+        [oversized], limit=2000, max_chars=50
+    )
+    assert "1 earlier removed units omitted" in build_prompt(
+        [oversized], limit=2000, max_chars=50
+    )
+
+    assert build_rolling_prompt(
+        "Prev", [oversized], limit=2000, max_chars=1000
+    ) == _reference_build_rolling_prompt(
+        "Prev", [oversized], limit=2000, max_chars=1000
+    )
+    assert "1 earlier turns omitted" in build_rolling_prompt(
+        "Prev", [oversized], limit=2000, max_chars=1000
+    )
+
+
+def test_build_rolling_prompt_strips_thinking_once_per_source(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """build_rolling_prompt calls strip_thinking_blocks once per source, not twice."""
+    import src.modules.compaction.summarizer as summarizer_mod
+
+    orig_strip = summarizer_mod.strip_thinking_blocks
+    calls = 0
+
+    def tracked_strip(text: str) -> str:
+        nonlocal calls
+        calls += 1
+        return orig_strip(text)
+
+    monkeypatch.setattr(summarizer_mod, "strip_thinking_blocks", tracked_strip)
+
+    sources = [
+        SummarySource(
+            unit_id=f"u-{i}",
+            kind=UnitKind.ASSISTANT,
+            role="assistant",
+            content=f"<think>hidden {i}</think>\nVisible {i}" if i % 2 == 0 else "<think>only</think>",
+            tokens=10,
+            verdict="drop",
+        )
+        for i in range(10)
+    ]
+    prompt = summarizer_mod.build_rolling_prompt("Prev", sources)
+    assert calls == len(sources)
+    assert "hidden" not in prompt
+    assert "Visible 0" in prompt
+

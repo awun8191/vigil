@@ -522,6 +522,7 @@ const liveApi: VigilApi = {
       query: {
         limit: opts?.limit,
         before_id: opts?.beforeId,
+        include_run_data: opts?.includeRunData ? true : undefined,
       },
     });
   },
