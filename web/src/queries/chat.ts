@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { friendlyErrorMessage, userMessageOf } from '@/lib/errors';
 import { releaseIdempotencyKey } from '@/lib/idempotency';
 import type {
+  Artifact,
   ChatSession,
   RunAttachmentItem,
   RunStatus,
@@ -14,7 +15,9 @@ import type {
 } from '@/types';
 import { projectDetailKey } from './projects';
 import {
+  runArtifactsKey,
   runKey,
+  runStepsKey,
   useCancelRun,
   useDefaultAgentConfig,
   usePauseRun,
@@ -55,10 +58,44 @@ export function useCreateSession() {
   });
 }
 
+export function seedRunDataFromMessages(
+  queryClient: QueryClient,
+  messages: StreamMessage[],
+): void {
+  const seededSteps = new Set<string>();
+  const seededArtifacts = new Set<string>();
+  for (const msg of messages) {
+    if (!msg.run_id) continue;
+    if (msg.run_steps != null && !seededSteps.has(msg.run_id)) {
+      seededSteps.add(msg.run_id);
+      queryClient.setQueryData<RunStepEvent[]>(
+        [...runStepsKey(msg.run_id), 0],
+        msg.run_steps,
+      );
+    }
+    if (msg.run_artifacts != null && !seededArtifacts.has(msg.run_id)) {
+      seededArtifacts.add(msg.run_id);
+      queryClient.setQueryData<Artifact[]>(
+        runArtifactsKey(msg.run_id),
+        msg.run_artifacts,
+      );
+    }
+  }
+}
+
 export function useMessages(sessionId: string | null) {
+  const queryClient = useQueryClient();
+
   return useQuery<StreamMessage[]>({
     queryKey: messagesKey(sessionId ?? 'none'),
-    queryFn: () => api.listMessages(sessionId as string, { limit: 100 }),
+    queryFn: async () => {
+      const msgs = await api.listMessages(sessionId as string, {
+        limit: 100,
+        includeRunData: true,
+      });
+      seedRunDataFromMessages(queryClient, msgs);
+      return msgs;
+    },
     enabled: Boolean(sessionId),
     staleTime: 5_000,
   });
@@ -84,11 +121,13 @@ export function useLoadEarlierMessages(sessionId: string | null) {
       const older = await api.listMessages(sessionId, {
         limit: pageSize,
         beforeId: oldest.id,
+        includeRunData: true,
       });
       if (older.length < pageSize) {
         setHasMore(false);
       }
       if (older.length > 0) {
+        seedRunDataFromMessages(queryClient, older);
         queryClient.setQueryData<StreamMessage[]>(messagesKey(sessionId), (prev) => {
           const existingIds = new Set((prev ?? []).map((m) => m.id));
           const deduped = older.filter((m) => !existingIds.has(m.id));

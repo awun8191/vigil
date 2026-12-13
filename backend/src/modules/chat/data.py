@@ -1,7 +1,48 @@
 """Pydantic v2 request/response wire schemas for the chat module."""
 from datetime import datetime
+from typing import Any, Literal
 from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
+
+
+class ChatRunStepResponse(BaseModel):
+    """Embedded execution step event returned alongside chat messages."""
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID = Field(..., description="Step UUID.")
+    run_id: UUID = Field(..., description="Parent run UUID.")
+    step_number: int = Field(..., description="Monotonically increasing step counter.")
+    event_type: Literal[
+        "thought",
+        "tool_call",
+        "tool_result",
+        "message_delta",
+        "approval_required",
+        "steering_applied",
+        "turn_interrupted",
+        "run_paused",
+        "run_resumed",
+        "subagent.completed",
+        "run_completed",
+        "run_failed",
+        "compaction",
+    ] = Field(..., description="Step event category.")
+    payload: dict[str, Any] = Field(..., description="Event specific payload.")
+    created_at: datetime = Field(..., description="Event emission timestamp.")
+
+
+class ChatArtifactResponse(BaseModel):
+    """Embedded artifact metadata returned alongside chat messages."""
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID = Field(..., description="Artifact UUID.")
+    run_id: UUID = Field(..., description="Run UUID.")
+    kind: str = Field(..., description="Artifact category.")
+    path: str = Field(..., description="File path.")
+    size_bytes: int = Field(..., description="File size in bytes.")
+    sha256: str | None = Field(default=None, description="SHA-256 of the file bytes.")
+    preview: str | None = Field(default=None, description="Text preview.")
+    created_at: datetime = Field(..., description="Registration timestamp.")
 
 
 class CreateChatSessionRequest(BaseModel):
@@ -44,3 +85,11 @@ class ChatMessageResponse(BaseModel):
     content: str = Field(..., description="Message text content.")
     created_at: datetime = Field(..., description="Creation timestamp.")
     run_id: UUID | None = Field(default=None, description="Optional run UUID.")
+    run_steps: list[ChatRunStepResponse] | None = Field(
+        default=None,
+        description="Optional embedded run steps (excluding message_delta) when include_run_data=true.",
+    )
+    run_artifacts: list[ChatArtifactResponse] | None = Field(
+        default=None,
+        description="Optional embedded run artifacts when include_run_data=true.",
+    )

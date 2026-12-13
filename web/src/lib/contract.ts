@@ -156,7 +156,7 @@ export interface VigilApi {
   createSession(title: string | undefined, scope: string): Promise<ChatSession>;
   listMessages(
     sessionId: string,
-    opts?: { limit?: number; beforeId?: string },
+    opts?: { limit?: number; beforeId?: string; includeRunData?: boolean },
   ): Promise<ChatMessage[]>;
   sendMessage(sessionId: string, content: string, scope: string): Promise<ChatMessage>;
 

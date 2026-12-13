@@ -88,6 +88,7 @@ def build_chat_router(settings: Settings, target: Any | None = None) -> APIRoute
         session_id: UUID,
         limit: int = Query(default=100, ge=1, le=500),
         before_id: UUID | None = Query(default=None),
+        include_run_data: bool = Query(default=False),
         service: ChatRepository = Depends(get_chat_service),
         user: UserDTO = Depends(get_current_user),
     ) -> list[ChatMessageResponse]:
@@ -98,7 +99,15 @@ def build_chat_router(settings: Settings, target: Any | None = None) -> APIRoute
             raise NotFoundError(f"Chat session {session_id} not found")
         recent_fn = getattr(service, "get_recent_history", None)
         if callable(recent_fn):
-            messages = await recent_fn(session_id, limit=limit, before_id=before_id)
+            if include_run_data:
+                messages = await recent_fn(
+                    session_id,
+                    limit=limit,
+                    before_id=before_id,
+                    include_run_data=True,
+                )
+            else:
+                messages = await recent_fn(session_id, limit=limit, before_id=before_id)
         else:
             messages = await service.get_history(session_id, limit=limit)
         return [ChatMessageResponse.model_validate(m) for m in messages]
