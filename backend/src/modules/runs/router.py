@@ -1,4 +1,5 @@
 """Runs router factory providing agent execution harness endpoints and SSE streams."""
+import asyncio
 import hashlib
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -259,16 +260,35 @@ def build_runs_router(settings: Settings) -> APIRouter:
         if project_id is not None:
             project = await projects.get_owned_project(project_id, user.id)
 
-        target_dirs: list[Path] = []
-        if project is not None:
-            proj_dir = Path(project.workspace_path)
-            proj_dir.mkdir(parents=True, exist_ok=True)
-            target_dirs.append(proj_dir.resolve())
-        if session_id is not None:
-            target_dirs.append(resolve_session_workspace_dir(settings, session_id))
-        if not target_dirs:
-            target_dirs.append(resolve_session_workspace_dir(settings, f"user-{user.id}"))
+        def _prepare_target_dirs() -> list[Path]:
+            dirs: list[Path] = []
+            if project is not None:
+                proj_dir = Path(project.workspace_path)
+                proj_dir.mkdir(parents=True, exist_ok=True)
+                dirs.append(proj_dir.resolve())
+            if session_id is not None:
+                dirs.append(resolve_session_workspace_dir(settings, session_id))
+            if not dirs:
+                dirs.append(resolve_session_workspace_dir(settings, f"user-{user.id}"))
+            return dirs
 
+        def _persist_run_upload(
+            dirs: list[Path],
+            primary_path: Path,
+            safe_filename: str,
+            data: bytes,
+        ) -> tuple[str, str | None]:
+            for tdir in dirs:
+                dest = (tdir / safe_filename).resolve()
+                if dest.parent == tdir:
+                    dest.write_bytes(data)
+            digest = hashlib.sha256(data).hexdigest()
+            preview_text = _build_artifact_preview(
+                primary_path, max_chars=500, raw=data
+            )
+            return digest, preview_text
+
+        target_dirs = await asyncio.to_thread(_prepare_target_dirs)
         primary_dir = target_dirs[0]
         uploaded_items: list[RunAttachmentItem] = []
 
@@ -286,16 +306,12 @@ def build_runs_router(settings: Settings) -> APIRouter:
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail=f"Invalid upload filename {upload.filename!r}",
                 )
-            for tdir in target_dirs:
-                dest = (tdir / safe_name).resolve()
-                if dest.parent == tdir:
-                    dest.write_bytes(content)
-
-            sha256_hex = hashlib.sha256(content).hexdigest()
+            sha256_hex, preview = await asyncio.to_thread(
+                _persist_run_upload, target_dirs, primary_target, safe_name, content
+            )
             resolved_type = resolve_media_type(safe_name)
             if resolved_type == "application/octet-stream" and upload.content_type:
                 resolved_type = upload.content_type
-            preview = _build_artifact_preview(primary_target, max_chars=500)
 
             uploaded_items.append(
                 RunAttachmentItem(

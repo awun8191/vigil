@@ -1,6 +1,7 @@
 """Projects router factory providing scoped workspace endpoints."""
 from __future__ import annotations
 
+import asyncio
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
@@ -70,9 +71,10 @@ def build_projects_router(settings: Settings) -> APIRouter:
         user: UserDTO = Depends(get_current_user),
     ) -> ProjectDetailResponse:
         project = await service.get_owned_project(project_id, user.id)
+        workspace_files = await asyncio.to_thread(service.list_workspace_files, project)
         files = [
             ProjectFileResponse.model_validate(f)
-            for f in service.list_workspace_files(project)
+            for f in workspace_files
         ]
         return ProjectDetailResponse(
             **ProjectResponse.model_validate(project).model_dump(),
@@ -124,10 +126,13 @@ def build_projects_router(settings: Settings) -> APIRouter:
                     status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
                     detail=f"File {upload.filename!r} exceeds maximum upload size of 50 MB.",
                 )
-            service.save_workspace_file(project, upload.filename, content)
+            await asyncio.to_thread(
+                service.save_workspace_file, project, upload.filename, content
+            )
+        workspace_files = await asyncio.to_thread(service.list_workspace_files, project)
         return [
             ProjectFileResponse.model_validate(f)
-            for f in service.list_workspace_files(project)
+            for f in workspace_files
         ]
 
     @router.delete(

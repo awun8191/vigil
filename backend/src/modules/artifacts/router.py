@@ -1,4 +1,5 @@
 """Artifacts router factory providing file metadata, registration, and downloads."""
+import asyncio
 from pathlib import Path
 from typing import Literal
 from uuid import UUID
@@ -78,8 +79,11 @@ def build_artifacts_router(settings: Settings) -> APIRouter:
                 status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
                 detail="Uploaded file exceeds 25 MB workspace limit",
             )
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(payload)
+        def _write_workspace_upload(target: Path, data: bytes) -> None:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+
+        await asyncio.to_thread(_write_workspace_upload, dest, payload)
         from src.integrations.workspace_volume import commit_workspace_volume
 
         await commit_workspace_volume()
