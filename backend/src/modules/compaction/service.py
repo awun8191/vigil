@@ -213,12 +213,11 @@ def _message_field(msg: Any, name: str, default: Any = None) -> Any:
     return getattr(msg, name, default)
 
 
-def group_interactions(messages: Sequence[Any]) -> list[list[Any]]:
-    """Group clean conversational prose turns into discrete user/assistant interactions.
-
-    Tool calls, tool results, system messages, and empty turns are excluded.
-    """
-    prose: list[Any] = []
+def _group_interactions_with_cleaned(
+    messages: Sequence[Any],
+) -> list[list[tuple[Any, str]]]:
+    """Group clean conversational prose turns along with their stripped text."""
+    prose: list[tuple[Any, str, str]] = []
     for msg in messages:
         role = str(_message_field(msg, "role", ""))
         if role not in ("user", "assistant"):
@@ -228,24 +227,34 @@ def group_interactions(messages: Sequence[Any]) -> list[list[Any]]:
         cleaned = strip_thinking_blocks(str(_message_field(msg, "content") or ""))
         if not cleaned:
             continue
-        prose.append(msg)
+        prose.append((msg, role, cleaned))
 
-    interactions: list[list[Any]] = []
-    current: list[Any] = []
-    for msg in prose:
-        role = str(_message_field(msg, "role", ""))
+    interactions: list[list[tuple[Any, str]]] = []
+    current: list[tuple[Any, str]] = []
+    for msg, role, cleaned in prose:
         if role == "user":
             if current:
                 interactions.append(current)
-            current = [msg]
+            current = [(msg, cleaned)]
         else:
             if not current:
-                current = [msg]
+                current = [(msg, cleaned)]
             else:
-                current.append(msg)
+                current.append((msg, cleaned))
     if current:
         interactions.append(current)
     return interactions
+
+
+def group_interactions(messages: Sequence[Any]) -> list[list[Any]]:
+    """Group clean conversational prose turns into discrete user/assistant interactions.
+
+    Tool calls, tool results, system messages, and empty turns are excluded.
+    """
+    return [
+        [msg for msg, _ in group]
+        for group in _group_interactions_with_cleaned(messages)
+    ]
 
 
 class CompactionService:
@@ -647,20 +656,30 @@ class CompactionService:
             else getattr(self.settings, "CONTEXT_TOKEN_LIMIT", 8_000)
         )
 
-        interactions = group_interactions(uncompacted_messages)
+        interactions = _group_interactions_with_cleaned(uncompacted_messages)
         if len(interactions) <= MIN_INTERACTION_BARRIER:
             return None
 
-        history_texts = [
-            strip_thinking_blocks(str(_message_field(msg, "content") or ""))
-            for group in interactions
-            for msg in group
-        ]
-        if rolling_summary:
-            history_texts.insert(0, rolling_summary)
-        estimated_tokens = self.token_counter.count_many(history_texts)
-        over_token_budget = estimated_tokens > int(token_limit * trigger_ratio)
-        overflow_count = len(interactions) - barrier
+        token_budget = int(token_limit * trigger_ratio)
+        counted_interactions: list[list[tuple[Any, str, int]]] = []
+        interaction_tokens: list[int] = []
+        history_tokens = 0
+        for group in interactions:
+            counted_group: list[tuple[Any, str, int]] = []
+            group_tokens = 0
+            for msg, cleaned in group:
+                tokens = self.token_counter.count(cleaned)
+                counted_group.append((msg, cleaned, tokens))
+                group_tokens += tokens
+            counted_interactions.append(counted_group)
+            interaction_tokens.append(group_tokens)
+            history_tokens += group_tokens
+
+        estimated_tokens = history_tokens + (
+            self.token_counter.count(rolling_summary) if rolling_summary else 0
+        )
+        over_token_budget = estimated_tokens > token_budget
+        overflow_count = len(counted_interactions) - barrier
 
         if overflow_count < overflow_min and not (overflow_count > 0 and over_token_budget):
             if not over_token_budget:
@@ -669,31 +688,31 @@ class CompactionService:
         # Keep up to `barrier` interactions verbatim; if even `barrier` exceeds the
         # token trigger, step down to at most `MIN_INTERACTION_BARRIER` (5) interactions.
         keep_count = barrier
-        if over_token_budget and len(interactions) > MIN_INTERACTION_BARRIER:
+        if over_token_budget and len(counted_interactions) > MIN_INTERACTION_BARRIER:
+            n_interactions = len(interaction_tokens)
+            suffix_tokens = [0] * (n_interactions + 1)
+            for idx in range(1, n_interactions + 1):
+                suffix_tokens[idx] = (
+                    suffix_tokens[idx - 1] + interaction_tokens[n_interactions - idx]
+                )
             while keep_count > MIN_INTERACTION_BARRIER:
-                tail_texts = [
-                    strip_thinking_blocks(str(_message_field(msg, "content") or ""))
-                    for group in interactions[-keep_count:]
-                    for msg in group
-                ]
-                if self.token_counter.count_many(tail_texts) <= int(token_limit * trigger_ratio):
+                if suffix_tokens[min(keep_count, n_interactions)] <= token_budget:
                     break
                 keep_count -= 1
 
-        split_idx = max(0, len(interactions) - keep_count)
+        split_idx = max(0, len(counted_interactions) - keep_count)
         if split_idx == 0:
             return None
 
-        outgoing_groups = interactions[:split_idx]
-        kept_groups = interactions[split_idx:]
+        outgoing_groups = counted_interactions[:split_idx]
+        kept_groups = counted_interactions[split_idx:]
         sources: list[SummarySource] = []
         last_rolled_msg: Any = None
 
         for group in outgoing_groups:
-            for msg in group:
+            for msg, cleaned, tokens in group:
                 last_rolled_msg = msg
                 role = str(_message_field(msg, "role", "assistant"))
-                cleaned = strip_thinking_blocks(str(_message_field(msg, "content") or ""))
                 if not cleaned:
                     continue
                 unit_kind = UnitKind.USER if role == "user" else UnitKind.ASSISTANT
@@ -703,7 +722,7 @@ class CompactionService:
                         kind=unit_kind,
                         role=role,
                         content=cleaned,
-                        tokens=self.token_counter.count(cleaned),
+                        tokens=tokens,
                         verdict="drop",
                     )
                 )
@@ -725,7 +744,7 @@ class CompactionService:
                 thread.compacted_through_at = cursor_at
                 await self.session.flush()
 
-        kept_messages = tuple(msg for group in kept_groups for msg in group)
+        kept_messages = tuple(msg for group in kept_groups for msg, _, _ in group)
         return SessionCompactionOutcome(
             rolling_summary=summary_block.text,
             compacted_through_message_id=cursor_id,

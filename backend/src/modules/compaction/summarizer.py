@@ -330,6 +330,19 @@ def bound_source(content: str, limit: int = SOURCE_CHARS_LIMIT) -> str:
     return f"{content[:head]}\n[... {omitted} characters omitted ...]\n{content[-tail:]}"
 
 
+def _trim_blocks_to_limit(blocks: Sequence[str], limit: int) -> tuple[list[str], int]:
+    """Keep the longest suffix of `blocks` whose newline-joined length fits `limit`."""
+    total_chars = 0
+    keep_from = len(blocks)
+    for idx in range(len(blocks) - 1, -1, -1):
+        added = len(blocks[idx]) + (1 if keep_from < len(blocks) else 0)
+        if total_chars + added > limit:
+            break
+        total_chars += added
+        keep_from = idx
+    return list(blocks[keep_from:]), keep_from
+
+
 def build_prompt(
     sources: Sequence[SummarySource],
     limit: int = SOURCE_CHARS_LIMIT,
@@ -346,11 +359,7 @@ def build_prompt(
         for source in sources
     ]
 
-    selected = blocks
-    omitted = 0
-    while selected and len("\n".join(selected)) > max_chars:
-        selected = selected[1:]
-        omitted += 1
+    selected, omitted = _trim_blocks_to_limit(blocks, max_chars)
 
     lines = ["Removed history follows."]
     if omitted:
@@ -370,18 +379,14 @@ def build_rolling_prompt(
     if previous_summary and previous_summary.strip():
         parts.append(f"Previous session summary:\n{previous_summary.strip()}")
 
-    blocks = [
-        f"{source.role}: {bound_source(strip_thinking_blocks(source.content), limit)}"
-        for source in sources
-        if strip_thinking_blocks(source.content)
-    ]
+    blocks: list[str] = []
+    for source in sources:
+        cleaned = strip_thinking_blocks(source.content)
+        if cleaned:
+            blocks.append(f"{source.role}: {bound_source(cleaned, limit)}")
 
     budget = max(1000, max_chars - sum(len(p) for p in parts))
-    selected = blocks
-    omitted = 0
-    while selected and len("\n".join(selected)) > budget:
-        selected = selected[1:]
-        omitted += 1
+    selected, omitted = _trim_blocks_to_limit(blocks, budget)
 
     parts.append("Newly rolled-off conversation turns:")
     if omitted:
