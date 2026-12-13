@@ -1,46 +1,71 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import type { ReactNode } from 'react';
 import type { StreamMessage } from '@/types';
 import MessageItem from './MessageItem';
 import { MarkdownContent } from './MarkdownContent';
 
+/** Fixed display commit interval (~14.3 Hz, within 66-80 ms) independent of display refresh rate. */
+export const STREAM_COMMIT_INTERVAL_MS = 70;
+
 /**
- * Smoothly paces incoming streamed text via requestAnimationFrame so batched SSE
- * deltas glide at 60fps rather than jumping in large chunks.
+ * Smoothly paces incoming streamed text via requestAnimationFrame while throttling
+ * React state commits to ~12-15 Hz so MarkdownContent does not reparse on every display frame.
  */
-function useSmoothedStreamText(targetText: string, streaming: boolean): string {
+export function useSmoothedStreamText(targetText: string, streaming: boolean): string {
   const [displayedLength, setDisplayedLength] = useState(() =>
     streaming ? 0 : targetText.length,
   );
   const targetRef = useRef(targetText);
   const lengthRef = useRef(displayedLength);
+  const rafIdRef = useRef(0);
+  const lastTimeRef = useRef(0);
+  const lastCommitTimeRef = useRef(-Infinity);
   targetRef.current = targetText;
 
   useEffect(() => {
+    return () => {
+      if (rafIdRef.current) {
+        window.cancelAnimationFrame(rafIdRef.current);
+        rafIdRef.current = 0;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
     if (!streaming) {
+      if (rafIdRef.current) {
+        window.cancelAnimationFrame(rafIdRef.current);
+        rafIdRef.current = 0;
+      }
       lengthRef.current = targetText.length;
+      lastCommitTimeRef.current = -Infinity;
       setDisplayedLength(targetText.length);
       return undefined;
     }
     if (targetText.length < lengthRef.current) {
       // New turn / reset
+      if (rafIdRef.current) {
+        window.cancelAnimationFrame(rafIdRef.current);
+        rafIdRef.current = 0;
+      }
       lengthRef.current = targetText.length;
+      lastCommitTimeRef.current = -Infinity;
       setDisplayedLength(targetText.length);
       return undefined;
     }
     if (lengthRef.current >= targetText.length) return undefined;
+    if (rafIdRef.current !== 0) return undefined;
 
-    let rafId = 0;
-    let lastTime = performance.now();
+    lastTimeRef.current = performance.now();
 
     const tick = (now: number) => {
-      const dt = Math.min(64, Math.max(8, now - lastTime));
-      lastTime = now;
+      const dt = Math.min(64, Math.max(8, now - lastTimeRef.current));
+      lastTimeRef.current = now;
       const targetLen = targetRef.current.length;
       const remaining = targetLen - lengthRef.current;
       if (remaining <= 0) {
-        rafId = 0;
+        rafIdRef.current = 0;
         return;
       }
       // Reveal proportionally to backlog (~120-180ms catch-up), minimum 1 char per frame
@@ -48,22 +73,49 @@ function useSmoothedStreamText(targetText: string, streaming: boolean): string {
       const step = Math.max(1, Math.ceil(charsPerMs * dt));
       const next = Math.min(targetLen, lengthRef.current + step);
       lengthRef.current = next;
-      setDisplayedLength(next);
+
+      if (next === targetLen || now - lastCommitTimeRef.current >= STREAM_COMMIT_INTERVAL_MS) {
+        lastCommitTimeRef.current = now;
+        setDisplayedLength(next);
+      }
+
       if (next < targetLen) {
-        rafId = window.requestAnimationFrame(tick);
+        rafIdRef.current = window.requestAnimationFrame(tick);
       } else {
-        rafId = 0;
+        rafIdRef.current = 0;
       }
     };
 
-    rafId = window.requestAnimationFrame(tick);
-    return () => {
-      if (rafId) window.cancelAnimationFrame(rafId);
-    };
+    rafIdRef.current = window.requestAnimationFrame(tick);
+    return undefined;
   }, [targetText, streaming]);
 
   return streaming ? targetText.slice(0, displayedLength) : targetText;
 }
+
+export interface StreamingMessageBubbleProps {
+  text: string;
+  streaming: boolean;
+}
+
+export const StreamingMessageBubble = memo(function StreamingMessageBubble({
+  text,
+  streaming,
+}: StreamingMessageBubbleProps) {
+  const smoothStreamedText = useSmoothedStreamText(text, streaming);
+
+  if (!smoothStreamedText) return null;
+
+  return (
+    <div className="bubble-assistant w-fit max-w-full min-w-0 rounded-[20px] rounded-bl-[7px] px-4 py-3">
+      <MarkdownContent content={smoothStreamedText} />
+      <span
+        aria-hidden="true"
+        className="mt-1 inline-block h-[1.05em] w-[2px] animate-pulse bg-[var(--text)] align-middle"
+      />
+    </div>
+  );
+});
 
 const enterSpring = {
   type: 'spring' as const,
@@ -87,7 +139,6 @@ function dayLabel(iso: string): string {
 
 export function MessageStream({ messages, streamedText, streaming, trailing, emptyHint }: Props) {
   const seenRef = useRef<Set<string>>(new Set());
-  const smoothStreamedText = useSmoothedStreamText(streamedText, streaming);
 
   const staggers = useMemo(() => {
     const coldStart = seenRef.current.size === 0;
@@ -138,14 +189,8 @@ export function MessageStream({ messages, streamedText, streaming, trailing, emp
               <div className="w-full min-w-0 max-w-[88%] space-y-2 sm:max-w-[78%]">
                 {trailing ? <div className="w-full min-w-0">{trailing}</div> : null}
 
-                {smoothStreamedText ? (
-                  <div className="bubble-assistant w-fit max-w-full min-w-0 rounded-[20px] rounded-bl-[7px] px-4 py-3">
-                    <MarkdownContent content={smoothStreamedText} />
-                    <span
-                      aria-hidden="true"
-                      className="mt-1 inline-block h-[1.05em] w-[2px] animate-pulse bg-[var(--text)] align-middle"
-                    />
-                  </div>
+                {streamedText ? (
+                  <StreamingMessageBubble text={streamedText} streaming={streaming} />
                 ) : null}
               </div>
             </motion.div>

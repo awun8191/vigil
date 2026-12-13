@@ -13,7 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import type { ClipboardEvent, DragEvent } from 'react';
 import { DocumentModal } from '@/components/ui/DocumentModal';
 import { HandoffBeam, type BeamPhase } from '@/components/ui/handoff-beam';
@@ -128,7 +128,7 @@ interface Props {
   className?: string;
 }
 
-export function InputPill({
+export const InputPill = memo(function InputPill({
   onSend,
   onSteer,
   steerNotice = null,
@@ -746,6 +746,6 @@ export function InputPill({
       </DocumentModal>
     </div>
   );
-}
+});
 
 export default InputPill;

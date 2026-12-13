@@ -85,6 +85,10 @@ export function useRun(runId: string | null): RunSubscription {
     runId: string | null;
     list: RunStepEvent[];
   }>({ runId: null, list: [] });
+  const stepsRef = useRef<{ runId: string | null; list: RunStepEvent[] }>({
+    runId: null,
+    list: [],
+  });
   const steps = stepsState.runId === runId ? stepsState.list : [];
   const [connection, setConnection] = useState<RunSubscription['connection']>('idle');
   const bufferRef = useRef<{ runId: string | null; items: RunStepEvent[] }>({
@@ -102,19 +106,14 @@ export function useRun(runId: string | null): RunSubscription {
     if (!bufferedRunId || buffered.length === 0) return;
     bufferRef.current = { runId: bufferedRunId, items: [] };
     streamVersionRef.current += 1;
-    setStepsState((current) => {
-      const existing = current.runId === bufferedRunId ? current.list : [];
-      return {
-        runId: bufferedRunId,
-        list: mergeSteps(existing, buffered),
-      };
-    });
-    // Publish the same frames to the steps query cache. The browser card, the
+    const existing = stepsRef.current.runId === bufferedRunId ? stepsRef.current.list : [];
+    const nextSteps = mergeSteps(existing, buffered);
+    stepsRef.current = { runId: bufferedRunId, list: nextSteps };
+    setStepsState({ runId: bufferedRunId, list: nextSteps });
+    // Publish the same merged array to the steps query cache. The browser card, the
     // thinking capsule and the artifact fallback read that cache, so without
     // this they stayed on their first snapshot until a manual refresh.
-    queryClient.setQueryData<RunStepEvent[]>([...runStepsKey(bufferedRunId), 0], (current) =>
-      mergeSteps(current ?? [], buffered),
-    );
+    queryClient.setQueryData<RunStepEvent[]>([...runStepsKey(bufferedRunId), 0], nextSteps);
     // A tool result can create an artifact (browser screenshot, delivered
     // file) or mutate a dashboard widget. Refresh once per flush, not per step.
     if (buffered.some((step) => step.event_type === 'tool_result')) {
@@ -161,12 +160,14 @@ export function useRun(runId: string | null): RunSubscription {
   useEffect(() => {
     if (!runId) {
       bufferRef.current = { runId: null, items: [] };
+      stepsRef.current = { runId: null, list: [] };
       setStepsState({ runId: null, list: [] });
       setConnection('idle');
       return undefined;
     }
 
     bufferRef.current = { runId, items: [] };
+    stepsRef.current = { runId, list: [] };
     setStepsState({ runId, list: [] });
     streamVersionRef.current += 1;
 
@@ -184,18 +185,13 @@ export function useRun(runId: string | null): RunSubscription {
           payload: step.payload,
           created_at: step.created_at,
         }));
-        setStepsState((current) => {
-          const existing = current.runId === runId ? current.list : [];
-          return {
-            runId,
-            list: mergeSteps(existing, mapped),
-          };
-        });
+        const existing = stepsRef.current.runId === runId ? stepsRef.current.list : [];
+        const nextSteps = mergeSteps(existing, mapped);
+        stepsRef.current = { runId, list: nextSteps };
+        setStepsState({ runId, list: nextSteps });
         // Seed the shared steps cache as well, so the first streamed flush
         // merges into the history instead of replacing it.
-        queryClient.setQueryData<RunStepEvent[]>([...runStepsKey(runId), 0], (current) =>
-          mergeSteps(current ?? [], mapped),
-        );
+        queryClient.setQueryData<RunStepEvent[]>([...runStepsKey(runId), 0], nextSteps);
       })
       .catch(() => {
         // The stream replays from the cursor anyway, an unreachable history is not fatal.
@@ -273,7 +269,24 @@ export function useRun(runId: string | null): RunSubscription {
 }
 
 /** Merge by step number, deduping re-delivered frames after a reconnect. */
-function mergeSteps(current: RunStepEvent[], incoming: RunStepEvent[]): RunStepEvent[] {
+export function mergeSteps(current: RunStepEvent[], incoming: RunStepEvent[]): RunStepEvent[] {
+  if (incoming.length === 0) return current;
+
+  let prevMax = current.length > 0 ? current[current.length - 1]!.step_number : -Infinity;
+  let isStrictlyAscending = true;
+  for (let i = 0; i < incoming.length; i += 1) {
+    const stepNumber = incoming[i]!.step_number;
+    if (stepNumber <= prevMax) {
+      isStrictlyAscending = false;
+      break;
+    }
+    prevMax = stepNumber;
+  }
+
+  if (isStrictlyAscending) {
+    return [...current, ...incoming];
+  }
+
   const byStep = new Map<number, RunStepEvent>();
   for (const step of current) byStep.set(step.step_number, step);
   for (const step of incoming) {

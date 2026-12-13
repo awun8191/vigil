@@ -138,6 +138,71 @@ export interface AgentChat {
   clearError: () => void;
 }
 
+export interface StreamedTextCursor {
+  runId: string | null;
+  lastIndex: number;
+  lastStep: RunStepEvent | null;
+  text: string;
+}
+
+/**
+ * Incrementally derives live typing text from run steps by processing only newly appended
+ * frames for the same run, resetting when a non-delta boundary step or new run arrives.
+ */
+export function advanceStreamedTextCursor(
+  cursor: StreamedTextCursor,
+  runId: string | null,
+  steps: RunStepEvent[],
+): StreamedTextCursor {
+  const canAppend =
+    cursor.runId === runId &&
+    steps.length >= cursor.lastIndex &&
+    (cursor.lastIndex === 0 || steps[cursor.lastIndex - 1] === cursor.lastStep);
+
+  if (canAppend) {
+    if (steps.length === cursor.lastIndex) return cursor;
+    let text = cursor.text;
+    const added = steps.slice(cursor.lastIndex);
+    for (const step of added) {
+      const t = step.event_type;
+      if (t === 'message_delta') {
+        if (typeof step.payload['delta'] === 'string') {
+          text += step.payload['delta'];
+        }
+      } else if (t && t !== 'run_completed' && t !== 'run_failed') {
+        text = '';
+      }
+    }
+    return {
+      runId,
+      lastIndex: steps.length,
+      lastStep: steps.length > 0 ? (steps[steps.length - 1] ?? null) : null,
+      text,
+    };
+  }
+
+  let lastBoundary = -1;
+  for (let i = steps.length - 1; i >= 0; i -= 1) {
+    const t = steps[i]?.event_type;
+    if (t && t !== 'message_delta' && t !== 'run_completed' && t !== 'run_failed') {
+      lastBoundary = i;
+      break;
+    }
+  }
+  const text = steps
+    .slice(lastBoundary + 1)
+    .filter((s) => s.event_type === 'message_delta')
+    .map((s) => (typeof s.payload['delta'] === 'string' ? (s.payload['delta'] as string) : ''))
+    .join('');
+
+  return {
+    runId,
+    lastIndex: steps.length,
+    lastStep: steps.length > 0 ? (steps[steps.length - 1] ?? null) : null,
+    text,
+  };
+}
+
 /**
  * One chat turn = one run. Each send has its own prompt and its own run; multi-turn context
  * replays like the CLI harness performs are a backend feature, not yet over HTTP, so every
@@ -149,10 +214,10 @@ export function useAgentChat(
 ): AgentChat {
   const queryClient = useQueryClient();
   const defaultConfig = useDefaultAgentConfig();
-  const cancelRunMutation = useCancelRun();
-  const pauseRunMutation = usePauseRun();
-  const resumeRunMutation = useResumeRun();
-  const steerRunMutation = useSteerRun();
+  const { mutate: cancelRun } = useCancelRun();
+  const { mutate: pauseRun } = usePauseRun();
+  const { mutate: resumeRun } = useResumeRun();
+  const { mutateAsync: steerRun } = useSteerRun();
 
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const [sendingRun, setSendingRun] = useState(false);
@@ -163,6 +228,12 @@ export function useAgentChat(
   const optimisticIdRef = useRef<string | null>(null);
   const sessionIdRef = useRef<string | null>(sessionId);
   const lastSubmissionRef = useRef<{ prompt: string; files?: File[] } | null>(null);
+  const streamTextCursorRef = useRef<StreamedTextCursor>({
+    runId: null,
+    lastIndex: 0,
+    lastStep: null,
+    text: '',
+  });
 
   const subscription = useRun(activeRunId);
   const steps = subscription.steps;
@@ -172,20 +243,10 @@ export function useAgentChat(
   // turn (after the latest thought / tool_call / tool_result step), so intermediate narration
   // from earlier tool iterations never gets smashed onto the front of the final reply.
   const streamedText = useMemo(() => {
-    let lastBoundary = -1;
-    for (let i = steps.length - 1; i >= 0; i -= 1) {
-      const t = steps[i]?.event_type;
-      if (t && t !== 'message_delta' && t !== 'run_completed' && t !== 'run_failed') {
-        lastBoundary = i;
-        break;
-      }
-    }
-    return steps
-      .slice(lastBoundary + 1)
-      .filter((s) => s.event_type === 'message_delta')
-      .map((s) => (typeof s.payload['delta'] === 'string' ? (s.payload['delta'] as string) : ''))
-      .join('');
-  }, [steps]);
+    const nextCursor = advanceStreamedTextCursor(streamTextCursorRef.current, activeRunId, steps);
+    streamTextCursorRef.current = nextCursor;
+    return nextCursor.text;
+  }, [activeRunId, steps]);
 
   // Rehydrate after a reload: the newest session run may still be live. One attempt per
   // session; terminal runs stay for history instead of a re-subscription.
@@ -489,25 +550,25 @@ export function useAgentChat(
 
   const stop = useCallback(() => {
     if (!activeRunId) return;
-    cancelRunMutation.mutate({ runId: activeRunId, scope: `run:cancel:${activeRunId}` });
-  }, [activeRunId, cancelRunMutation]);
+    cancelRun({ runId: activeRunId, scope: `run:cancel:${activeRunId}` });
+  }, [activeRunId, cancelRun]);
 
   const pause = useCallback(() => {
     if (!activeRunId) return;
-    pauseRunMutation.mutate(activeRunId);
-  }, [activeRunId, pauseRunMutation]);
+    pauseRun(activeRunId);
+  }, [activeRunId, pauseRun]);
 
   const resume = useCallback(() => {
     if (!activeRunId) return;
-    resumeRunMutation.mutate(activeRunId);
-  }, [activeRunId, resumeRunMutation]);
+    resumeRun(activeRunId);
+  }, [activeRunId, resumeRun]);
 
   const steer = useCallback(
     async (instruction: string, priority: SteeringPriority = 'urgent') => {
       const cleaned = instruction.trim();
       if (!activeRunId || !cleaned) return;
       try {
-        await steerRunMutation.mutateAsync({
+        await steerRun({
           runId: activeRunId,
           body: { instruction: cleaned, priority },
           scope: `steer:chat:${activeRunId}:${Date.now()}`,
@@ -518,7 +579,7 @@ export function useAgentChat(
         setError(userMessageOf(cause));
       }
     },
-    [activeRunId, steerRunMutation],
+    [activeRunId, steerRun],
   );
 
   const retry = useCallback(() => {
