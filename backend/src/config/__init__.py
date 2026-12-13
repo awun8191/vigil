@@ -17,7 +17,7 @@ from src.config.logging import (
     reset_request_id,
     set_request_id,
 )
-from src.config.router import create_api_router
+from src.config.router import create_api_router, mount_api_routes
 from src.config.security import (
     SecurityError,
     decrypt_secret,
@@ -46,6 +46,7 @@ __all__ = [
     "get_request_id",
     "get_settings",
     "hash_token",
+    "mount_api_routes",
     "register_exception_handlers",
     "reset_request_id",
     "set_request_id",

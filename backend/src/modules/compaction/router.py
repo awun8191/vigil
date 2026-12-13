@@ -1,7 +1,10 @@
 """Compaction router factory providing context compaction and dry run endpoints."""
 from uuid import UUID
+from typing import Any
+
 from fastapi import APIRouter, Depends, status
 
+from src.config.router import resolve_router
 from src.config.settings import Settings
 from src.dependencies import get_compaction_service, get_current_device
 from src.modules.auth.repository import DeviceDTO
@@ -14,14 +17,14 @@ from src.modules.compaction.data import (
 from src.modules.compaction.repository import CompactionRepository
 
 
-def build_compaction_router(settings: Settings) -> APIRouter:
+def build_compaction_router(settings: Settings, target: Any | None = None) -> APIRouter:
     """
     Build and configure compaction APIRouter instance.
     Endpoints:
       - POST /api/v1/compaction/dry-run
       - POST /api/v1/compaction/run/{run_id}
     """
-    router = APIRouter(prefix="/compaction", tags=["Compaction"])
+    router = resolve_router(target, prefix="/compaction", tags=["Compaction"])
 
     @router.post(
         "/dry-run",

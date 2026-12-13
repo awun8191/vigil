@@ -3,10 +3,13 @@ import hashlib
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import UUID
+from typing import Any
+
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, UploadFile, status
 from fastapi.responses import StreamingResponse
 
 from src.config.exceptions import NotFoundError
+from src.config.router import resolve_router
 from src.config.settings import Settings
 from src.dependencies import (
     _build_artifact_preview,
@@ -48,7 +51,7 @@ from src.modules.runs.stream import (
 )
 
 
-def build_runs_router(settings: Settings) -> APIRouter:
+def build_runs_router(settings: Settings, target: Any | None = None) -> APIRouter:
     """
     Build and configure runs APIRouter instance.
     Endpoints:
@@ -60,7 +63,7 @@ def build_runs_router(settings: Settings) -> APIRouter:
       - GET /api/v1/runs/{id}/events
       - POST /api/v1/runs/{id}/cancel
     """
-    router = APIRouter(prefix="/runs", tags=["Runs"])
+    router = resolve_router(target, prefix="/runs", tags=["Runs"])
 
     @router.get(
         "/configs/default",

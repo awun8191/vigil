@@ -1,11 +1,12 @@
 """Artifacts router factory providing file metadata, registration, and downloads."""
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from fastapi.responses import PlainTextResponse, StreamingResponse
 
 from src.config.exceptions import NotFoundError
+from src.config.router import resolve_router
 from src.config.settings import Settings
 from src.dependencies import get_artifacts_service, get_current_device
 from src.modules.artifacts.data import (
@@ -40,7 +41,7 @@ def safe_join_workspace_path(root: Path, relative_path: str) -> Path:
     return candidate
 
 
-def build_artifacts_router(settings: Settings) -> APIRouter:
+def build_artifacts_router(settings: Settings, target: Any | None = None) -> APIRouter:
     """
     Build and configure artifacts APIRouter instance.
     Endpoints:
@@ -49,7 +50,7 @@ def build_artifacts_router(settings: Settings) -> APIRouter:
       - GET /api/v1/artifacts/run/{run_id}
       - POST /api/v1/artifacts
     """
-    router = APIRouter(prefix="/artifacts", tags=["Artifacts"])
+    router = resolve_router(target, prefix="/artifacts", tags=["Artifacts"])
 
     @router.post(
         "/workspace/upload",

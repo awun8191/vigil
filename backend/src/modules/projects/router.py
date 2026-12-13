@@ -1,11 +1,14 @@
 """Projects router factory providing scoped workspace endpoints."""
 from __future__ import annotations
 
+from typing import Any
+
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
 
 from src.config.exceptions import NotFoundError
+from src.config.router import resolve_router
 from src.config.settings import Settings
 from src.dependencies import get_current_user, get_projects_service
 from src.modules.auth.repository import UserDTO
@@ -20,9 +23,9 @@ from src.modules.projects.repository import ProjectCreateDTO, ProjectUpdateDTO
 from src.modules.projects.service import MAX_UPLOAD_FILE_BYTES, ProjectsService
 
 
-def build_projects_router(settings: Settings) -> APIRouter:
+def build_projects_router(settings: Settings, target: Any | None = None) -> APIRouter:
     """Build and configure projects APIRouter instance."""
-    router = APIRouter(prefix="/projects", tags=["Projects"])
+    router = resolve_router(target, prefix="/projects", tags=["Projects"])
 
     @router.get(
         "",

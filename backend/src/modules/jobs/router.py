@@ -1,10 +1,13 @@
 """Jobs router factory providing queue inspection, monitoring, cancellation, and dispatch."""
 from datetime import datetime, timezone
 from uuid import UUID
+from typing import Any
+
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy import select
 
 from src.config.exceptions import NotFoundError
+from src.config.router import resolve_router
 from src.config.settings import Settings
 from src.dependencies import get_current_device, get_jobs_service
 from src.modules.auth.repository import DeviceDTO
@@ -88,7 +91,7 @@ async def _list_active_inline_runs(
     return synthetic
 
 
-def build_jobs_router(settings: Settings) -> APIRouter:
+def build_jobs_router(settings: Settings, target: Any | None = None) -> APIRouter:
     """
     Build and configure jobs APIRouter instance.
     Endpoints:
@@ -98,7 +101,7 @@ def build_jobs_router(settings: Settings) -> APIRouter:
       - POST /api/v1/jobs/enqueue
       - POST /api/v1/jobs/{id}/cancel
     """
-    router = APIRouter(prefix="/jobs", tags=["Jobs"])
+    router = resolve_router(target, prefix="/jobs", tags=["Jobs"])
 
     @router.get(
         "",

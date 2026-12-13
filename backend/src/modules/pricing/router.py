@@ -1,6 +1,9 @@
 """Pricing router factory: read the rate table and set a rate."""
+from typing import Any
+
 from fastapi import APIRouter, Depends, status
 
+from src.config.router import resolve_router
 from src.config.settings import Settings
 from src.dependencies import get_current_device, get_pricing_service
 from src.modules.auth.repository import DeviceDTO
@@ -9,14 +12,14 @@ from src.modules.pricing.repository import ModelPriceUpsertDTO
 from src.modules.pricing.service import PricingService
 
 
-def build_pricing_router(settings: Settings) -> APIRouter:
+def build_pricing_router(settings: Settings, target: Any | None = None) -> APIRouter:
     """Build and configure the pricing APIRouter.
 
     Endpoints:
       - GET /api/v1/pricing
       - PUT /api/v1/pricing/{model:path}
     """
-    router = APIRouter(prefix="/pricing", tags=["Pricing"])
+    router = resolve_router(target, prefix="/pricing", tags=["Pricing"])
 
     @router.get(
         "",

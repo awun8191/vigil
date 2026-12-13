@@ -135,9 +135,9 @@ def _llm_secret() -> modal.Secret:
 @modal.concurrent(max_inputs=20)
 @modal.asgi_app()
 def vigil_api():
-    from src.main import app as fastapi_app
+    from src.main import create_app
 
-    return fastapi_app
+    return create_app()
 
 
 @app.function(image=api_image, secrets=[_secret(), _llm_secret()], timeout=120)

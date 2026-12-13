@@ -12,8 +12,10 @@ not block.
 """
 from __future__ import annotations
 
+import importlib
 import inspect
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+import threading
+from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
@@ -165,20 +167,21 @@ class Tool:
         return outcome
 
 
-# The tool modules import the shared types above, so they load after the definitions.
-from src.modules.runs.tools.browser import BROWSER_TOOLS  # noqa: E402
-from src.modules.runs.tools.cards import CARD_TOOLS  # noqa: E402
-from src.modules.runs.tools.delivery import DELIVERY_TOOLS  # noqa: E402
-from src.modules.runs.tools.files import FILE_TOOLS  # noqa: E402
-from src.modules.runs.tools.human import HUMAN_TOOLS  # noqa: E402
-from src.modules.runs.tools.memory import MEMORY_TOOLS  # noqa: E402
-from src.modules.runs.tools.search import EXA_TOOLS  # noqa: E402
-from src.modules.runs.tools.shell import SHELL_TOOLS  # noqa: E402
-from src.modules.runs.tools.skills import SKILL_TOOLS  # noqa: E402
-from src.modules.runs.tools.subagents import SUBAGENT_TOOLS  # noqa: E402
-from src.modules.runs.tools.tasks import TASK_TOOLS  # noqa: E402
-from src.modules.runs.tools.vault import VAULT_TOOLS  # noqa: E402
-from src.modules.runs.tools.widgets import WIDGET_TOOLS  # noqa: E402
+_TOOL_MODULE_SPECS: tuple[tuple[str, str], ...] = (
+    ("src.modules.runs.tools.files", "FILE_TOOLS"),
+    ("src.modules.runs.tools.shell", "SHELL_TOOLS"),
+    ("src.modules.runs.tools.delivery", "DELIVERY_TOOLS"),
+    ("src.modules.runs.tools.human", "HUMAN_TOOLS"),
+    ("src.modules.runs.tools.tasks", "TASK_TOOLS"),
+    ("src.modules.runs.tools.skills", "SKILL_TOOLS"),
+    ("src.modules.runs.tools.search", "EXA_TOOLS"),
+    ("src.modules.runs.tools.browser", "BROWSER_TOOLS"),
+    ("src.modules.runs.tools.widgets", "WIDGET_TOOLS"),
+    ("src.modules.runs.tools.cards", "CARD_TOOLS"),
+    ("src.modules.runs.tools.memory", "MEMORY_TOOLS"),
+    ("src.modules.runs.tools.subagents", "SUBAGENT_TOOLS"),
+    ("src.modules.runs.tools.vault", "VAULT_TOOLS"),
+)
 
 
 def build_registry(tools: Sequence[Tool]) -> Mapping[str, Tool]:
@@ -191,24 +194,49 @@ def build_registry(tools: Sequence[Tool]) -> Mapping[str, Tool]:
     return MappingProxyType(registry)
 
 
-#: The core tools of the harness, indexed by name. It is read only.
-TOOLS: Mapping[str, Tool] = build_registry(
-    (
-        *FILE_TOOLS,
-        *SHELL_TOOLS,
-        *DELIVERY_TOOLS,
-        *HUMAN_TOOLS,
-        *TASK_TOOLS,
-        *SKILL_TOOLS,
-        *EXA_TOOLS,
-        *BROWSER_TOOLS,
-        *WIDGET_TOOLS,
-        *CARD_TOOLS,
-        *MEMORY_TOOLS,
-        *SUBAGENT_TOOLS,
-        *VAULT_TOOLS,
-    )
-)
+class _LazyToolRegistry(Mapping[str, Tool]):
+    """Read-only Mapping proxy that hydrates built-in tool submodules on first access."""
+
+    __slots__ = ("_registry", "_lock")
+
+    def __init__(self) -> None:
+        self._registry: Mapping[str, Tool] | None = None
+        self._lock = threading.RLock()
+
+    def _load(self) -> Mapping[str, Tool]:
+        registry = self._registry
+        if registry is not None:
+            return registry
+        with self._lock:
+            if self._registry is not None:
+                return self._registry
+            tools: list[Tool] = []
+            for module_path, attr_name in _TOOL_MODULE_SPECS:
+                mod = importlib.import_module(module_path)
+                tools.extend(getattr(mod, attr_name))
+            self._registry = build_registry(tools)
+            return self._registry
+
+    def __getitem__(self, key: str) -> Tool:
+        return self._load()[key]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._load())
+
+    def __len__(self) -> int:
+        return len(self._load())
+
+    def __contains__(self, key: object) -> bool:
+        return key in self._load()
+
+    def __repr__(self) -> str:
+        if self._registry is None:
+            return f"<{type(self).__name__} (unloaded)>"
+        return repr(self._registry)
+
+
+#: The core tools of the harness, indexed by name. Read-only and lazily hydrated.
+TOOLS: Mapping[str, Tool] = _LazyToolRegistry()
 
 
 

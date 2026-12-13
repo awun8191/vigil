@@ -1,8 +1,11 @@
 """Health router factory providing liveness, readiness, and status probe endpoints."""
 from datetime import datetime, timezone
 
+from typing import Any
+
 from fastapi import APIRouter, Depends, Response, status
 
+from src.config.router import resolve_router
 from src.config.settings import Settings
 from src.modules.health.data import HealthStatusResponse
 from src.modules.health.repository import HealthRepository
@@ -11,7 +14,7 @@ from src.dependencies import get_health_service
 APP_VERSION = "0.1.0"
 
 
-def build_health_router(settings: Settings) -> APIRouter:
+def build_health_router(settings: Settings, target: Any | None = None) -> APIRouter:
     """
     Build and configure health APIRouter instance.
 
@@ -23,7 +26,7 @@ def build_health_router(settings: Settings) -> APIRouter:
     Load balancers and container healthchecks must use /live and /ready. The
     /health report is informational and does not signal routing decisions.
     """
-    router = APIRouter(prefix="/health", tags=["Health"])
+    router = resolve_router(target, prefix="/health", tags=["Health"])
 
     @router.get(
         "",

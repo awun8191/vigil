@@ -1,12 +1,13 @@
 """Connectors router factory providing MCP connector management and sync triggers."""
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 from fastapi import APIRouter, Depends, Query, status
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.config.exceptions import ConflictError, NotFoundError, ValidationError
+from src.config.router import resolve_router
 from src.config.settings import Settings
 from src.dependencies import get_connectors_service, get_current_user, get_jobs_service
 from src.modules.auth.repository import UserDTO
@@ -81,7 +82,7 @@ class MCPDiscoveryResponse(BaseModel):
     status: str
 
 
-def build_connectors_router(settings: Settings) -> APIRouter:
+def build_connectors_router(settings: Settings, target: Any | None = None) -> APIRouter:
     """
     Build and configure connectors APIRouter instance.
     Endpoints:
@@ -94,7 +95,7 @@ def build_connectors_router(settings: Settings) -> APIRouter:
       - GET /api/v1/connectors/mcp-servers
       - DELETE /api/v1/connectors/mcp-servers/{name}
     """
-    router = APIRouter(prefix="/connectors", tags=["Connectors"])
+    router = resolve_router(target, prefix="/connectors", tags=["Connectors"])
 
     @router.get(
         "/accounts",

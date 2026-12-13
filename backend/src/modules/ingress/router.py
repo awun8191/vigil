@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any
 from fastapi import APIRouter, Header, HTTPException, Request, status
 
+from src.config.router import resolve_router
 from src.config.settings import Settings
 from src.integrations.pubsub import EscalationEnvelope, decode_pubsub_push_data
 from src.modules.ingress.escalation import build_isolated_escalation_spec
@@ -12,9 +13,9 @@ from src.modules.ingress.oidc import verify_pubsub_oidc_token
 MAX_WEBHOOK_BODY_BYTES = 256 * 1024
 
 
-def build_ingress_router(settings: Settings) -> APIRouter:
+def build_ingress_router(settings: Settings, target: Any | None = None) -> APIRouter:
     """Build webhook endpoints for GCP Pub/Sub push subscriptions and watch maintenance."""
-    router = APIRouter(prefix="/webhooks", tags=["Webhooks"])
+    router = resolve_router(target, prefix="/webhooks", tags=["Webhooks"])
 
     @router.post(
         "/gmail",
