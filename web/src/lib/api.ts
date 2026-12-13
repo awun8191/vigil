@@ -67,7 +67,7 @@ import type { VigilApi } from './contract';
 import { ApiError, AuthError, NetworkError } from './errors';
 import { idempotencyKey } from './idempotency';
 import { createEventStream } from './sse';
-import { mockApi } from './mock';
+import { mockApi } from '@/lib/mock';
 
 /** Hosted Vigil API. Self-host and Docker override this with `VITE_API_BASE=/api/v1`. */
 export const LIVE_API_BASE =
@@ -79,7 +79,7 @@ const BASE = (configuredBase || LIVE_API_BASE).replace(/\/$/, '');
 /** Base path for the few callers that need raw fetch (voice upload). */
 export const API_BASE = BASE;
 
-export const IS_MOCK = import.meta.env['VITE_VIGIL_MOCK'] === '1';
+export const IS_MOCK = import.meta.env.VITE_VIGIL_MOCK === '1';
 
 /* ------------------------------------------------------------------------------------------- *
  * Auth wiring. The token lives in memory for the session and in IndexedDB across reloads.

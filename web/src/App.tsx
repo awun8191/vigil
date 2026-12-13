@@ -3,12 +3,12 @@ import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation } from 'rea
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AmbientBackground } from '@/components/layout/AmbientBackground';
 import { api, IS_MOCK, setAuthFailureHandler } from '@/lib/api';
-import LandingRoute from '@/routes/LandingRoute';
-import HomeRoute from '@/routes/HomeRoute';
-import PairRoute from '@/routes/PairRoute';
-import ChatRoute from '@/routes/ChatRoute';
 import { useSession } from '@/store/useSession';
 
+const LandingRoute = lazy(() => import('@/routes/LandingRoute'));
+const HomeRoute = lazy(() => import('@/routes/HomeRoute'));
+const PairRoute = lazy(() => import('@/routes/PairRoute'));
+const ChatRoute = lazy(() => import('@/routes/ChatRoute'));
 const SettingsRoute = lazy(() => import('@/routes/SettingsRoute'));
 
 const queryClient = new QueryClient({
