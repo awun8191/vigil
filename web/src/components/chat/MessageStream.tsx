@@ -76,6 +76,7 @@ interface Props {
   messages: StreamMessage[];
   streamedText: string;
   streaming: boolean;
+  activeRunId?: string | null;
   trailing?: ReactNode;
   emptyHint: ReactNode;
 }
@@ -85,7 +86,14 @@ function dayLabel(iso: string): string {
   return d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
 }
 
-export function MessageStream({ messages, streamedText, streaming, trailing, emptyHint }: Props) {
+export function MessageStream({
+  messages,
+  streamedText,
+  streaming,
+  activeRunId = null,
+  trailing,
+  emptyHint,
+}: Props) {
   const seenRef = useRef<Set<string>>(new Set());
   const smoothStreamedText = useSmoothedStreamText(streamedText, streaming);
 
@@ -123,7 +131,12 @@ export function MessageStream({ messages, streamedText, streaming, trailing, emp
       >
         {messages.map((message, index) => (
           <li key={message.id} className="group w-full min-w-0">
-            <MessageItem message={message} divider={dividers[index]} staggerIndex={staggers[index]} />
+            <MessageItem
+              message={message}
+              divider={dividers[index]}
+              staggerIndex={staggers[index]}
+              isActiveRun={Boolean(activeRunId && message.run_id && message.run_id === activeRunId)}
+            />
           </li>
         ))}
 
