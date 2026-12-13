@@ -997,7 +997,41 @@ export const mockApi: VigilApi = {
       const idx = all.findIndex((m) => m.id === beforeId);
       if (idx >= 0) slice = all.slice(0, idx);
     }
-    return later(slice.slice(-limit));
+    const page = slice.slice(-limit);
+    if (!opts?.includeRunData) {
+      return later(page);
+    }
+    const seenStepRuns = new Set<string>();
+    const seenArtifactRuns = new Set<string>();
+    const enriched = page.map((msg) => {
+      if (!msg.run_id) return msg;
+      let run_steps: RunStep[] | null = null;
+      if (msg.role === 'assistant' && !seenStepRuns.has(msg.run_id)) {
+        seenStepRuns.add(msg.run_id);
+        const entry = runs.get(msg.run_id);
+        if (entry) {
+          const steps: RunStep[] = [];
+          for (let i = 0; i < stepScript.length; i += 1) {
+            const rec = mockStepRecord(msg.run_id, i);
+            if (rec.event_type !== 'message_delta') steps.push(rec);
+          }
+          run_steps = steps;
+        } else {
+          run_steps = [];
+        }
+      }
+      let run_artifacts: Artifact[] | null = null;
+      if (!seenArtifactRuns.has(msg.run_id)) {
+        seenArtifactRuns.add(msg.run_id);
+        run_artifacts = [...(mockArtifactsByRun[msg.run_id] ?? [])];
+      }
+      return {
+        ...msg,
+        run_steps,
+        run_artifacts,
+      };
+    });
+    return later(enriched);
   },
 
   sendMessage(sessionId, content) {
