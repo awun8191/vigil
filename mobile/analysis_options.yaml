@@ -10,6 +10,9 @@
 include: package:flutter_lints/flutter.yaml
 
 analyzer:
+  errors:
+    # Flutter 3.47+ deprecated package:flutter/material.dart across all 52 mobile files.
+    deprecated_member_use: ignore
   exclude:
     - build/**
     - android/**
