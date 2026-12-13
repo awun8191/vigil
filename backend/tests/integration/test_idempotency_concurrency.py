@@ -44,10 +44,11 @@ async def test_high_concurrency_in_flight_lock_contention():
 
     concurrency_count = 50
     idempotency_key = "idem-stress-key-single-winner"
+    auth_headers = {"Authorization": "Bearer dev", "Idempotency-Key": idempotency_key}
 
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         tasks = [
-            client.post("/checkout", headers={"Idempotency-Key": idempotency_key})
+            client.post("/checkout", headers=auth_headers)
             for _ in range(concurrency_count)
         ]
         responses = await asyncio.gather(*tasks)
@@ -93,10 +94,11 @@ async def test_high_concurrency_post_completion_replay():
         return {"charge_id": "ch_777", "amount": 5000}
 
     idempotency_key = "idem-replay-key-001"
+    auth_headers = {"Authorization": "Bearer dev", "Idempotency-Key": idempotency_key}
 
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         # Initial request
-        init_res = await client.post("/charge", headers={"Idempotency-Key": idempotency_key})
+        init_res = await client.post("/charge", headers=auth_headers)
         assert init_res.status_code == 200
         assert init_res.json() == {"charge_id": "ch_777", "amount": 5000}
         assert init_res.headers.get("idempotent-replayed") is None
@@ -105,7 +107,7 @@ async def test_high_concurrency_post_completion_replay():
         # Fire 50 concurrent replay requests
         concurrency_count = 50
         tasks = [
-            client.post("/charge", headers={"Idempotency-Key": idempotency_key})
+            client.post("/charge", headers=auth_headers)
             for _ in range(concurrency_count)
         ]
         responses = await asyncio.gather(*tasks)
@@ -149,7 +151,12 @@ async def test_interleaved_multi_key_concurrency_race():
         for key_idx in range(num_keys):
             key = f"multi-race-key-{key_idx}"
             for _ in range(concurrency_per_key):
-                tasks.append(client.post(f"/resource/{key}", headers={"Idempotency-Key": key}))
+                tasks.append(
+                    client.post(
+                        f"/resource/{key}",
+                        headers={"Authorization": "Bearer dev", "Idempotency-Key": key},
+                    )
+                )
 
         responses = await asyncio.gather(*tasks)
 
@@ -183,11 +190,12 @@ async def test_concurrency_with_handler_exception_releases_lock():
         return {"recovered": True}
 
     key = "idem-failure-release-key"
+    auth_headers = {"Authorization": "Bearer dev", "Idempotency-Key": key}
 
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         # Request 1 fails while Request 2 is concurrent
-        t1 = client.post("/flaky-mutation", headers={"Idempotency-Key": key})
-        t2 = client.post("/flaky-mutation", headers={"Idempotency-Key": key})
+        t1 = client.post("/flaky-mutation", headers=auth_headers)
+        t2 = client.post("/flaky-mutation", headers=auth_headers)
         
         # t1 will raise RuntimeError in client due to Starlette raising it
         results = await asyncio.gather(t1, t2, return_exceptions=True)
@@ -201,11 +209,11 @@ async def test_concurrency_with_handler_exception_releases_lock():
         assert http_responses[0].status_code == 409
 
         # Lock should now be released
-        assert await store.get(key) is None
+        assert len(store._entries) == 0
 
         # Subsequent retry should succeed
         should_fail = False
-        retry_res = await client.post("/flaky-mutation", headers={"Idempotency-Key": key})
+        retry_res = await client.post("/flaky-mutation", headers=auth_headers)
         assert retry_res.status_code == 200
         assert retry_res.json() == {"recovered": True}
 
@@ -231,7 +239,11 @@ async def test_full_pipeline_concurrency_headers_and_context_isolation():
         tasks = [
             client.post(
                 "/api/v1/test-concurrency",
-                headers={"Idempotency-Key": key, "X-Request-ID": f"client-req-{idx}"},
+                headers={
+                    "Authorization": "Bearer dev",
+                    "Idempotency-Key": key,
+                    "X-Request-ID": f"client-req-{idx}",
+                },
             )
             for idx in range(concurrency)
         ]

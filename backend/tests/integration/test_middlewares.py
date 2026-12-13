@@ -211,12 +211,12 @@ async def test_idempotency_replay_success():
         return {"count": execution_count}
 
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-        r1 = await client.post("/action", headers={"Idempotency-Key": "action-1"})
+        r1 = await client.post("/action", headers={"Authorization": "Bearer dev", "Idempotency-Key": "action-1"})
         assert r1.status_code == 200
         assert r1.json() == {"count": 1}
         assert r1.headers.get("idempotent-replayed") is None
 
-        r2 = await client.post("/action", headers={"Idempotency-Key": "action-1"})
+        r2 = await client.post("/action", headers={"Authorization": "Bearer dev", "Idempotency-Key": "action-1"})
         assert r2.status_code == 200
         assert r2.json() == {"count": 1}
         assert r2.headers.get("idempotent-replayed") == "true"
@@ -234,8 +234,8 @@ async def test_idempotency_in_flight_conflict_returns_409():
         return {"ok": True}
 
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-        t1 = client.post("/slow-action", headers={"Idempotency-Key": "concurrent-key"})
-        t2 = client.post("/slow-action", headers={"Idempotency-Key": "concurrent-key"})
+        t1 = client.post("/slow-action", headers={"Authorization": "Bearer dev", "Idempotency-Key": "concurrent-key"})
+        t2 = client.post("/slow-action", headers={"Authorization": "Bearer dev", "Idempotency-Key": "concurrent-key"})
         res1, res2 = await asyncio.gather(t1, t2)
         statuses = {res1.status_code, res2.status_code}
         assert 200 in statuses
@@ -254,12 +254,12 @@ async def test_idempotency_invalid_keys_return_422():
 
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         # Blank key
-        r_blank = await client.post("/action", headers={"Idempotency-Key": "   "})
+        r_blank = await client.post("/action", headers={"Authorization": "Bearer dev", "Idempotency-Key": "   "})
         assert r_blank.status_code == 422
         assert r_blank.json()["code"] == "INVALID_IDEMPOTENCY_KEY"
 
         # Oversized key (>256 chars)
-        r_over = await client.post("/action", headers={"Idempotency-Key": "x" * 257})
+        r_over = await client.post("/action", headers={"Authorization": "Bearer dev", "Idempotency-Key": "x" * 257})
         assert r_over.status_code == 422
         assert r_over.json()["code"] == "INVALID_IDEMPOTENCY_KEY"
 
@@ -279,11 +279,11 @@ async def test_idempotency_error_responses_not_cached():
         return {"recovered": True}
 
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-        r1 = await client.post("/flaky", headers={"Idempotency-Key": "flaky-key"})
+        r1 = await client.post("/flaky", headers={"Authorization": "Bearer dev", "Idempotency-Key": "flaky-key"})
         assert r1.status_code == 500
-        assert await store.get("flaky-key") is None
+        assert len(store._entries) == 0
 
-        r2 = await client.post("/flaky", headers={"Idempotency-Key": "flaky-key"})
+        r2 = await client.post("/flaky", headers={"Authorization": "Bearer dev", "Idempotency-Key": "flaky-key"})
         assert r2.status_code == 200
         assert r2.json() == {"recovered": True}
         assert attempts == 2
@@ -300,8 +300,8 @@ async def test_idempotency_exception_releases_lock():
 
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         with pytest.raises(RuntimeError):
-            await client.post("/crash", headers={"Idempotency-Key": "crash-key"})
-        assert await store.get("crash-key") is None
+            await client.post("/crash", headers={"Authorization": "Bearer dev", "Idempotency-Key": "crash-key"})
+        assert len(store._entries) == 0
 
 
 # --- Combined Middleware Pipeline Tests ---
@@ -330,7 +330,7 @@ async def test_full_pipeline_headers_and_error_propagation():
 
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         # Initial post
-        r1 = await client.post("/items", headers={"Idempotency-Key": "order-123"})
+        r1 = await client.post("/items", headers={"Authorization": "Bearer dev", "Idempotency-Key": "order-123"})
         assert r1.status_code == 200
         req_id_1 = r1.headers.get("x-request-id")
         assert req_id_1 is not None
@@ -341,7 +341,11 @@ async def test_full_pipeline_headers_and_error_propagation():
         # Replay post with new client correlation ID
         r2 = await client.post(
             "/items",
-            headers={"Idempotency-Key": "order-123", "X-Request-ID": "custom-second-id"},
+            headers={
+                "Authorization": "Bearer dev",
+                "Idempotency-Key": "order-123",
+                "X-Request-ID": "custom-second-id",
+            },
         )
         assert r2.status_code == 200
         assert r2.headers.get("x-request-id") == "custom-second-id"
@@ -352,7 +356,11 @@ async def test_full_pipeline_headers_and_error_propagation():
         # Error response from IdempotencyMiddleware gets Request-ID and Timing headers
         r_err = await client.post(
             "/items",
-            headers={"Idempotency-Key": "   ", "X-Request-ID": "trace-422"},
+            headers={
+                "Authorization": "Bearer dev",
+                "Idempotency-Key": "   ",
+                "X-Request-ID": "trace-422",
+            },
         )
         assert r_err.status_code == 422
         assert r_err.headers.get("x-request-id") == "trace-422"
