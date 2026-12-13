@@ -75,11 +75,15 @@ DEPLOY_ARGS=(
   --set-env-vars="APP_ENV=production,EMBED_WORKER=false,RUN_DISPATCH_MODE=inline,EMBEDDING_PROVIDER=workers_ai,WIDGET_REFRESH_ENABLED=false,LOG_LEVEL=INFO"
 )
 
+# Runtime env vars in ${ENV_VARS_FILE} (or existing Cloud Run env vars) must include
+# PUBSUB_WEBHOOK_AUDIENCE (e.g., https://vigil-api-xxxx.a.run.app) and
+# PUBSUB_SERVICE_ACCOUNT_EMAIL (the Pub/Sub OIDC push service account) so that
+# /api/v1/webhooks/* endpoints can verify Pub/Sub OIDC tokens (they fail closed when unset).
 if [[ -f "${ENV_VARS_FILE}" ]]; then
   echo "==> Loading runtime environment variables from ${ENV_VARS_FILE}"
   DEPLOY_ARGS+=(--env-vars-file="${ENV_VARS_FILE}")
 else
-  echo "!! Note: ${ENV_VARS_FILE} not found; keeping existing Cloud Run env vars."
+  echo "!! Note: ${ENV_VARS_FILE} not found; keeping existing Cloud Run env vars (ensure PUBSUB_WEBHOOK_AUDIENCE and PUBSUB_SERVICE_ACCOUNT_EMAIL are set)."
 fi
 
 echo "==> Deploying ${SERVICE_NAME} to Cloud Run (${REGION})"

@@ -49,31 +49,45 @@ async def verify_pubsub_oidc_token(
             code="MISSING_WEBHOOK_TOKEN",
         )
 
+    expected_aud = (settings.PUBSUB_WEBHOOK_AUDIENCE or "").strip()
+    expected_email = (settings.PUBSUB_SERVICE_ACCOUNT_EMAIL or "").strip().lower()
+    if not expected_aud or not expected_email:
+        raise UnauthorizedError(
+            message="Pub/Sub webhook OIDC verification is not configured",
+            code="WEBHOOK_OIDC_UNCONFIGURED",
+        )
+
     fetcher = fetch_claims or _default_fetch_tokeninfo
     claims = await fetcher(token)
+    if not isinstance(claims, Mapping):
+        raise UnauthorizedError(
+            message="Malformed OIDC token claims",
+            code="INVALID_WEBHOOK_TOKEN",
+        )
 
-    issuer = str(claims.get("iss") or "")
-    if issuer and issuer not in _VALID_ISSUERS:
+    issuer = str(claims.get("iss") or "").strip()
+    if issuer not in _VALID_ISSUERS:
         raise UnauthorizedError(
             message="Unexpected OIDC token issuer",
             code="INVALID_WEBHOOK_TOKEN",
         )
 
-    expected_aud = (settings.PUBSUB_WEBHOOK_AUDIENCE or "").strip()
-    if expected_aud and str(claims.get("aud") or "") != expected_aud:
+    if str(claims.get("aud") or "").strip() != expected_aud:
         raise UnauthorizedError(
             message="Pub/Sub OIDC audience mismatch",
             code="INVALID_WEBHOOK_TOKEN",
         )
 
-    expected_email = (settings.PUBSUB_SERVICE_ACCOUNT_EMAIL or "").strip().lower()
-    if expected_email:
-        actual_email = str(claims.get("email") or "").strip().lower()
-        email_verified = str(claims.get("email_verified") or "").lower() in ("true", "1")
-        if actual_email != expected_email or not email_verified:
-            raise UnauthorizedError(
-                message="Pub/Sub OIDC service account mismatch",
-                code="INVALID_WEBHOOK_TOKEN",
-            )
+    actual_email = str(claims.get("email") or "").strip().lower()
+    raw_email_verified = claims.get("email_verified")
+    if isinstance(raw_email_verified, bool):
+        email_verified = raw_email_verified
+    else:
+        email_verified = str(raw_email_verified or "").strip().lower() in ("true", "1")
+    if actual_email != expected_email or not email_verified:
+        raise UnauthorizedError(
+            message="Pub/Sub OIDC service account mismatch",
+            code="INVALID_WEBHOOK_TOKEN",
+        )
 
     return claims

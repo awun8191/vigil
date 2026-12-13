@@ -70,6 +70,157 @@ async def test_oidc_rejects_missing_or_mismatched_tokens() -> None:
     assert claims["aud"] == "https://vigil-api.run.app"
 
 
+@pytest.mark.asyncio
+async def test_oidc_fails_closed_when_unconfigured_or_claims_invalid() -> None:
+    valid_claims = {
+        "iss": "https://accounts.google.com",
+        "aud": "https://vigil-api.run.app",
+        "email": "pubsub@vigil-cloud-api.iam.gserviceaccount.com",
+        "email_verified": True,
+    }
+
+    async def _return_valid(_token: str):  # type: ignore[no-untyped-def]
+        return valid_claims
+
+    # Empty PUBSUB_WEBHOOK_AUDIENCE must fail closed before accepting any token
+    no_aud_settings = Settings(
+        _env_file=None,
+        PUBSUB_WEBHOOK_AUDIENCE="",
+        PUBSUB_SERVICE_ACCOUNT_EMAIL="pubsub@vigil-cloud-api.iam.gserviceaccount.com",
+    )
+    with pytest.raises(UnauthorizedError):
+        await verify_pubsub_oidc_token("Bearer tok", no_aud_settings, fetch_claims=_return_valid)
+
+    # Empty PUBSUB_SERVICE_ACCOUNT_EMAIL must fail closed before accepting any token
+    no_email_settings = Settings(
+        _env_file=None,
+        PUBSUB_WEBHOOK_AUDIENCE="https://vigil-api.run.app",
+        PUBSUB_SERVICE_ACCOUNT_EMAIL="",
+    )
+    with pytest.raises(UnauthorizedError):
+        await verify_pubsub_oidc_token("Bearer tok", no_email_settings, fetch_claims=_return_valid)
+
+    configured = Settings(
+        _env_file=None,
+        PUBSUB_WEBHOOK_AUDIENCE="https://vigil-api.run.app",
+        PUBSUB_SERVICE_ACCOUNT_EMAIL="pubsub@vigil-cloud-api.iam.gserviceaccount.com",
+    )
+
+    # Boolean True for email_verified must be accepted
+    accepted = await verify_pubsub_oidc_token("Bearer tok", configured, fetch_claims=_return_valid)
+    assert accepted["email"] == "pubsub@vigil-cloud-api.iam.gserviceaccount.com"
+
+    # Missing iss claim must be rejected
+    async def _missing_iss(_token: str):  # type: ignore[no-untyped-def]
+        return {
+            "aud": "https://vigil-api.run.app",
+            "email": "pubsub@vigil-cloud-api.iam.gserviceaccount.com",
+            "email_verified": "true",
+        }
+
+    with pytest.raises(UnauthorizedError):
+        await verify_pubsub_oidc_token("Bearer tok", configured, fetch_claims=_missing_iss)
+
+    # email_verified=false (string or boolean) must be rejected
+    for unverified_value in ("false", False, "0", "", None):
+
+        async def _unverified(_token: str, val=unverified_value):  # type: ignore[no-untyped-def]
+            return {
+                "iss": "https://accounts.google.com",
+                "aud": "https://vigil-api.run.app",
+                "email": "pubsub@vigil-cloud-api.iam.gserviceaccount.com",
+                "email_verified": val,
+            }
+
+        with pytest.raises(UnauthorizedError):
+            await verify_pubsub_oidc_token("Bearer tok", configured, fetch_claims=_unverified)
+
+    # Mismatched service account email must be rejected
+    async def _wrong_email(_token: str):  # type: ignore[no-untyped-def]
+        return {
+            "iss": "https://accounts.google.com",
+            "aud": "https://vigil-api.run.app",
+            "email": "attacker@example.com",
+            "email_verified": "true",
+        }
+
+    with pytest.raises(UnauthorizedError):
+        await verify_pubsub_oidc_token("Bearer tok", configured, fetch_claims=_wrong_email)
+
+
+def test_webhook_endpoints_fail_closed_with_tokeninfo_stub(monkeypatch: pytest.MonkeyPatch) -> None:
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    import threading
+    from fastapi.testclient import TestClient
+    from src.main import create_app
+    from src.modules.ingress import oidc
+
+    current_claims: dict[str, object] = {}
+
+    class _TokenInfoHandler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802
+            body = json.dumps(current_claims).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+    server = HTTPServer(("127.0.0.1", 0), _TokenInfoHandler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    monkeypatch.setattr(oidc, "_TOKENINFO_URL", f"http://127.0.0.1:{port}/tokeninfo")
+
+    try:
+        app = create_app(Settings(_env_file=None, APP_ENV="test"))
+        client = TestClient(app)
+
+        gmail_payload = {
+            "message": {
+                "data": base64.b64encode(
+                    json.dumps({"emailAddress": "victim@example.com", "historyId": "12345"}).encode()
+                ).decode()
+            }
+        }
+
+        current_claims.clear()
+        current_claims.update(
+            {
+                "iss": "https://accounts.google.com",
+                "aud": "https://other-service.example.com",
+                "email": "unrelated@example.com",
+                "email_verified": "false",
+            }
+        )
+        res_gmail = client.post(
+            "/api/v1/webhooks/gmail",
+            headers={"Authorization": "Bearer inert-unrelated-google-id-token"},
+            json=gmail_payload,
+        )
+        assert res_gmail.status_code in (401, 403, 503)
+
+        current_claims.clear()
+        current_claims.update(
+            {
+                "aud": "other-audience",
+                "email": "unrelated@example.com",
+                "email_verified": "false",
+            }
+        )
+        res_renew = client.post(
+            "/api/v1/webhooks/maintenance/renew-watches",
+            headers={"Authorization": "Bearer inert-unrelated-google-id-token"},
+        )
+        assert res_renew.status_code in (401, 403, 503)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 def test_monotonic_cursor_never_regresses() -> None:
     assert _monotonic_cursor_max(None, "984721") == "984721"
     assert _monotonic_cursor_max("984721", "984700") == "984721"
