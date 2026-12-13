@@ -77,6 +77,10 @@ jobs:
         working-directory: web
         run: npm run build
 
+      - name: Audit production bundle
+        working-directory: web
+        run: npm run audit:bundle
+
   mobile:
     name: Mobile analyze and test
     runs-on: ubuntu-latest
