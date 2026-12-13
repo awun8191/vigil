@@ -5,6 +5,7 @@ import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import 'katex/dist/katex.min.css';
 import { Check, Copy, ArrowUpRight, Terminal, FileCode2 } from 'lucide-react';
+import { ScrollableRegion } from '@/components/ui/ScrollableRegion';
 
 interface CodeBlockProps {
   language: string;
@@ -77,9 +78,13 @@ export function CodeBlock({ language, code }: CodeBlockProps) {
           </button>
         </div>
 
-        <pre className="scroll-soft max-w-full overscroll-x-contain overflow-x-auto p-3.5 font-mono text-[13px] leading-[1.65] text-[var(--text)]">
+        <ScrollableRegion
+          as="pre"
+          label={language ? `${language} code block` : 'Code block'}
+          className="scroll-soft max-w-full overscroll-x-contain overflow-x-auto rounded-b-squircle-sm p-3.5 font-mono text-[13px] leading-[1.65] text-[var(--text)]"
+        >
           <code className="block min-w-0">{code}</code>
-        </pre>
+        </ScrollableRegion>
       </div>
     </div>
   );
@@ -202,11 +207,14 @@ const MARKDOWN_COMPONENTS: ReactMarkdownProps['components'] = {
   table({ children }) {
     return (
       <div className="my-4 w-full max-w-full overflow-hidden rounded-[12px] border border-[var(--border)] bg-[color-mix(in_srgb,var(--text)_2.5%,transparent)] shadow-xs">
-        <div className="scroll-soft w-full max-w-full overscroll-x-contain overflow-x-auto">
+        <ScrollableRegion
+          label="Table"
+          className="scroll-soft w-full max-w-full overscroll-x-contain overflow-x-auto rounded-[12px]"
+        >
           <table className="w-max min-w-full border-collapse text-left text-[13.5px] leading-[1.45] tabular-nums">
             {children}
           </table>
-        </div>
+        </ScrollableRegion>
       </div>
     );
   },

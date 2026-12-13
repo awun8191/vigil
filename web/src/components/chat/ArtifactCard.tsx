@@ -18,6 +18,7 @@ import { api } from '@/lib/api';
 import type { Artifact, RunStepEvent } from '@/types';
 import { buildThemedMicroAppSrcDoc } from '@/components/widgets/microAppTheme';
 import { DocumentModal } from '@/components/ui/DocumentModal';
+import { ScrollableRegion } from '@/components/ui/ScrollableRegion';
 import { MarkdownContent } from './MarkdownContent';
 
 export const PINNED_WIDGETS_STORAGE_KEY = 'vigil_pinned_widgets';
@@ -668,9 +669,13 @@ export function ArtifactCard({
                     className="h-[340px] w-full border-0"
                   />
                 ) : item.preview ? (
-                  <pre className="max-h-48 overflow-y-auto whitespace-pre-wrap font-mono text-[12px] leading-[1.6] text-[var(--text-muted)]">
+                  <ScrollableRegion
+                    as="pre"
+                    label={`${item.name} preview`}
+                    className="scroll-soft max-h-48 overflow-y-auto whitespace-pre-wrap p-3 font-mono text-[12px] leading-[1.6] text-[var(--text-muted)]"
+                  >
                     {item.preview}
-                  </pre>
+                  </ScrollableRegion>
                 ) : (
                   <div className="flex h-28 items-center justify-center text-[12px] text-[var(--text-muted)]">
                     {loadingBlob ? 'Loading PDF preview...' : 'PDF document ready'}
@@ -699,7 +704,10 @@ export function ArtifactCard({
                 ) : null}
 
                 {currentSheet && currentSheet.rows.length > 0 ? (
-                  <div className="scroll-soft max-h-[280px] overflow-auto rounded-[8px] border border-[var(--border)]">
+                  <ScrollableRegion
+                    label={`${item.name} spreadsheet preview`}
+                    className="scroll-soft max-h-[280px] overflow-auto rounded-[8px] border border-[var(--border)]"
+                  >
                     <table className="w-full border-collapse text-left font-mono text-[12px]">
                       <thead className="sticky top-0 bg-[color-mix(in_srgb,var(--surface-solid)_95%,transparent)] text-[var(--text)] shadow-xs">
                         <tr>
@@ -731,7 +739,7 @@ export function ArtifactCard({
                         ))}
                       </tbody>
                     </table>
-                  </div>
+                  </ScrollableRegion>
                 ) : (
                   <p className="text-[12px] text-[var(--text-muted)]">
                     Spreadsheet ready for download.
@@ -749,24 +757,34 @@ export function ArtifactCard({
               </div>
             ) : (
               /* Markdown, DOCX, or Plain Text */
-              <button
-                type="button"
-                onClick={openViewer}
-                aria-label={`Open ${item.name}`}
-                className="relative block max-h-72 w-full cursor-pointer overflow-hidden text-left"
-              >
-                {item.format === 'markdown' ? (
-                  <MarkdownContent
-                    content={fullText ?? item.preview ?? '*Document ready.*'}
-                    className="text-[13px]"
+              <div className="space-y-2.5">
+                <div className="relative max-h-72 w-full overflow-hidden text-left">
+                  {item.format === 'markdown' ? (
+                    <MarkdownContent
+                      content={fullText ?? item.preview ?? '*Document ready.*'}
+                      className="text-[13px]"
+                    />
+                  ) : (
+                    <pre className="whitespace-pre-wrap font-mono text-[12px] leading-[1.6] text-[var(--text-muted)]">
+                      {fullText ?? item.preview ?? 'Document ready.'}
+                    </pre>
+                  )}
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-[var(--hark-card-bg)] to-transparent"
                   />
-                ) : (
-                  <pre className="whitespace-pre-wrap font-mono text-[12px] leading-[1.6] text-[var(--text-muted)]">
-                    {fullText ?? item.preview ?? 'Document ready.'}
-                  </pre>
-                )}
-                <div className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-[var(--hark-card-bg)] to-transparent" />
-              </button>
+                </div>
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={openViewer}
+                    aria-label={`Open full document: ${item.name}`}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--panel-inset-strong)] px-3 py-1 text-[11.5px] font-medium text-[var(--text)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--card-hover)]"
+                  >
+                    Open full document
+                  </button>
+                </div>
+              </div>
             )}
           </div>
         )}
@@ -866,9 +884,13 @@ export function ArtifactCard({
                     />
                   </div>
                 ) : (
-                  <pre className="scroll-soft h-full overflow-auto whitespace-pre px-5 py-4 font-mono text-[12.5px] leading-[1.72] text-[var(--text)]">
+                  <ScrollableRegion
+                    as="pre"
+                    label={`${item.name} HTML source`}
+                    className="scroll-soft h-full overflow-auto whitespace-pre px-5 py-4 font-mono text-[12.5px] leading-[1.72] text-[var(--text)]"
+                  >
                     {documentText || 'No HTML content available.'}
-                  </pre>
+                  </ScrollableRegion>
                 )
               ) : item.format === 'pdf' ? (
                 effectiveBlobUrl ? (
@@ -903,7 +925,10 @@ export function ArtifactCard({
                     </div>
                   ) : null}
 
-                  <div className="scroll-soft min-h-0 flex-1 overflow-auto">
+                  <ScrollableRegion
+                    label={`${item.name} spreadsheet`}
+                    className="scroll-soft min-h-0 flex-1 overflow-auto"
+                  >
                     {currentSheet && currentSheet.rows.length > 0 ? (
                       <table className="w-full border-collapse text-left text-[12.5px]">
                         <thead className="sticky top-0 z-10 bg-[var(--hark-card-bg)]">
@@ -941,10 +966,13 @@ export function ArtifactCard({
                         {loadingBlob ? 'Loading table...' : 'No rows to display.'}
                       </p>
                     )}
-                  </div>
+                  </ScrollableRegion>
                 </div>
               ) : (
-                <div className="scroll-soft h-full overflow-y-auto">
+                <ScrollableRegion
+                  label={`${item.name} document`}
+                  className="scroll-soft h-full overflow-y-auto"
+                >
                   <article className="mx-auto w-full max-w-[72ch] px-6 py-9 sm:px-10">
                     {item.format === 'markdown' ? (
                       <MarkdownContent content={documentText} />
@@ -968,7 +996,7 @@ export function ArtifactCard({
                       </pre>
                     )}
                   </article>
-                </div>
+                </ScrollableRegion>
               )}
             </div>
             </div>

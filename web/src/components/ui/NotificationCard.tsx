@@ -121,37 +121,30 @@ export function NotificationCard({
           <div
             role="group"
             aria-label="Actionable observation pill"
-            className="mt-3 flex min-h-[44px] w-full items-center justify-between gap-3 rounded-full border border-[var(--border)] bg-[var(--verb-pill-secondary-bg)] p-[6px] pl-[6px] pr-4 shadow-[var(--shadow-rim)] backdrop-blur-md transition-all hover:border-[var(--border-strong)] hover:bg-[var(--verb-pill-secondary-hover-bg)]"
+            className="mt-3 flex min-h-[44px] w-full items-center justify-between gap-3 rounded-full border border-[var(--border)] bg-[var(--verb-pill-secondary-bg)] p-[6px] pl-[6px] pr-3 shadow-[var(--shadow-rim)] backdrop-blur-md transition-all hover:border-[var(--border-strong)] hover:bg-[var(--verb-pill-secondary-hover-bg)]"
           >
-            <div
-              className="flex min-w-0 flex-1 items-center gap-3 cursor-pointer"
-              onClick={onNotchClick}
+            <button
+              type="button"
+              onClick={(e) => onVerbClick?.(e)}
+              className="inline-flex h-[32px] shrink-0 cursor-pointer items-center justify-center rounded-full bg-[var(--verb-pill-bg)] px-3.5 text-[13px] font-semibold text-[var(--verb-pill-text)] shadow-sm transition-all hover:bg-[var(--verb-pill-hover-bg)] active:scale-95"
             >
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onVerbClick?.(e);
-                }}
-                className="inline-flex h-[32px] shrink-0 items-center justify-center rounded-full bg-[var(--verb-pill-bg)] px-3.5 text-[13px] font-semibold text-[var(--verb-pill-text)] shadow-sm transition-all hover:bg-[var(--verb-pill-hover-bg)] active:scale-95"
-              >
-                {verb}
-              </button>
+              {verb}
+            </button>
+            <button
+              type="button"
+              onClick={(e) => onNotchClick?.(e)}
+              title="Deep-link to action"
+              className="group flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 rounded-full py-1 pl-0.5 pr-1 text-left transition-colors"
+            >
               <span className="truncate text-[13px] font-medium leading-normal text-[var(--text)]">
                 {pillText ?? title}
               </span>
-            </div>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onNotchClick?.(e);
-              }}
-              className="shrink-0 p-1 font-mono text-[16px] font-light leading-none text-[var(--text-muted)] transition-colors hover:text-[var(--text)]"
-              title="Deep-link to action"
-              aria-label="Deep-link to action"
-            >
-              ⌝
+              <span
+                aria-hidden="true"
+                className="shrink-0 p-1 font-mono text-[16px] font-light leading-none text-[var(--text-muted)] transition-colors group-hover:text-[var(--text)]"
+              >
+                ⌝
+              </span>
             </button>
           </div>
         ) : null}
