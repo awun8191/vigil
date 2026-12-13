@@ -360,3 +360,260 @@ async def test_multi_tool_run_under_token_limit_does_not_spam_compaction() -> No
     assert compaction_steps == []
     assert fast_llm.calls == []
 
+
+@pytest.mark.asyncio
+async def test_five_turn_run_caches_session_history_and_clears_on_completion() -> None:
+    """A 5-turn RunLoop.run loads and compacts prior session history once, then clears cache."""
+    from tests.unit.loop_fakes import text_response, tool_response
+
+    journal = InMemoryRunJournal()
+    config = agent_config(approval_policy={"echo": "local"})
+    await journal.save_config(config)
+    session_id = uuid4()
+    base = datetime(2026, 11, 19, 12, 0, tzinfo=timezone.utc)
+
+    # Seed 6 prior turns (above MIN_INTERACTION_BARRIER, below overflow threshold).
+    prior_run = await journal.create_run(RunCreateDTO(config_id=config.id))
+    for turn in range(1, 7):
+        await journal.append_message(
+            MessageCreateDTO(
+                run_id=prior_run.id,
+                session_id=session_id,
+                role="user",
+                content=f"Prior question {turn}",
+            )
+        )
+        journal.messages[prior_run.id][-1] = type(journal.messages[prior_run.id][-1])(
+            **{
+                **journal.messages[prior_run.id][-1].__dict__,
+                "created_at": base + timedelta(seconds=turn * 2),
+            }
+        )
+        await journal.append_message(
+            MessageCreateDTO(
+                run_id=prior_run.id,
+                session_id=session_id,
+                role="assistant",
+                content=f"Prior answer {turn}",
+            )
+        )
+        journal.messages[prior_run.id][-1] = type(journal.messages[prior_run.id][-1])(
+            **{
+                **journal.messages[prior_run.id][-1].__dict__,
+                "created_at": base + timedelta(seconds=turn * 2 + 1),
+            }
+        )
+
+    compactor = CompactionService(session=None, settings=Settings(), fast_llm=RecordingFastLLM())
+
+    counts = {"get_state": 0, "list_history": 0, "compact_session": 0}
+    orig_get_state = journal.get_session_compaction_state
+    orig_list_history = journal.list_session_history
+    orig_compact_session = compactor.compact_session_history
+
+    async def tracked_get_state(*args: Any, **kwargs: Any) -> Any:
+        counts["get_state"] += 1
+        return await orig_get_state(*args, **kwargs)
+
+    async def tracked_list_history(*args: Any, **kwargs: Any) -> Any:
+        counts["list_history"] += 1
+        return await orig_list_history(*args, **kwargs)
+
+    async def tracked_compact_session(*args: Any, **kwargs: Any) -> Any:
+        counts["compact_session"] += 1
+        return await orig_compact_session(*args, **kwargs)
+
+    journal.get_session_compaction_state = tracked_get_state  # type: ignore[method-assign]
+    journal.list_session_history = tracked_list_history  # type: ignore[method-assign]
+    compactor.compact_session_history = tracked_compact_session  # type: ignore[method-assign]
+
+    responses = [
+        tool_response(("call-1", "echo", {"n": 1})),
+        tool_response(("call-2", "echo", {"n": 2})),
+        tool_response(("call-3", "echo", {"n": 3})),
+        tool_response(("call-4", "echo", {"n": 4})),
+        text_response("Completed after 5 turns."),
+    ]
+    model = ScriptedModel(responses)
+
+    run = await journal.create_run(RunCreateDTO(config_id=config.id))
+    await journal.append_message(
+        MessageCreateDTO(
+            run_id=run.id,
+            session_id=session_id,
+            role="user",
+            content="Run five turns.",
+        )
+    )
+
+    loop = RunLoop(
+        journal=journal,
+        model=model,
+        tools=FakeToolExecutor(),
+        compactor=compactor,
+    )
+    finished = await loop.run(run.id)
+
+    assert finished.status == "completed"
+    assert len(model.calls) == 5
+    assert counts == {"get_state": 1, "list_history": 1, "compact_session": 1}
+    assert loop._session_history_cache == {}
+
+
+@pytest.mark.asyncio
+async def test_run_loop_iterate_cache_misses_on_different_run_or_session() -> None:
+    """Calling RunLoop.iterate with a different run_id or session_id misses the cache."""
+    from tests.unit.loop_fakes import text_response, tool_response
+
+    journal = InMemoryRunJournal()
+    config = agent_config(approval_policy={"echo": "local"})
+    await journal.save_config(config)
+    session_a = uuid4()
+    session_b = uuid4()
+
+    # Seed one prior message in each session so compact_session_history is eligible.
+    for sid in (session_a, session_b):
+        seed = await journal.create_run(RunCreateDTO(config_id=config.id))
+        await journal.append_message(
+            MessageCreateDTO(run_id=seed.id, session_id=sid, role="user", content="Seed")
+        )
+
+    compactor = CompactionService(session=None, settings=Settings(), fast_llm=RecordingFastLLM())
+    counts = {"get_state": 0, "list_history": 0, "compact_session": 0}
+    orig_get_state = journal.get_session_compaction_state
+    orig_list_history = journal.list_session_history
+    orig_compact_session = compactor.compact_session_history
+
+    async def tracked_get_state(*args: Any, **kwargs: Any) -> Any:
+        counts["get_state"] += 1
+        return await orig_get_state(*args, **kwargs)
+
+    async def tracked_list_history(*args: Any, **kwargs: Any) -> Any:
+        counts["list_history"] += 1
+        return await orig_list_history(*args, **kwargs)
+
+    async def tracked_compact_session(*args: Any, **kwargs: Any) -> Any:
+        counts["compact_session"] += 1
+        return await orig_compact_session(*args, **kwargs)
+
+    journal.get_session_compaction_state = tracked_get_state  # type: ignore[method-assign]
+    journal.list_session_history = tracked_list_history  # type: ignore[method-assign]
+    compactor.compact_session_history = tracked_compact_session  # type: ignore[method-assign]
+
+    run1 = await journal.create_run(RunCreateDTO(config_id=config.id))
+    await journal.append_message(
+        MessageCreateDTO(run_id=run1.id, session_id=session_a, role="user", content="Run 1")
+    )
+    run2 = await journal.create_run(RunCreateDTO(config_id=config.id))
+    await journal.append_message(
+        MessageCreateDTO(run_id=run2.id, session_id=session_a, role="user", content="Run 2")
+    )
+    run3 = await journal.create_run(RunCreateDTO(config_id=config.id))
+    await journal.append_message(
+        MessageCreateDTO(run_id=run3.id, session_id=session_b, role="user", content="Run 3")
+    )
+
+    model = ScriptedModel(
+        [
+            tool_response(("call-1", "echo", {"n": 1})),
+            text_response("Run 1 done"),
+            text_response("Run 2 done"),
+            text_response("Run 3 done"),
+        ]
+    )
+    loop = RunLoop(
+        journal=journal,
+        model=model,
+        tools=FakeToolExecutor(),
+        compactor=compactor,
+    )
+
+    # Same (run1, session_a) twice -> 1 miss, 1 hit
+    await loop.iterate(run1.id)
+    assert counts == {"get_state": 1, "list_history": 1, "compact_session": 1}
+    await loop.iterate(run1.id)
+    assert counts == {"get_state": 1, "list_history": 1, "compact_session": 1}
+
+    # Different run_id on same session_a -> cache miss
+    await loop.iterate(run2.id)
+    assert counts == {"get_state": 2, "list_history": 2, "compact_session": 2}
+
+    # Different session_b -> cache miss
+    await loop.iterate(run3.id)
+    assert counts == {"get_state": 3, "list_history": 3, "compact_session": 3}
+
+
+@pytest.mark.asyncio
+async def test_compact_session_history_counts_and_strips_once_per_message_on_step_down(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Over-budget compaction stepping down keep_count counts tokens and strips thinking once per message."""
+    import src.modules.compaction.service as compaction_service_mod
+
+    fast_llm = RecordingFastLLM()
+    service = CompactionService(session=None, settings=Settings(), fast_llm=fast_llm)
+    session_id = uuid4()
+
+    # 12 interactions (24 clean messages) with thinking blocks and enough prose to force
+    # keep_count to step down from barrier (8) all the way to MIN_INTERACTION_BARRIER (5).
+    base = datetime(2026, 11, 19, 13, 0, tzinfo=timezone.utc)
+    messages: list[dict[str, Any]] = []
+    idx = 0
+    for turn in range(1, 13):
+        messages.append(
+            {
+                "id": uuid4(),
+                "role": "user",
+                "content": f"User turn {turn}: " + ("detailed context words " * 25),
+                "created_at": base + timedelta(seconds=idx),
+            }
+        )
+        idx += 1
+        messages.append(
+            {
+                "id": uuid4(),
+                "role": "assistant",
+                "content": f"<think>trace {turn}</think>\nAssistant turn {turn}: "
+                + ("detailed response words " * 25),
+                "created_at": base + timedelta(seconds=idx),
+            }
+        )
+        idx += 1
+
+    orig_count = service.token_counter.count
+    count_calls: list[str] = []
+
+    def tracked_count(text: str) -> int:
+        count_calls.append(text)
+        return orig_count(text)
+
+    orig_strip = compaction_service_mod.strip_thinking_blocks
+    strip_calls = 0
+
+    def tracked_strip(text: str) -> str:
+        nonlocal strip_calls
+        strip_calls += 1
+        return orig_strip(text)
+
+    monkeypatch.setattr(service.token_counter, "count", tracked_count)
+    monkeypatch.setattr(compaction_service_mod, "strip_thinking_blocks", tracked_strip)
+
+    rolling_summary = "Prior summary text."
+    outcome = await service.compact_session_history(
+        session_id,
+        rolling_summary=rolling_summary,
+        uncompacted_messages=messages,
+        max_tokens=100,
+        trigger_ratio=0.7,
+    )
+
+    assert outcome is not None
+    # Stepped down from 8 to MIN_INTERACTION_BARRIER (5) => 7 interactions compacted, 5 kept
+    assert outcome.interactions_compacted == 7
+    assert len(outcome.kept_messages) == 10
+    # Exactly 1 strip_thinking_blocks call per prose message (24)
+    assert strip_calls == len(messages)
+    # Exactly 1 TokenCounter.count call per prose message (24) + 1 for rolling_summary
+    assert len(count_calls) == len(messages) + 1
+
+
