@@ -92,10 +92,18 @@ class ChatService:
         session_id: UUID,
         limit: int = 100,
         before_id: UUID | None = None,
+        include_run_data: bool = False,
     ) -> list[ChatMessageDTO]:
         """Return the newest `limit` turns (or turns before `before_id`) chronologically."""
         recent_fn = getattr(self._repo, "get_recent_history", None)
         if callable(recent_fn):
+            if include_run_data:
+                return await recent_fn(
+                    session_id,
+                    limit=limit,
+                    before_id=before_id,
+                    include_run_data=True,
+                )  # type: ignore[no-any-return]
             return await recent_fn(session_id, limit=limit, before_id=before_id)  # type: ignore[no-any-return]
         rows = await self.get_history(session_id, limit=limit)
         if before_id is not None:

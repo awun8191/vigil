@@ -18,6 +18,7 @@ interface Props {
   messages: StreamMessage[];
   streamedText: string;
   streaming: boolean;
+  activeRunId?: string | null;
   trailing?: ReactNode;
   onPromptSelect: (prompt: string) => void;
 }
@@ -28,6 +29,7 @@ export function ProjectsWorkspaceView({
   messages,
   streamedText,
   streaming,
+  activeRunId = null,
   trailing,
   onPromptSelect,
 }: Props) {
@@ -452,6 +454,7 @@ export function ProjectsWorkspaceView({
               messages={messages}
               streamedText={streamedText}
               streaming={streaming}
+              activeRunId={activeRunId}
               trailing={trailing}
               emptyHint={
                 <div className="hark-card rounded-[26px] p-6 text-center">

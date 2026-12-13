@@ -401,6 +401,7 @@ export function HarkUnifiedApp() {
                   messages={messages}
                   streamedText={chat.streamedText}
                   streaming={chat.streaming}
+                  activeRunId={chat.activeRunId}
                   trailing={streamingTrailing}
                   emptyHint={
                     <EmptyBriefing
