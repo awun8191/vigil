@@ -104,6 +104,8 @@ export interface ChatMessage {
   content: string;
   created_at: string;
   run_id?: string | null;
+  run_steps?: RunStep[] | null;
+  run_artifacts?: Artifact[] | null;
 }
 
 export interface RunAttachmentItem {

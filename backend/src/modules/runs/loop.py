@@ -413,6 +413,9 @@ class RunLoop:
         self._session_id: UUID | None = None
         self._last_noop_compact_len: int | None = None
         self._local_step_seq: dict[UUID, int] = {}
+        self._session_history_cache: dict[
+            tuple[UUID, UUID], tuple[str | None, tuple[MessageDTO, ...]]
+        ] = {}
 
     # -- public API -------------------------------------------------------
 
@@ -446,6 +449,8 @@ class RunLoop:
                 f"run {run_id} is still {last.status!r} after {self.max_iterations} iterations"
             )
         finally:
+            for key in [k for k in self._session_history_cache if k[0] == run_id]:
+                self._session_history_cache.pop(key, None)
             RUN_EVENT_BUS.mark_inactive(
                 run_id,
                 terminal_status=last.status if last is not None else None,
@@ -480,43 +485,54 @@ class RunLoop:
             (row.session_id for row in messages if row.session_id is not None), None
         )
         rolling_summary: str | None = None
-        prior_history: list[MessageDTO] = []
+        prior_history: Sequence[MessageDTO] = ()
         if self._session_id is not None:
-            get_state_fn = getattr(self.journal, "get_session_compaction_state", None)
-            if callable(get_state_fn):
-                session_state = await get_state_fn(self._session_id)
-                if session_state is not None:
-                    rolling_summary = getattr(session_state, "rolling_summary", None)
-            list_session_fn = getattr(self.journal, "list_session_history", None)
-            if callable(list_session_fn):
-                prior_history = await list_session_fn(
-                    self._session_id, exclude_run_id=run_id
-                )
-            compact_session_fn = getattr(self.compactor, "compact_session_history", None)
-            if callable(compact_session_fn) and prior_history:
-                try:
-                    outcome = await compact_session_fn(
-                        self._session_id,
-                        rolling_summary=rolling_summary,
-                        uncompacted_messages=prior_history,
-                        max_tokens=self.context_token_limit,
-                        trigger_ratio=self.compact_ratio,
-                    )
-                except Exception:
-                    outcome = None
-                if outcome is not None:
-                    rolling_summary = outcome.rolling_summary
-                    prior_history = list(outcome.kept_messages)
-                    save_state_fn = getattr(
-                        self.journal, "save_session_compaction_state", None
-                    )
-                    if callable(save_state_fn):
-                        await save_state_fn(
-                            self._session_id,
-                            rolling_summary=outcome.rolling_summary,
-                            compacted_through_message_id=outcome.compacted_through_message_id,
-                            compacted_through_at=outcome.compacted_through_at,
+            cache_key = (run_id, self._session_id)
+            cached = self._session_history_cache.get(cache_key)
+            if cached is not None:
+                rolling_summary, prior_history = cached
+            else:
+                loaded_prior: list[MessageDTO] = []
+                get_state_fn = getattr(self.journal, "get_session_compaction_state", None)
+                if callable(get_state_fn):
+                    session_state = await get_state_fn(self._session_id)
+                    if session_state is not None:
+                        rolling_summary = getattr(session_state, "rolling_summary", None)
+                list_session_fn = getattr(self.journal, "list_session_history", None)
+                if callable(list_session_fn):
+                    loaded_prior = list(
+                        await list_session_fn(
+                            self._session_id, exclude_run_id=run_id
                         )
+                    )
+                compact_session_fn = getattr(self.compactor, "compact_session_history", None)
+                if callable(compact_session_fn) and loaded_prior:
+                    try:
+                        outcome = await compact_session_fn(
+                            self._session_id,
+                            rolling_summary=rolling_summary,
+                            uncompacted_messages=loaded_prior,
+                            max_tokens=self.context_token_limit,
+                            trigger_ratio=self.compact_ratio,
+                        )
+                    except Exception:
+                        outcome = None
+                    if outcome is not None:
+                        rolling_summary = outcome.rolling_summary
+                        loaded_prior = list(outcome.kept_messages)
+                        save_state_fn = getattr(
+                            self.journal, "save_session_compaction_state", None
+                        )
+                        if callable(save_state_fn):
+                            await save_state_fn(
+                                self._session_id,
+                                rolling_summary=outcome.rolling_summary,
+                                compacted_through_message_id=outcome.compacted_through_message_id,
+                                compacted_through_at=outcome.compacted_through_at,
+                            )
+                cached_prior = tuple(loaded_prior)
+                self._session_history_cache[cache_key] = (rolling_summary, cached_prior)
+                prior_history = cached_prior
 
         # Stage 1: assemble.
         assembled = self._assemble(
