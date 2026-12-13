@@ -142,7 +142,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Inbound order: CORS -> RequestId -> Timing -> Idempotency -> Route Handler
 
     # Innermost: Idempotency middleware (deduplicates mutating operations)
-    app.add_middleware(IdempotencyMiddleware)
+    app.add_middleware(IdempotencyMiddleware, settings=settings)
 
     # Middle: Timing middleware (records X-Process-Time latency)
     app.add_middleware(TimingMiddleware)
