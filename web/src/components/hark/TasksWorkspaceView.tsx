@@ -13,6 +13,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { MarkdownContent } from '@/components/chat/MarkdownContent';
+import { FormField } from '@/components/ui/FormField';
 import { RecommendationRow } from './RecommendationRow';
 import { ThinkingCapsule } from '@/components/chat/ThinkingCapsule';
 import {
@@ -522,6 +523,7 @@ function VigilTaskInspector({
         <div className="flex items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--surface-solid)] px-3 py-1.5">
           <input
             type="text"
+            aria-label="Steer isolated job"
             value={steerDraft}
             onChange={(e) => setSteerDraft(e.target.value)}
             onKeyDown={(e) => {
@@ -623,6 +625,7 @@ export function TasksWorkspaceView({ onSwitchToChat }: Props) {
   const [newUserTitle, setNewUserTitle] = useState('');
   const [newUserNotes, setNewUserNotes] = useState('');
   const [newUserDue, setNewUserDue] = useState('');
+  const [vigilTitleError, setVigilTitleError] = useState<string | null>(null);
 
   const [vigilOpen, setVigilOpen] = useState(false);
   const [vigilTitle, setVigilTitle] = useState('');
@@ -730,7 +733,12 @@ export function TasksWorkspaceView({ onSwitchToChat }: Props) {
     e.preventDefault();
     const title = vigilTitle.trim();
     const instruction = vigilInstruction.trim();
-    if (!title || !instruction) return;
+    if (!title) {
+      setVigilTitleError('Enter a job title to schedule this run.');
+      return;
+    }
+    setVigilTitleError(null);
+    if (!instruction) return;
     createTask.mutate(
       {
         body: {
@@ -748,6 +756,7 @@ export function TasksWorkspaceView({ onSwitchToChat }: Props) {
           setVigilInstruction('');
           setVigilCron('');
           setVigilPolicy('require_approval');
+          setVigilTitleError(null);
           setVigilOpen(false);
         },
       },
@@ -876,33 +885,48 @@ export function TasksWorkspaceView({ onSwitchToChat }: Props) {
         {userComposerOpen ? (
           <form
             onSubmit={handleCreateForYou}
-            className="mb-4 space-y-2 rounded-[20px] border border-[var(--border)] bg-[var(--panel-inset-strong)] p-3.5"
+            className="mb-4 space-y-2.5 rounded-[20px] border border-[var(--border)] bg-[var(--panel-inset-strong)] p-3.5"
           >
-            <input
-              type="text"
-              value={newUserTitle}
-              onChange={(e) => setNewUserTitle(e.target.value)}
-              placeholder="What needs doing?"
-              className="w-full rounded-[12px] border border-[var(--border)] bg-[var(--surface-solid)] px-3 py-2 text-[13.5px] text-[var(--text)] focus:outline-none"
-            />
-            <input
-              type="text"
-              value={newUserNotes}
-              onChange={(e) => setNewUserNotes(e.target.value)}
-              placeholder="Optional note..."
-              className="w-full rounded-[12px] border border-[var(--border)] bg-[var(--surface-solid)] px-3 py-1.5 text-[12.5px] text-[var(--text)] focus:outline-none"
-            />
-            <div className="flex items-center gap-2">
-              <input
-                type="datetime-local"
-                value={newUserDue}
-                onChange={(e) => setNewUserDue(e.target.value)}
-                className="min-w-0 flex-1 rounded-[12px] border border-[var(--border)] bg-[var(--surface-solid)] px-3 py-1.5 text-[12px] text-[var(--text-muted)] focus:outline-none"
-              />
+            <FormField label="Task title" required>
+              {(fieldProps) => (
+                <input
+                  {...fieldProps}
+                  type="text"
+                  value={newUserTitle}
+                  onChange={(e) => setNewUserTitle(e.target.value)}
+                  placeholder="What needs doing?"
+                  className="w-full rounded-[12px] border border-[var(--border)] bg-[var(--surface-solid)] px-3 py-2 text-[13.5px] text-[var(--text)] focus:border-[var(--border-strong)] focus:outline-none"
+                />
+              )}
+            </FormField>
+            <FormField label="Notes">
+              {(fieldProps) => (
+                <input
+                  {...fieldProps}
+                  type="text"
+                  value={newUserNotes}
+                  onChange={(e) => setNewUserNotes(e.target.value)}
+                  placeholder="Optional note..."
+                  className="w-full rounded-[12px] border border-[var(--border)] bg-[var(--surface-solid)] px-3 py-1.5 text-[12.5px] text-[var(--text)] focus:border-[var(--border-strong)] focus:outline-none"
+                />
+              )}
+            </FormField>
+            <div className="flex items-end gap-2">
+              <FormField label="Due date" className="min-w-0 flex-1">
+                {(fieldProps) => (
+                  <input
+                    {...fieldProps}
+                    type="datetime-local"
+                    value={newUserDue}
+                    onChange={(e) => setNewUserDue(e.target.value)}
+                    className="w-full rounded-[12px] border border-[var(--border)] bg-[var(--surface-solid)] px-3 py-1.5 text-[12px] text-[var(--text-muted)] focus:border-[var(--border-strong)] focus:outline-none"
+                  />
+                )}
+              </FormField>
               <button
                 type="submit"
                 disabled={!newUserTitle.trim() || createTask.isPending}
-                className="rounded-full bg-[var(--btn-primary-bg)] px-4 py-1.5 text-[12px] font-semibold text-[var(--btn-primary-ink)] disabled:opacity-40"
+                className="shrink-0 rounded-full bg-[var(--btn-primary-bg)] px-4 py-1.5 text-[12px] font-semibold text-[var(--btn-primary-ink)] disabled:opacity-40"
               >
                 Add
               </button>
@@ -915,41 +939,68 @@ export function TasksWorkspaceView({ onSwitchToChat }: Props) {
             onSubmit={handleCreateForVigil}
             className="mb-4 space-y-2.5 rounded-[20px] border border-[var(--border)] bg-[var(--panel-inset-strong)] p-3.5"
           >
-            <input
-              type="text"
-              value={vigilTitle}
-              onChange={(e) => setVigilTitle(e.target.value)}
-              placeholder="Agent task title..."
-              className="w-full rounded-[12px] border border-[var(--border)] bg-[var(--surface-solid)] px-3 py-2 text-[13px] text-[var(--text)] focus:outline-none"
-            />
-            <textarea
-              value={vigilInstruction}
-              onChange={(e) => setVigilInstruction(e.target.value)}
-              placeholder="What should the agent do?"
-              rows={2}
-              className="w-full rounded-[12px] border border-[var(--border)] bg-[var(--surface-solid)] px-3 py-2 text-[13px] text-[var(--text)] focus:outline-none"
-            />
-            <div className="flex flex-wrap gap-2">
-              <input
-                type="text"
-                value={vigilCron}
-                onChange={(e) => setVigilCron(e.target.value)}
-                placeholder="Cron (optional)"
-                className="min-w-0 flex-1 rounded-[12px] border border-[var(--border)] bg-[var(--surface-solid)] px-3 py-1.5 text-[12px] text-[var(--text)] focus:outline-none"
-              />
-              <select
-                value={vigilPolicy}
-                onChange={(e) => setVigilPolicy(e.target.value as TaskApprovalPolicy)}
-                className="rounded-[12px] border border-[var(--border)] bg-[var(--surface-solid)] px-2.5 py-1.5 text-[12px] text-[var(--text)]"
-              >
-                <option value="require_approval">Require approval</option>
-                <option value="pre_approved">Pre-approved</option>
-                <option value="none">Read/local only</option>
-              </select>
+            <FormField label="Job title" required error={vigilTitleError}>
+              {(fieldProps) => (
+                <input
+                  {...fieldProps}
+                  type="text"
+                  value={vigilTitle}
+                  onChange={(e) => {
+                    setVigilTitle(e.target.value);
+                    if (vigilTitleError) setVigilTitleError(null);
+                  }}
+                  placeholder="Agent task title..."
+                  className={`w-full rounded-[12px] border bg-[var(--surface-solid)] px-3 py-2 text-[13px] text-[var(--text)] focus:outline-none ${
+                    vigilTitleError
+                      ? 'border-[var(--signal-vermilion)]'
+                      : 'border-[var(--border)] focus:border-[var(--border-strong)]'
+                  }`}
+                />
+              )}
+            </FormField>
+            <FormField label="Instructions" required>
+              {(fieldProps) => (
+                <textarea
+                  {...fieldProps}
+                  value={vigilInstruction}
+                  onChange={(e) => setVigilInstruction(e.target.value)}
+                  placeholder="What should the agent do?"
+                  rows={2}
+                  className="w-full rounded-[12px] border border-[var(--border)] bg-[var(--surface-solid)] px-3 py-2 text-[13px] text-[var(--text)] focus:border-[var(--border-strong)] focus:outline-none"
+                />
+              )}
+            </FormField>
+            <div className="flex flex-wrap items-end gap-2">
+              <FormField label="Cron schedule (optional)" className="min-w-0 flex-1">
+                {(fieldProps) => (
+                  <input
+                    {...fieldProps}
+                    type="text"
+                    value={vigilCron}
+                    onChange={(e) => setVigilCron(e.target.value)}
+                    placeholder="Cron (optional)"
+                    className="w-full rounded-[12px] border border-[var(--border)] bg-[var(--surface-solid)] px-3 py-1.5 text-[12px] text-[var(--text)] focus:border-[var(--border-strong)] focus:outline-none"
+                  />
+                )}
+              </FormField>
+              <FormField label="Approval policy" className="shrink-0">
+                {(fieldProps) => (
+                  <select
+                    {...fieldProps}
+                    value={vigilPolicy}
+                    onChange={(e) => setVigilPolicy(e.target.value as TaskApprovalPolicy)}
+                    className="rounded-[12px] border border-[var(--border)] bg-[var(--surface-solid)] px-2.5 py-1.5 text-[12px] text-[var(--text)] focus:border-[var(--border-strong)] focus:outline-none"
+                  >
+                    <option value="require_approval">Require approval</option>
+                    <option value="pre_approved">Pre-approved</option>
+                    <option value="none">Read/local only</option>
+                  </select>
+                )}
+              </FormField>
               <button
                 type="submit"
-                disabled={!vigilTitle.trim() || !vigilInstruction.trim() || createTask.isPending}
-                className="rounded-full bg-[var(--btn-primary-bg)] px-4 py-1.5 text-[12px] font-semibold text-[var(--btn-primary-ink)] disabled:opacity-40"
+                disabled={createTask.isPending}
+                className="shrink-0 rounded-full bg-[var(--btn-primary-bg)] px-4 py-1.5 text-[12px] font-semibold text-[var(--btn-primary-ink)] disabled:opacity-40"
               >
                 Save
               </button>
@@ -1091,33 +1142,48 @@ export function TasksWorkspaceView({ onSwitchToChat }: Props) {
           {userComposerOpen ? (
             <form
               onSubmit={handleCreateForYou}
-              className="mb-4 space-y-2 rounded-[20px] border border-[var(--border)] bg-[var(--panel-inset-strong)] p-3.5"
+              className="mb-4 space-y-2.5 rounded-[20px] border border-[var(--border)] bg-[var(--panel-inset-strong)] p-3.5"
             >
-              <input
-                type="text"
-                value={newUserTitle}
-                onChange={(e) => setNewUserTitle(e.target.value)}
-                placeholder="What do you need to do?"
-                className="w-full rounded-[12px] border border-[var(--border)] bg-[var(--surface-solid)] px-3 py-2 text-[13px] text-[var(--text)] focus:outline-none"
-              />
-              <input
-                type="text"
-                value={newUserNotes}
-                onChange={(e) => setNewUserNotes(e.target.value)}
-                placeholder="Optional notes..."
-                className="w-full rounded-[12px] border border-[var(--border)] bg-[var(--surface-solid)] px-3 py-1.5 text-[12.5px] text-[var(--text)] focus:outline-none"
-              />
-              <div className="flex flex-wrap items-center gap-2">
-                <input
-                  type="datetime-local"
-                  value={newUserDue}
-                  onChange={(e) => setNewUserDue(e.target.value)}
-                  className="min-w-0 flex-1 rounded-[12px] border border-[var(--border)] bg-[var(--surface-solid)] px-3 py-1.5 text-[12px] text-[var(--text-muted)] focus:outline-none"
-                />
+              <FormField label="Task title" required>
+                {(fieldProps) => (
+                  <input
+                    {...fieldProps}
+                    type="text"
+                    value={newUserTitle}
+                    onChange={(e) => setNewUserTitle(e.target.value)}
+                    placeholder="What do you need to do?"
+                    className="w-full rounded-[12px] border border-[var(--border)] bg-[var(--surface-solid)] px-3 py-2 text-[13px] text-[var(--text)] focus:border-[var(--border-strong)] focus:outline-none"
+                  />
+                )}
+              </FormField>
+              <FormField label="Notes">
+                {(fieldProps) => (
+                  <input
+                    {...fieldProps}
+                    type="text"
+                    value={newUserNotes}
+                    onChange={(e) => setNewUserNotes(e.target.value)}
+                    placeholder="Optional notes..."
+                    className="w-full rounded-[12px] border border-[var(--border)] bg-[var(--surface-solid)] px-3 py-1.5 text-[12.5px] text-[var(--text)] focus:border-[var(--border-strong)] focus:outline-none"
+                  />
+                )}
+              </FormField>
+              <div className="flex flex-wrap items-end gap-2">
+                <FormField label="Due date" className="min-w-0 flex-1">
+                  {(fieldProps) => (
+                    <input
+                      {...fieldProps}
+                      type="datetime-local"
+                      value={newUserDue}
+                      onChange={(e) => setNewUserDue(e.target.value)}
+                      className="w-full rounded-[12px] border border-[var(--border)] bg-[var(--surface-solid)] px-3 py-1.5 text-[12px] text-[var(--text-muted)] focus:border-[var(--border-strong)] focus:outline-none"
+                    />
+                  )}
+                </FormField>
                 <button
                   type="submit"
                   disabled={!newUserTitle.trim() || createTask.isPending}
-                  className="rounded-full bg-[var(--btn-primary-bg)] px-4 py-1.5 text-[12px] font-semibold text-[var(--btn-primary-ink)] disabled:opacity-40"
+                  className="shrink-0 rounded-full bg-[var(--btn-primary-bg)] px-4 py-1.5 text-[12px] font-semibold text-[var(--btn-primary-ink)] disabled:opacity-40"
                 >
                   Save
                 </button>
@@ -1258,41 +1324,68 @@ export function TasksWorkspaceView({ onSwitchToChat }: Props) {
               onSubmit={handleCreateForVigil}
               className="mb-4 space-y-2.5 rounded-[20px] border border-[var(--border)] bg-[var(--panel-inset-strong)] p-3.5"
             >
-              <input
-                type="text"
-                value={vigilTitle}
-                onChange={(e) => setVigilTitle(e.target.value)}
-                placeholder="Job title (e.g. Draft Weekly Inbox Summary)"
-                className="w-full rounded-[12px] border border-[var(--border)] bg-[var(--surface-solid)] px-3 py-2 text-[13px] text-[var(--text)] focus:outline-none"
-              />
-              <textarea
-                value={vigilInstruction}
-                onChange={(e) => setVigilInstruction(e.target.value)}
-                placeholder="Exact instruction for Vigil to run in an isolated job..."
-                rows={2}
-                className="w-full rounded-[12px] border border-[var(--border)] bg-[var(--surface-solid)] px-3 py-2 text-[13px] text-[var(--text)] focus:outline-none"
-              />
-              <div className="flex flex-wrap gap-2">
-                <input
-                  type="text"
-                  value={vigilCron}
-                  onChange={(e) => setVigilCron(e.target.value)}
-                  placeholder="Cron (optional, e.g. 0 8 * * 1-5)"
-                  className="min-w-0 flex-1 rounded-[12px] border border-[var(--border)] bg-[var(--surface-solid)] px-3 py-1.5 text-[12px] text-[var(--text)] focus:outline-none"
-                />
-                <select
-                  value={vigilPolicy}
-                  onChange={(e) => setVigilPolicy(e.target.value as TaskApprovalPolicy)}
-                  className="rounded-[12px] border border-[var(--border)] bg-[var(--surface-solid)] px-2.5 py-1.5 text-[12px] text-[var(--text)]"
-                >
-                  <option value="require_approval">Require approval</option>
-                  <option value="pre_approved">Pre-approved</option>
-                  <option value="none">Read/local only</option>
-                </select>
+              <FormField label="Job title" required error={vigilTitleError}>
+                {(fieldProps) => (
+                  <input
+                    {...fieldProps}
+                    type="text"
+                    value={vigilTitle}
+                    onChange={(e) => {
+                      setVigilTitle(e.target.value);
+                      if (vigilTitleError) setVigilTitleError(null);
+                    }}
+                    placeholder="Job title (e.g. Draft Weekly Inbox Summary)"
+                    className={`w-full rounded-[12px] border bg-[var(--surface-solid)] px-3 py-2 text-[13px] text-[var(--text)] focus:outline-none ${
+                      vigilTitleError
+                        ? 'border-[var(--signal-vermilion)]'
+                        : 'border-[var(--border)] focus:border-[var(--border-strong)]'
+                    }`}
+                  />
+                )}
+              </FormField>
+              <FormField label="Instructions" required>
+                {(fieldProps) => (
+                  <textarea
+                    {...fieldProps}
+                    value={vigilInstruction}
+                    onChange={(e) => setVigilInstruction(e.target.value)}
+                    placeholder="Exact instruction for Vigil to run in an isolated job..."
+                    rows={2}
+                    className="w-full rounded-[12px] border border-[var(--border)] bg-[var(--surface-solid)] px-3 py-2 text-[13px] text-[var(--text)] focus:border-[var(--border-strong)] focus:outline-none"
+                  />
+                )}
+              </FormField>
+              <div className="flex flex-wrap items-end gap-2">
+                <FormField label="Cron schedule (optional)" className="min-w-0 flex-1">
+                  {(fieldProps) => (
+                    <input
+                      {...fieldProps}
+                      type="text"
+                      value={vigilCron}
+                      onChange={(e) => setVigilCron(e.target.value)}
+                      placeholder="Cron (optional, e.g. 0 8 * * 1-5)"
+                      className="w-full rounded-[12px] border border-[var(--border)] bg-[var(--surface-solid)] px-3 py-1.5 text-[12px] text-[var(--text)] focus:border-[var(--border-strong)] focus:outline-none"
+                    />
+                  )}
+                </FormField>
+                <FormField label="Approval policy" className="shrink-0">
+                  {(fieldProps) => (
+                    <select
+                      {...fieldProps}
+                      value={vigilPolicy}
+                      onChange={(e) => setVigilPolicy(e.target.value as TaskApprovalPolicy)}
+                      className="rounded-[12px] border border-[var(--border)] bg-[var(--surface-solid)] px-2.5 py-1.5 text-[12px] text-[var(--text)] focus:border-[var(--border-strong)] focus:outline-none"
+                    >
+                      <option value="require_approval">Require approval</option>
+                      <option value="pre_approved">Pre-approved</option>
+                      <option value="none">Read/local only</option>
+                    </select>
+                  )}
+                </FormField>
                 <button
                   type="submit"
-                  disabled={!vigilTitle.trim() || !vigilInstruction.trim() || createTask.isPending}
-                  className="rounded-full bg-[var(--btn-primary-bg)] px-4 py-1.5 text-[12px] font-semibold text-[var(--btn-primary-ink)] disabled:opacity-40"
+                  disabled={createTask.isPending}
+                  className="shrink-0 rounded-full bg-[var(--btn-primary-bg)] px-4 py-1.5 text-[12px] font-semibold text-[var(--btn-primary-ink)] disabled:opacity-40"
                 >
                   Save
                 </button>

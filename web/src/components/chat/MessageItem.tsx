@@ -545,6 +545,7 @@ function MessageMeta({
         >
           <input
             type="text"
+            aria-label="Describe what went wrong"
             value={note}
             onChange={(e) => setNote(e.target.value)}
             placeholder="What went wrong or missed the mark?"

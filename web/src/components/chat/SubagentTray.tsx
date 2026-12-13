@@ -401,6 +401,7 @@ export const SubagentTray = memo(function SubagentTray({
                       <div className="mt-2 flex flex-wrap items-center gap-1.5 pt-1">
                         <input
                           type="text"
+                          aria-label="Steer subagent"
                           value={steerInput}
                           onChange={(e) => setSteerInput(e.target.value)}
                           onKeyDown={(e) => {

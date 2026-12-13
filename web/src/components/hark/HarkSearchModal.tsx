@@ -64,6 +64,7 @@ export const HarkSearchModal = memo(function HarkSearchModal({ open, onClose, on
               <input
                 ref={inputRef}
                 type="text"
+                aria-label="Search conversations, memory, or commands"
                 placeholder="Search conversations, memory, or commands..."
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {

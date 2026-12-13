@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown, FolderKanban, Plus, Trash2, X } from 'lucide-react';
 import { DocumentModal } from '@/components/ui/DocumentModal';
+import { FormField } from '@/components/ui/FormField';
 import {
   useCreateProject,
   useDeleteProject,
@@ -178,20 +179,30 @@ export function ProjectsWorkspaceView({
 
         {editingMeta ? (
           <div className="mt-3 space-y-2.5">
-            <input
-              type="text"
-              value={editDescription}
-              onChange={(e) => setEditDescription(e.target.value)}
-              placeholder="Short description"
-              className="w-full rounded-[12px] border border-[var(--border)] bg-[var(--panel-inset-strong)] px-3 py-2 text-[12.5px] text-[var(--text)] focus:border-[var(--border-strong)] focus:outline-none"
-            />
-            <textarea
-              value={editInstructions}
-              onChange={(e) => setEditInstructions(e.target.value)}
-              placeholder="Standing project instructions..."
-              rows={4}
-              className="w-full rounded-[12px] border border-[var(--border)] bg-[var(--panel-inset-strong)] px-3 py-2 text-[12.5px] leading-relaxed text-[var(--text)] focus:border-[var(--border-strong)] focus:outline-none"
-            />
+            <FormField label="Short description">
+              {(fieldProps) => (
+                <input
+                  {...fieldProps}
+                  type="text"
+                  value={editDescription}
+                  onChange={(e) => setEditDescription(e.target.value)}
+                  placeholder="Short description"
+                  className="w-full rounded-[12px] border border-[var(--border)] bg-[var(--panel-inset-strong)] px-3 py-2 text-[12.5px] text-[var(--text)] focus:border-[var(--border-strong)] focus:outline-none"
+                />
+              )}
+            </FormField>
+            <FormField label="Standing instructions">
+              {(fieldProps) => (
+                <textarea
+                  {...fieldProps}
+                  value={editInstructions}
+                  onChange={(e) => setEditInstructions(e.target.value)}
+                  placeholder="Standing project instructions..."
+                  rows={4}
+                  className="w-full rounded-[12px] border border-[var(--border)] bg-[var(--panel-inset-strong)] px-3 py-2 text-[12.5px] leading-relaxed text-[var(--text)] focus:border-[var(--border-strong)] focus:outline-none"
+                />
+              )}
+            </FormField>
             <div className="flex items-center justify-between pt-1">
               <button
                 type="button"
@@ -370,28 +381,43 @@ export function ProjectsWorkspaceView({
                 <X size={14} />
               </button>
             </div>
-            <input
-              type="text"
-              value={newProjectName}
-              onChange={(e) => setNewProjectName(e.target.value)}
-              placeholder="Workspace name (e.g. Vigil Core, Q4 Launch)"
-              required
-              className="w-full rounded-[14px] border border-[var(--border)] bg-[var(--panel-inset-strong)] px-3.5 py-2.5 text-[13.5px] text-[var(--text)] placeholder:text-[var(--text-muted)] focus:border-[var(--border-strong)] focus:outline-none"
-            />
-            <input
-              type="text"
-              value={newProjectDescription}
-              onChange={(e) => setNewProjectDescription(e.target.value)}
-              placeholder="Short description (optional)"
-              className="w-full rounded-[14px] border border-[var(--border)] bg-[var(--panel-inset-strong)] px-3.5 py-2.5 text-[13.5px] text-[var(--text)] placeholder:text-[var(--text-muted)] focus:border-[var(--border-strong)] focus:outline-none"
-            />
-            <textarea
-              value={newProjectInstructions}
-              onChange={(e) => setNewProjectInstructions(e.target.value)}
-              placeholder="Standing instructions injected into runs (optional)"
-              rows={3}
-              className="w-full rounded-[14px] border border-[var(--border)] bg-[var(--panel-inset-strong)] px-3.5 py-2.5 text-[13.5px] text-[var(--text)] placeholder:text-[var(--text-muted)] focus:border-[var(--border-strong)] focus:outline-none"
-            />
+            <FormField label="Workspace name" required>
+              {(fieldProps) => (
+                <input
+                  {...fieldProps}
+                  type="text"
+                  value={newProjectName}
+                  onChange={(e) => setNewProjectName(e.target.value)}
+                  placeholder="Workspace name (e.g. Vigil Core, Q4 Launch)"
+                  required
+                  className="w-full rounded-[14px] border border-[var(--border)] bg-[var(--panel-inset-strong)] px-3.5 py-2.5 text-[13.5px] text-[var(--text)] placeholder:text-[var(--text-muted)] focus:border-[var(--border-strong)] focus:outline-none"
+                />
+              )}
+            </FormField>
+            <FormField label="Short description">
+              {(fieldProps) => (
+                <input
+                  {...fieldProps}
+                  type="text"
+                  value={newProjectDescription}
+                  onChange={(e) => setNewProjectDescription(e.target.value)}
+                  placeholder="Short description (optional)"
+                  className="w-full rounded-[14px] border border-[var(--border)] bg-[var(--panel-inset-strong)] px-3.5 py-2.5 text-[13.5px] text-[var(--text)] placeholder:text-[var(--text-muted)] focus:border-[var(--border-strong)] focus:outline-none"
+                />
+              )}
+            </FormField>
+            <FormField label="Standing instructions">
+              {(fieldProps) => (
+                <textarea
+                  {...fieldProps}
+                  value={newProjectInstructions}
+                  onChange={(e) => setNewProjectInstructions(e.target.value)}
+                  placeholder="Standing instructions injected into runs (optional)"
+                  rows={3}
+                  className="w-full rounded-[14px] border border-[var(--border)] bg-[var(--panel-inset-strong)] px-3.5 py-2.5 text-[13.5px] text-[var(--text)] placeholder:text-[var(--text-muted)] focus:border-[var(--border-strong)] focus:outline-none"
+                />
+              )}
+            </FormField>
             <div className="flex justify-end gap-2 pt-1">
               <button
                 type="button"

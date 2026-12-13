@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, IS_MOCK } from '@/lib/api';
 import { userMessageOf } from '@/lib/errors';
 import { formatPairingCode, platformDeviceName } from '@/lib/format';
 import { useSession } from '@/store/useSession';
 import { Wordmark } from '@/components/landing/Marks';
+import { FormFeedback, FormField } from '@/components/ui/FormField';
 
 export type AuthMode = 'signin' | 'signup' | 'pair';
 
@@ -37,6 +38,9 @@ export default function PairRoute({ defaultMode = 'signin' }: { defaultMode?: Au
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const pairErrorId = useId();
+  const authErrorId = useId();
+  const authNoticeId = useId();
 
   useEffect(() => {
     setMode(parseMode(searchParams.get('mode'), defaultMode));
@@ -221,28 +225,35 @@ export default function PairRoute({ defaultMode = 'signin' }: { defaultMode?: Au
                   value={code}
                   onChange={(event) => setCode(formatPairingCode(event.target.value))}
                   placeholder="VIG-0000000000000000"
+                  aria-invalid={error ? true : undefined}
+                  aria-describedby={error ? pairErrorId : undefined}
                   className="tabular mt-2 w-full bg-transparent text-center font-mono text-[26px] font-semibold tracking-[0.14em] text-[var(--text)] outline-none placeholder:text-[color-mix(in_srgb,var(--text)_30%,transparent)]"
                 />
               </div>
 
-              <div>
-                <label htmlFor="device-name" className="sr-only">
-                  Device name
-                </label>
-                <input
-                  id="device-name"
-                  value={deviceName}
-                  onChange={(event) => setDeviceName(event.target.value)}
-                  maxLength={100}
-                  placeholder="Device name"
-                  className="w-full rounded-full border border-[var(--border)] bg-[var(--panel-inset)] px-5 py-3 text-[14px] text-[var(--text)] outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--border-strong)]"
-                />
-              </div>
+              <FormField
+                id="device-name"
+                label="Device name"
+                labelClassName="mb-1.5 block text-[11.5px] font-medium text-[var(--text-muted)]"
+                invalid={Boolean(error)}
+                describedBy={error ? pairErrorId : undefined}
+              >
+                {(fieldProps) => (
+                  <input
+                    {...fieldProps}
+                    value={deviceName}
+                    onChange={(event) => setDeviceName(event.target.value)}
+                    maxLength={100}
+                    placeholder="Device name"
+                    className="w-full rounded-full border border-[var(--border)] bg-[var(--panel-inset)] px-5 py-3 text-[14px] text-[var(--text)] outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--border-strong)]"
+                  />
+                )}
+              </FormField>
 
               {error ? (
-                <p role="alert" className="text-[12.5px] leading-relaxed text-[var(--signal-vermilion)]">
+                <FormFeedback id={pairErrorId} tone="error" className="text-[12.5px] leading-relaxed">
                   {error}
-                </p>
+                </FormFeedback>
               ) : null}
 
               <button
@@ -255,81 +266,94 @@ export default function PairRoute({ defaultMode = 'signin' }: { defaultMode?: Au
             </form>
           ) : (
             <form onSubmit={submitEmailAuth} className="mt-4 space-y-3.5">
-              <div>
-                <label
-                  htmlFor="auth-email"
-                  className="mb-1.5 block text-[11.5px] font-medium text-[var(--text-muted)]"
-                >
-                  Email
-                </label>
-                <input
-                  id="auth-email"
-                  type="email"
-                  autoComplete="email"
-                  required
-                  value={email}
-                  onChange={(event) => setEmail(event.target.value)}
-                  placeholder="you@example.com"
-                  className="w-full rounded-full border border-[var(--border)] bg-[var(--panel-inset)] px-5 py-3 text-[14px] text-[var(--text)] outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--border-strong)]"
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="auth-password"
-                  className="mb-1.5 block text-[11.5px] font-medium text-[var(--text-muted)]"
-                >
-                  Password
-                </label>
-                <input
-                  id="auth-password"
-                  type="password"
-                  autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
-                  required
-                  minLength={mode === 'signup' ? 6 : 1}
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                  placeholder={mode === 'signup' ? 'At least 6 characters' : '••••••••'}
-                  className="w-full rounded-full border border-[var(--border)] bg-[var(--panel-inset)] px-5 py-3 text-[14px] text-[var(--text)] outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--border-strong)]"
-                />
-              </div>
-
-              {mode === 'signup' ? (
-                <div>
-                  <label
-                    htmlFor="auth-confirm-password"
-                    className="mb-1.5 block text-[11.5px] font-medium text-[var(--text-muted)]"
-                  >
-                    Confirm password
-                  </label>
+              <FormField
+                id="auth-email"
+                label="Email"
+                required
+                labelClassName="mb-1.5 block text-[11.5px] font-medium text-[var(--text-muted)]"
+                invalid={Boolean(error)}
+                describedBy={error ? authErrorId : undefined}
+              >
+                {(fieldProps) => (
                   <input
-                    id="auth-confirm-password"
-                    type="password"
-                    autoComplete="new-password"
+                    {...fieldProps}
+                    type="email"
+                    autoComplete="email"
                     required
-                    value={confirmPassword}
-                    onChange={(event) => setConfirmPassword(event.target.value)}
-                    placeholder="Re-enter your password"
+                    value={email}
+                    onChange={(event) => setEmail(event.target.value)}
+                    placeholder="you@example.com"
                     className="w-full rounded-full border border-[var(--border)] bg-[var(--panel-inset)] px-5 py-3 text-[14px] text-[var(--text)] outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--border-strong)]"
                   />
-                  {confirmPassword.length > 0 && password !== confirmPassword ? (
-                    <p className="mt-1.5 text-[11.5px] text-[var(--signal-vermilion)]">
-                      Passwords do not match.
-                    </p>
-                  ) : null}
-                </div>
+                )}
+              </FormField>
+
+              <FormField
+                id="auth-password"
+                label="Password"
+                required
+                labelClassName="mb-1.5 block text-[11.5px] font-medium text-[var(--text-muted)]"
+                invalid={Boolean(error)}
+                describedBy={error ? authErrorId : undefined}
+              >
+                {(fieldProps) => (
+                  <input
+                    {...fieldProps}
+                    type="password"
+                    autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
+                    required
+                    minLength={mode === 'signup' ? 6 : 1}
+                    value={password}
+                    onChange={(event) => setPassword(event.target.value)}
+                    placeholder={mode === 'signup' ? 'At least 6 characters' : '••••••••'}
+                    className="w-full rounded-full border border-[var(--border)] bg-[var(--panel-inset)] px-5 py-3 text-[14px] text-[var(--text)] outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--border-strong)]"
+                  />
+                )}
+              </FormField>
+
+              {mode === 'signup' ? (
+                <FormField
+                  id="auth-confirm-password"
+                  label="Confirm password"
+                  required
+                  labelClassName="mb-1.5 block text-[11.5px] font-medium text-[var(--text-muted)]"
+                  error={
+                    confirmPassword.length > 0 && password !== confirmPassword
+                      ? 'Passwords do not match.'
+                      : null
+                  }
+                  invalid={Boolean(error)}
+                  describedBy={error ? authErrorId : undefined}
+                >
+                  {(fieldProps) => (
+                    <input
+                      {...fieldProps}
+                      type="password"
+                      autoComplete="new-password"
+                      required
+                      value={confirmPassword}
+                      onChange={(event) => setConfirmPassword(event.target.value)}
+                      placeholder="Re-enter your password"
+                      className="w-full rounded-full border border-[var(--border)] bg-[var(--panel-inset)] px-5 py-3 text-[14px] text-[var(--text)] outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--border-strong)]"
+                    />
+                  )}
+                </FormField>
               ) : null}
 
               {notice ? (
-                <p role="status" className="text-[12.5px] leading-relaxed text-[var(--signal-success-text)]">
+                <FormFeedback
+                  id={authNoticeId}
+                  tone="status"
+                  className="text-[12.5px] leading-relaxed text-[var(--signal-success-text)]"
+                >
                   {notice}
-                </p>
+                </FormFeedback>
               ) : null}
 
               {error ? (
-                <p role="alert" className="text-[12.5px] leading-relaxed text-[var(--signal-vermilion)]">
+                <FormFeedback id={authErrorId} tone="error" className="text-[12.5px] leading-relaxed">
                   {error}
-                </p>
+                </FormFeedback>
               ) : null}
 
               <button

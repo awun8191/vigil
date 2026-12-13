@@ -241,6 +241,7 @@ const MARKDOWN_COMPONENTS: ReactMarkdownProps['components'] = {
           type="checkbox"
           checked={checked}
           readOnly
+          aria-label={checked ? 'Completed task item' : 'Incomplete task item'}
           className="mr-2 h-3.5 w-3.5 translate-y-[1px] rounded accent-[var(--hark-control-bg)]"
           {...props}
         />
