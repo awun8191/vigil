@@ -5,6 +5,7 @@ directory on the host. They return the host path in ``artifact_ref``. They hold 
 """
 from __future__ import annotations
 
+import asyncio
 import csv
 import hashlib
 import io
@@ -440,20 +441,24 @@ async def deliver_file(args: DeliverFileArgs, context: ToolContext) -> ToolResul
         return ToolResult.failure(f"file not found: {args.path}: {exc}")
     data = payload if isinstance(payload, bytes) else payload.encode("utf-8")
     name = _leaf(args.name or args.path)
-    digest = hashlib.sha256(data).hexdigest()
     artifact_id = uuid4()
     root = resolve_deliverables_root(context)
     if root is None:
-        target = _write(context.delivery_dir, name, data)
+        dest_dir = context.delivery_dir
+    else:
+        user_part = str(context.user_id) if context.user_id is not None else "anonymous"
+        dest_dir = deliverable_dir_for(root, user_part, artifact_id)
+
+    def _write_and_summarize() -> tuple[Path, dict[str, object]]:
+        digest = hashlib.sha256(data).hexdigest()
+        target = _write(dest_dir, name, data)
         summary = _summary(target, data)
         summary["artifact_id"] = str(artifact_id)
-        return ToolResult.success(summary, artifact_ref=str(target))
-    user_part = str(context.user_id) if context.user_id is not None else "anonymous"
-    dest_dir = deliverable_dir_for(root, user_part, artifact_id)
-    target = _write(dest_dir, name, data)
-    summary = _summary(target, data)
-    summary["artifact_id"] = str(artifact_id)
-    assert summary["sha256"] == digest
+        if root is not None:
+            assert summary["sha256"] == digest
+        return target, summary
+
+    target, summary = await asyncio.to_thread(_write_and_summarize)
     return ToolResult.success(summary, artifact_ref=str(target))
 
 
@@ -465,13 +470,18 @@ async def generate_document(
     extension = FORMAT_EXTENSIONS[args.format]
     if not name.lower().endswith(extension):
         name = f"{name}{extension}"
-    try:
+
+    def _render_write_and_summarize() -> tuple[Path, dict[str, object]]:
         data = _render_bytes(args)
+        target = _write(context.delivery_dir, name, data)
+        summary = _summary(target, data)
+        summary["format"] = args.format
+        return target, summary
+
+    try:
+        target, summary = await asyncio.to_thread(_render_write_and_summarize)
     except RuntimeError as exc:
         return ToolResult.failure(str(exc))
-    target = _write(context.delivery_dir, name, data)
-    summary = _summary(target, data)
-    summary["format"] = args.format
     return ToolResult.success(summary, artifact_ref=str(target))
 
 

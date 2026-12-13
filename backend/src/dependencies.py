@@ -10,6 +10,7 @@ Routers and tasks must import dependencies strictly from this module.
 """
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timezone
 import importlib
 import inspect
@@ -1180,19 +1181,28 @@ class RunToolExecutor:
         from src.modules.artifacts.service import ArtifactsService
 
         path = Path(str(result.artifact_ref))
-        is_file = path.is_file()
-        size_bytes = path.stat().st_size if is_file else 0
-        sha256: str | None = None
-        preview: str | None = None
-        if is_file and size_bytes > 0:
+
+        def _inspect_local_artifact(
+            target: Path,
+        ) -> tuple[bool, int, str | None, str | None]:
+            if not target.is_file():
+                return False, 0, None, None
+            size = target.stat().st_size
+            if size <= 0:
+                return True, size, None, None
             from src.integrations.sandbox.archive import sha256_file
 
             try:
-                sha256 = sha256_file(path)
+                digest = sha256_file(target)
             except OSError:
-                sha256 = None
-            preview = _build_artifact_preview(path)
-        else:
+                digest = None
+            preview_text = _build_artifact_preview(target)
+            return True, size, digest, preview_text
+
+        is_file, size_bytes, sha256, preview = await asyncio.to_thread(
+            _inspect_local_artifact, path
+        )
+        if not (is_file and size_bytes > 0):
             content = getattr(result, "content", None)
             if isinstance(content, dict):
                 reported = content.get("sha256")
@@ -1228,8 +1238,9 @@ class RunToolExecutor:
             if store.configured:
                 key = f"runs/{self.run_id}/{path.name}"
                 try:
+                    raw_bytes = await asyncio.to_thread(path.read_bytes)
                     stored_path = await store.put(
-                        key, path.read_bytes(), resolve_media_type(path.name)
+                        key, raw_bytes, resolve_media_type(path.name)
                     )
                 except StorageNotConfigured:
                     stored_path = str(path)
@@ -1282,15 +1293,18 @@ class RunToolExecutor:
             pass
 
 
-def _build_artifact_preview(path: Path, max_chars: int = 500) -> str | None:
+def _build_artifact_preview(
+    path: Path, max_chars: int = 500, raw: bytes | None = None
+) -> str | None:
     """Build a short text preview (up to 500 chars) for an artifact file."""
     ext = path.suffix.lower()
     if ext in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico"):
         return None
-    try:
-        raw = path.read_bytes()
-    except OSError:
-        return None
+    if raw is None:
+        try:
+            raw = path.read_bytes()
+        except OSError:
+            return None
     if ext in (".pdf", ".docx", ".xlsx", ".pptx", ".zip", ".tar", ".tgz"):
         try:
             from src.modules.runs.tools.files import (

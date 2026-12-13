@@ -6,12 +6,15 @@ workspace directory is attached to the run). The runner resolves the path below
 """
 from __future__ import annotations
 
+import asyncio
 import csv
 import io
 import json
 import posixpath
 import re
 import tarfile
+import threading
+import time
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
@@ -86,6 +89,46 @@ def _resolve_host_workspace_file(path: str, workspace_dir: Path | None) -> Path 
     return None
 
 
+def _read_host_workspace_file(
+    normalized: str, workspace_dir: Path, *, require_non_empty: bool = False
+) -> bytes | None:
+    """Resolve and read a host workspace file in a worker thread."""
+    host_file = _resolve_host_workspace_file(normalized, workspace_dir)
+    if host_file is None:
+        return None
+    if require_non_empty and host_file.stat().st_size <= 0:
+        return None
+    return host_file.read_bytes()
+
+
+def _write_overflow_text(delivery_dir: Path, normalized_path: str, text: str) -> str | None:
+    """Persist truncated extraction output to the delivery directory."""
+    delivery_dir.mkdir(parents=True, exist_ok=True)
+    stem = Path(normalized_path).stem or "document"
+    overflow_path = (delivery_dir / f"{stem}.extracted.txt").resolve()
+    if overflow_path.parent == delivery_dir.resolve():
+        overflow_path.write_text(text, encoding="utf-8")
+        return str(overflow_path)
+    return None
+
+
+def _mirror_host_workspace_write(
+    workspace_dir: Path, normalized_path: str, data: bytes
+) -> None:
+    """Best-effort mirror of a workspace write into the host workspace directory."""
+    try:
+        cpath = container_path(normalized_path)
+        rel = posixpath.relpath(cpath, WORKSPACE_PATH)
+        if rel not in (".", "") and not rel.startswith(".."):
+            root = workspace_dir.resolve()
+            target = (root / rel).resolve()
+            if root in target.parents:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(data)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 async def read_workspace_bytes(path: str, context: ToolContext) -> bytes | str:
     """Read file bytes from the sandbox runner, falling back to the host workspace directory."""
     normalized = normalize_tool_workspace_path(path, context.workspace_dir)
@@ -94,18 +137,25 @@ async def read_workspace_bytes(path: str, context: ToolContext) -> bytes | str:
         payload = await context.runner.read_file(context.container_id, normalized)
         # _StubSandboxRunner returns b"" unconditionally; if a real file exists in workspace_dir, prefer it
         if payload == b"" and context.workspace_dir is not None:
-            host_file = _resolve_host_workspace_file(normalized, context.workspace_dir)
-            if host_file is not None and host_file.stat().st_size > 0:
-                return host_file.read_bytes()
+            host_bytes = await asyncio.to_thread(
+                _read_host_workspace_file,
+                normalized,
+                context.workspace_dir,
+                require_non_empty=True,
+            )
+            if host_bytes is not None:
+                return host_bytes
         return payload
     except FileNotFoundError as exc:
         first_exc = exc
 
     # Try alternate /workspace/uploads/<name> or /workspace/<name> inside the runner only when a host workspace is present
     if context.workspace_dir is not None:
-        host_file = _resolve_host_workspace_file(normalized, context.workspace_dir)
-        if host_file is not None:
-            return host_file.read_bytes()
+        host_bytes = await asyncio.to_thread(
+            _read_host_workspace_file, normalized, context.workspace_dir
+        )
+        if host_bytes is not None:
+            return host_bytes
 
     assert first_exc is not None
     raise first_exc
@@ -324,9 +374,13 @@ def _extract_pdf_text(data: bytes) -> str:
 
     reader = PdfReader(io.BytesIO(data))
     pages: list[str] = []
+    in_worker_thread = threading.current_thread() is not threading.main_thread()
     for idx, page in enumerate(reader.pages, start=1):
         text = (page.extract_text() or "").strip()
         pages.append(f"[p{idx}]\n{text}" if text else f"[p{idx}]")
+        if in_worker_thread:
+            # Yield briefly so CPython's GIL does not starve the event loop on multi-page PDFs.
+            time.sleep(0.0005)
     return "\n\n".join(pages)
 
 
@@ -534,17 +588,33 @@ async def read(args: ReadArgs, context: ToolContext) -> ToolResult:
         if doc_format in ("pdf", "docx", "xlsx", "pptx", "image", "archive"):
             try:
                 if doc_format == "pdf":
-                    return ToolResult.success(_extract_pdf_text(payload))
+                    return ToolResult.success(
+                        await asyncio.to_thread(_extract_pdf_text, payload)
+                    )
                 if doc_format == "docx":
-                    return ToolResult.success(_extract_docx_text(payload))
+                    return ToolResult.success(
+                        await asyncio.to_thread(_extract_docx_text, payload)
+                    )
                 if doc_format == "xlsx":
-                    return ToolResult.success(_extract_xlsx_text(payload))
+                    return ToolResult.success(
+                        await asyncio.to_thread(_extract_xlsx_text, payload)
+                    )
                 if doc_format == "pptx":
-                    return ToolResult.success(_extract_pptx_text(payload))
+                    return ToolResult.success(
+                        await asyncio.to_thread(_extract_pptx_text, payload)
+                    )
                 if doc_format == "image":
-                    return ToolResult.success(_extract_image_metadata(normalized_path, payload))
+                    return ToolResult.success(
+                        await asyncio.to_thread(
+                            _extract_image_metadata, normalized_path, payload
+                        )
+                    )
                 if doc_format == "archive":
-                    return ToolResult.success(_extract_archive_text(normalized_path, payload))
+                    return ToolResult.success(
+                        await asyncio.to_thread(
+                            _extract_archive_text, normalized_path, payload
+                        )
+                    )
             except Exception as exc:  # noqa: BLE001
                 return ToolResult.failure(f"failed to extract {doc_format} from {args.path}: {exc}")
         return ToolResult.success(_decode(payload))
@@ -569,21 +639,29 @@ async def read_document(args: ReadDocumentArgs, context: ToolContext) -> ToolRes
 
     try:
         if doc_format == "pdf":
-            extracted = _extract_pdf_text(raw_bytes)
+            extracted = await asyncio.to_thread(_extract_pdf_text, raw_bytes)
         elif doc_format == "docx":
-            extracted = _extract_docx_text(raw_bytes)
+            extracted = await asyncio.to_thread(_extract_docx_text, raw_bytes)
         elif doc_format == "xlsx":
-            extracted = _extract_xlsx_text(raw_bytes)
+            extracted = await asyncio.to_thread(_extract_xlsx_text, raw_bytes)
         elif doc_format == "pptx":
-            extracted = _extract_pptx_text(raw_bytes)
+            extracted = await asyncio.to_thread(_extract_pptx_text, raw_bytes)
         elif doc_format == "csv":
-            extracted = _extract_csv_text(normalized_path, raw_bytes)
+            extracted = await asyncio.to_thread(
+                _extract_csv_text, normalized_path, raw_bytes
+            )
         elif doc_format == "json":
-            extracted = _extract_json_text(normalized_path, raw_bytes)
+            extracted = await asyncio.to_thread(
+                _extract_json_text, normalized_path, raw_bytes
+            )
         elif doc_format == "archive":
-            extracted = _extract_archive_text(normalized_path, raw_bytes)
+            extracted = await asyncio.to_thread(
+                _extract_archive_text, normalized_path, raw_bytes
+            )
         elif doc_format == "image":
-            extracted = _extract_image_metadata(normalized_path, raw_bytes)
+            extracted = await asyncio.to_thread(
+                _extract_image_metadata, normalized_path, raw_bytes
+            )
         else:
             extracted = payload if isinstance(payload, str) else _decode(raw_bytes)
     except RuntimeError as exc:
@@ -593,12 +671,9 @@ async def read_document(args: ReadDocumentArgs, context: ToolContext) -> ToolRes
 
     artifact_ref: str | None = None
     if len(extracted) > args.max_chars:
-        context.delivery_dir.mkdir(parents=True, exist_ok=True)
-        stem = Path(normalized_path).stem or "document"
-        overflow_path = (context.delivery_dir / f"{stem}.extracted.txt").resolve()
-        if overflow_path.parent == context.delivery_dir.resolve():
-            overflow_path.write_text(extracted, encoding="utf-8")
-            artifact_ref = str(overflow_path)
+        artifact_ref = await asyncio.to_thread(
+            _write_overflow_text, context.delivery_dir, normalized_path, extracted
+        )
         truncated_text = (
             f"{extracted[: args.max_chars]}\n\n"
             f"... [truncated at {args.max_chars} of {len(extracted)} chars]"
@@ -669,17 +744,9 @@ async def write(args: WriteArgs, context: ToolContext) -> ToolResult:
     data = args.content.encode("utf-8")
     await context.runner.write_file(context.container_id, normalized_path, data)
     if context.workspace_dir is not None:
-        try:
-            cpath = container_path(normalized_path)
-            rel = posixpath.relpath(cpath, WORKSPACE_PATH)
-            if rel not in (".", "") and not rel.startswith(".."):
-                root = context.workspace_dir.resolve()
-                target = (root / rel).resolve()
-                if root in target.parents:
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_bytes(data)
-        except Exception:  # noqa: BLE001
-            pass
+        await asyncio.to_thread(
+            _mirror_host_workspace_write, context.workspace_dir, normalized_path, data
+        )
     return ToolResult.success(f"wrote {len(data)} bytes to {args.path}")
 
 
@@ -713,17 +780,12 @@ async def edit(args: EditArgs, context: ToolContext) -> ToolResult:
         context.container_id, normalized_path, updated_bytes
     )
     if context.workspace_dir is not None:
-        try:
-            cpath = container_path(normalized_path)
-            rel = posixpath.relpath(cpath, WORKSPACE_PATH)
-            if rel not in (".", "") and not rel.startswith(".."):
-                root = context.workspace_dir.resolve()
-                target = (root / rel).resolve()
-                if root in target.parents:
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_bytes(updated_bytes)
-        except Exception:  # noqa: BLE001
-            pass
+        await asyncio.to_thread(
+            _mirror_host_workspace_write,
+            context.workspace_dir,
+            normalized_path,
+            updated_bytes,
+        )
     return ToolResult.success(f"edited {args.path}: replaced 1 occurrence")
 
 
