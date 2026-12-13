@@ -448,3 +448,68 @@ async def test_in_memory_steps_allocate_above_a_sparse_history() -> None:
     assert allocated.step_number == 6
     numbers = [step.step_number for step in await journal.list_steps(run.id)]
     assert numbers == [1, 5, 6]
+
+
+@pytest.mark.asyncio
+async def test_dispatch_calls_skips_list_jobs_for_local_and_external_turns() -> None:
+    """Local-only and external-only tool turns must not query journal.list_jobs."""
+    for response, expected_status in (
+        (
+            [
+                tool_response(("call-local", "read_file", {"path": "a.txt"})),
+                text_response("done"),
+            ],
+            "completed",
+        ),
+        (
+            [tool_response(("call-ext", "gmail_send", {"to": "user@example.test"}))],
+            "awaiting_approval",
+        ),
+    ):
+        h = await harness(response)
+        list_jobs_calls = 0
+        original_list_jobs = h.journal.list_jobs
+
+        async def counting_list_jobs(run_id: UUID, _orig=original_list_jobs):
+            nonlocal list_jobs_calls
+            list_jobs_calls += 1
+            return await _orig(run_id)
+
+        h.journal.list_jobs = counting_list_jobs  # type: ignore[method-assign]
+        await h.start()
+
+        run = await h.process()
+
+        assert run.status == expected_status
+        assert list_jobs_calls == 0
+
+
+@pytest.mark.asyncio
+async def test_dispatch_calls_loads_list_jobs_once_for_multiple_background_calls() -> None:
+    """A turn with multiple background tool calls invokes journal.list_jobs once."""
+    h = await harness(
+        [
+            tool_response(
+                ("call-local", "read_file", {"path": "a.txt"}),
+                ("call-bg-1", "compile_artifact", {"name": "report-1"}),
+                ("call-bg-2", "compile_artifact", {"name": "report-2"}),
+            )
+        ]
+    )
+    list_jobs_calls = 0
+    original_list_jobs = h.journal.list_jobs
+
+    async def counting_list_jobs(run_id: UUID):
+        nonlocal list_jobs_calls
+        list_jobs_calls += 1
+        return await original_list_jobs(run_id)
+
+    h.journal.list_jobs = counting_list_jobs  # type: ignore[method-assign]
+    await h.start()
+
+    run = await h.process()
+
+    assert run.status == "awaiting_background_job"
+    assert list_jobs_calls == 1
+    assert len(h.journal.jobs) == 2
+
