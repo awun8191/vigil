@@ -11,12 +11,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config.exceptions import NotFoundError
 from src.modules.chat.repository import (
+    ChatArtifactDTO,
     ChatMessageCreateDTO,
     ChatMessageDTO,
     ChatRepository,
+    ChatRunStepDTO,
     ChatSessionDTO,
 )
-from src.schemas.runtime import MessageModel, ThreadModel
+from src.schemas.runtime import ArtifactModel, MessageModel, RunStepModel, ThreadModel
 
 
 CHAT_HISTORY_ROLES: tuple[str, ...] = ("user", "assistant")
@@ -113,6 +115,7 @@ class InMemoryChatRepository:
         session_id: UUID,
         limit: int = 100,
         before_id: UUID | None = None,
+        include_run_data: bool = False,
     ) -> list[ChatMessageDTO]:
         """Return up to `limit` newest history turns in chronological order."""
         rows = [
@@ -124,7 +127,36 @@ class InMemoryChatRepository:
             idx = next((i for i, m in enumerate(rows) if m.id == before_id), None)
             if idx is not None:
                 rows = rows[:idx]
-        return rows[-limit:]
+        page = rows[-limit:]
+        if not include_run_data:
+            return [replace(msg, run_steps=None, run_artifacts=None) for msg in page]
+        seen_step_runs: set[UUID] = set()
+        seen_artifact_runs: set[UUID] = set()
+        enriched: list[ChatMessageDTO] = []
+        for msg in page:
+            if msg.run_id is None:
+                enriched.append(msg)
+                continue
+            run_steps = msg.run_steps
+            if msg.role == "assistant" and msg.run_id not in seen_step_runs:
+                seen_step_runs.add(msg.run_id)
+                if run_steps is None:
+                    run_steps = []
+                else:
+                    run_steps = [s for s in run_steps if s.event_type != "message_delta"]
+            else:
+                run_steps = None
+            run_artifacts = msg.run_artifacts
+            if msg.run_id not in seen_artifact_runs:
+                seen_artifact_runs.add(msg.run_id)
+                if run_artifacts is None:
+                    run_artifacts = []
+            else:
+                run_artifacts = None
+            enriched.append(
+                replace(msg, run_steps=run_steps, run_artifacts=run_artifacts)
+            )
+        return enriched
 
     async def delete_session(self, session_id: UUID) -> bool:
         if session_id not in self._sessions:
@@ -162,7 +194,12 @@ class SqlChatRepository:
         )
 
     @staticmethod
-    def _message_dto(model: MessageModel) -> ChatMessageDTO:
+    def _message_dto(
+        model: MessageModel,
+        *,
+        run_steps: list[ChatRunStepDTO] | None = None,
+        run_artifacts: list[ChatArtifactDTO] | None = None,
+    ) -> ChatMessageDTO:
         return ChatMessageDTO(
             id=model.id,
             session_id=model.session_id or uuid4(),  # always set for chat rows
@@ -170,6 +207,32 @@ class SqlChatRepository:
             content=model.content or "",
             created_at=model.created_at,
             run_id=model.run_id,
+            run_steps=run_steps,
+            run_artifacts=run_artifacts,
+        )
+
+    @staticmethod
+    def _run_step_dto(model: RunStepModel) -> ChatRunStepDTO:
+        return ChatRunStepDTO(
+            id=model.id,
+            run_id=model.run_id,
+            step_number=model.step_number,
+            event_type=model.event_type,
+            payload=dict(model.payload or {}),
+            created_at=model.created_at,
+        )
+
+    @staticmethod
+    def _artifact_dto(model: ArtifactModel) -> ChatArtifactDTO:
+        return ChatArtifactDTO(
+            id=model.id,
+            run_id=model.run_id,
+            kind=model.kind,
+            path=model.path,
+            size_bytes=model.size_bytes,
+            preview=model.preview,
+            created_at=model.created_at,
+            sha256=model.sha256,
         )
 
     async def get_session(self, session_id: UUID) -> ChatSessionDTO | None:
@@ -314,6 +377,7 @@ class SqlChatRepository:
         session_id: UUID,
         limit: int = 100,
         before_id: UUID | None = None,
+        include_run_data: bool = False,
     ) -> list[ChatMessageDTO]:
         """Return up to `limit` newest history turns in chronological order."""
         filters = list(self._history_filter(session_id))
@@ -337,7 +401,64 @@ class SqlChatRepository:
         )
         rows = list(result.scalars().all())
         rows.reverse()
-        return [self._message_dto(m) for m in rows]
+        if not include_run_data or not rows:
+            return [self._message_dto(m) for m in rows]
+
+        all_run_ids = list({m.run_id for m in rows if m.run_id is not None})
+        step_run_ids = list(
+            {m.run_id for m in rows if m.run_id is not None and m.role == "assistant"}
+        )
+
+        steps_by_run: dict[UUID, list[ChatRunStepDTO]] = {}
+        if step_run_ids:
+            step_rows = await self.session.execute(
+                select(RunStepModel)
+                .where(
+                    RunStepModel.run_id.in_(step_run_ids),
+                    RunStepModel.event_type != "message_delta",
+                )
+                .order_by(RunStepModel.run_id.asc(), RunStepModel.step_number.asc())
+            )
+            for step in step_rows.scalars().all():
+                steps_by_run.setdefault(step.run_id, []).append(
+                    self._run_step_dto(step)
+                )
+
+        artifacts_by_run: dict[UUID, list[ChatArtifactDTO]] = {}
+        if all_run_ids:
+            artifact_rows = await self.session.execute(
+                select(ArtifactModel)
+                .where(ArtifactModel.run_id.in_(all_run_ids))
+                .order_by(ArtifactModel.run_id.asc(), ArtifactModel.created_at.asc())
+            )
+            for artifact in artifact_rows.scalars().all():
+                artifacts_by_run.setdefault(artifact.run_id, []).append(
+                    self._artifact_dto(artifact)
+                )
+
+        seen_step_runs: set[UUID] = set()
+        seen_artifact_runs: set[UUID] = set()
+        dtos: list[ChatMessageDTO] = []
+        for m in rows:
+            if m.run_id is None:
+                dtos.append(self._message_dto(m))
+                continue
+            run_steps: list[ChatRunStepDTO] | None = None
+            if m.role == "assistant" and m.run_id not in seen_step_runs:
+                seen_step_runs.add(m.run_id)
+                run_steps = steps_by_run.get(m.run_id, [])
+            run_artifacts: list[ChatArtifactDTO] | None = None
+            if m.run_id not in seen_artifact_runs:
+                seen_artifact_runs.add(m.run_id)
+                run_artifacts = artifacts_by_run.get(m.run_id, [])
+            dtos.append(
+                self._message_dto(
+                    m,
+                    run_steps=run_steps,
+                    run_artifacts=run_artifacts,
+                )
+            )
+        return dtos
 
     async def delete_session(self, session_id: UUID) -> bool:
         model = await self.session.get(ThreadModel, session_id)
