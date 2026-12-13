@@ -245,6 +245,13 @@ class AuthService:
                 message="This sign-in method does not provide an email address",
                 code="INVALID_TOKEN",
             )
+        if not identity.email_verified:
+            # Refuse unverified emails before querying or mutating user/device
+            # rows so an unverified account cannot bind to an existing user.
+            raise UnauthorizedError(
+                message="Email address must be verified before signing in",
+                code="EMAIL_NOT_VERIFIED",
+            )
         if self.session is None:
             # No session means no way to key a user by email, so every identity
             # would share the one default user. Refuse instead of merging them.

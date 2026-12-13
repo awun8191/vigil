@@ -550,3 +550,320 @@ def test_sign_in_client_refuses_to_build_without_config() -> None:
         SupabaseAuthClient(_supabase_settings(SUPABASE_URL=""))
     with pytest.raises(RuntimeError):
         SupabaseAuthClient(_supabase_settings(SUPABASE_ANON_KEY=""))
+
+
+# --- Verified email enforcement ------------------------------------------------
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        (
+            {
+                "id": "sub-1",
+                "email": "ada@example.test",
+                "email_confirmed_at": "2026-01-01T00:00:00Z",
+            },
+            True,
+        ),
+        (
+            {
+                "id": "sub-1",
+                "email": "ada@example.test",
+                "confirmed_at": "2026-01-01T00:00:00Z",
+            },
+            True,
+        ),
+        (
+            {
+                "id": "sub-1",
+                "email": "ada@example.test",
+                "email_confirmed_at": None,
+                "confirmed_at": None,
+                "email_verified": True,
+            },
+            True,
+        ),
+        (
+            {
+                "id": "sub-1",
+                "email": "ada@example.test",
+                "email_confirmed_at": None,
+                "confirmed_at": None,
+                "email_verified": False,
+            },
+            False,
+        ),
+        (
+            {
+                "id": "sub-1",
+                "email": "ada@example.test",
+                "email_confirmed_at": None,
+                "confirmed_at": None,
+                "email_verified": "false",
+            },
+            False,
+        ),
+        (
+            {
+                "id": "sub-1",
+                "email": "ada@example.test",
+                "email_confirmed_at": None,
+                "confirmed_at": None,
+                "email_verified": "true",
+            },
+            False,
+        ),
+        (
+            {
+                "id": "sub-1",
+                "email": "ada@example.test",
+                "email_confirmed_at": "   ",
+                "confirmed_at": "",
+                "email_verified": 1,
+            },
+            False,
+        ),
+        (
+            {
+                "id": "sub-1",
+                "email": "ada@example.test",
+            },
+            False,
+        ),
+    ],
+)
+async def test_verify_email_verified_parsing_fails_closed(
+    payload: dict[str, object], expected: bool
+) -> None:
+    """SupabaseAuthVerifier.verify only sets email_verified=True on explicit proof."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=payload)
+
+    verifier = SupabaseAuthVerifier(_supabase_settings(), client=_mock_client(handler))
+    identity = await verifier.verify("valid-token")
+    assert identity.email_verified is expected
+
+
+@pytest.mark.asyncio
+async def test_resolve_supabase_user_rejects_unverified_email_without_touching_db() -> None:
+    """Unverified Supabase identities are rejected before any DB query or write."""
+    from src.modules.auth.service import AuthService
+
+    class _NoTouchSession:
+        async def execute(self, *args, **kwargs):  # noqa: ANN002, ANN003
+            raise AssertionError("DB execute must not be called for unverified email")
+
+        def add(self, *args, **kwargs):  # noqa: ANN002, ANN003
+            raise AssertionError("DB add must not be called for unverified email")
+
+        async def flush(self, *args, **kwargs):  # noqa: ANN002, ANN003
+            raise AssertionError("DB flush must not be called for unverified email")
+
+    service = AuthService(session=_NoTouchSession(), settings=_supabase_settings())  # type: ignore[arg-type]
+    with pytest.raises(UnauthorizedError) as exc_info:
+        await service.resolve_supabase_user(
+            VerifiedIdentity(
+                sub="canary-sub-2",
+                email="existing-user@example.test",
+                email_verified=False,
+            )
+        )
+    assert exc_info.value.code == "EMAIL_NOT_VERIFIED"
+
+
+@pytest.mark.asyncio
+async def test_auth_me_rejects_unverified_supabase_email_and_creates_no_device(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """GET /api/v1/auth/me returns 401 for unverified email and binds no device."""
+    from datetime import datetime, timezone
+    from httpx import ASGITransport
+
+    from src.config.settings import get_settings
+    from src.dependencies import get_db_session
+    from src.main import create_app
+    from src.modules.auth import dependencies as auth_deps
+    from src.schemas.identity import DeviceModel, UserModel
+
+    class _FakeScalarResult:
+        def __init__(self, items: list[object]) -> None:
+            self._items = items
+
+        def scalars(self) -> _FakeScalarResult:
+            return self
+
+        def first(self) -> object | None:
+            return self._items[0] if self._items else None
+
+    class _InMemoryAuthSession:
+        def __init__(self) -> None:
+            self.users: list[UserModel] = []
+            self.devices: list[DeviceModel] = []
+
+        async def execute(self, stmt):  # noqa: ANN001
+            entity = stmt.column_descriptions[0]["entity"]
+            if entity is UserModel:
+                for user in self.users:
+                    if user.email == "existing-user@example.test":
+                        return _FakeScalarResult([user])
+                return _FakeScalarResult([])
+            if entity is DeviceModel:
+                params = stmt.compile().params
+                name_val = next(
+                    (v for k, v in params.items() if "name" in k), None
+                )
+                matched = [
+                    d for d in self.devices if d.name == name_val and d.revoked_at is None
+                ]
+                return _FakeScalarResult(matched)
+            return _FakeScalarResult([])
+
+        async def get(self, model, pk):  # noqa: ANN001
+            if model is UserModel:
+                for user in self.users:
+                    if user.id == pk:
+                        return user
+            return None
+
+        def add(self, obj: object) -> None:
+            now = datetime.now(timezone.utc)
+            if isinstance(obj, UserModel):
+                if obj.id is None:
+                    obj.id = uuid.uuid4()
+                if obj.settings is None:
+                    obj.settings = {}
+                if obj.created_at is None:
+                    obj.created_at = now
+                if obj.updated_at is None:
+                    obj.updated_at = now
+                self.users.append(obj)
+            elif isinstance(obj, DeviceModel):
+                if obj.id is None:
+                    obj.id = uuid.uuid4()
+                if obj.created_at is None:
+                    obj.created_at = now
+                if obj.last_seen_at is None:
+                    obj.last_seen_at = now
+                self.devices.append(obj)
+
+        async def flush(self) -> None:
+            return None
+
+        async def rollback(self) -> None:
+            return None
+
+    fake_session = _InMemoryAuthSession()
+
+    def supabase_handler(request: httpx.Request) -> httpx.Response:
+        auth_header = request.headers.get("authorization", "")
+        if auth_header == "Bearer owner-token":
+            return httpx.Response(
+                200,
+                json={
+                    "id": "owner-sub-1",
+                    "email": "existing-user@example.test",
+                    "email_confirmed_at": "2026-01-01T00:00:00Z",
+                },
+            )
+        if auth_header == "Bearer canary-token":
+            return httpx.Response(
+                200,
+                json={
+                    "id": "canary-sub-2",
+                    "email": "existing-user@example.test",
+                    "email_confirmed_at": None,
+                    "confirmed_at": None,
+                    "email_verified": False,
+                },
+            )
+        return httpx.Response(401, json={"msg": "invalid"})
+
+    real_verifier_cls = SupabaseAuthVerifier
+
+    def _verifier_factory(settings: Settings) -> SupabaseAuthVerifier:
+        return real_verifier_cls(settings, client=_mock_client(supabase_handler))
+
+    monkeypatch.setattr(auth_deps, "SupabaseAuthVerifier", _verifier_factory)
+
+    settings = _supabase_settings()
+    app = create_app(settings)
+
+    async def _override_db_session():
+        yield fake_session
+
+    app.dependency_overrides[get_db_session] = _override_db_session
+    app.dependency_overrides[get_settings] = lambda: settings
+
+    async with httpx.AsyncClient(
+        transport=ASGITransport(app=app, raise_app_exceptions=False),
+        base_url="http://test",
+    ) as client:
+        owner_res = await client.get(
+            "/api/v1/auth/me",
+            headers={"Authorization": "Bearer owner-token"},
+        )
+        assert owner_res.status_code == 200
+        owner_user_id = owner_res.json()["user_id"]
+        assert owner_user_id
+
+        canary_res = await client.get(
+            "/api/v1/auth/me",
+            headers={"Authorization": "Bearer canary-token"},
+        )
+        assert canary_res.status_code == 401
+        assert canary_res.json()["code"] == "EMAIL_NOT_VERIFIED"
+
+    assert all(d.name != "supabase:canary-sub-2" for d in fake_session.devices)
+    assert len(fake_session.devices) == 1
+    assert fake_session.devices[0].name == "supabase:owner-sub-1"
+
+
+@pytest.mark.asyncio
+async def test_unverified_supabase_email_does_not_bind_to_existing_user_on_real_session() -> None:
+    """With Postgres, an unverified identity cannot bind a device to an existing user."""
+    from sqlalchemy import delete, select
+
+    from src.modules.auth.service import AuthService
+    from src.schemas.identity import DeviceModel, UserModel
+
+    engine, factory = await _open_session_factory()
+    tag = uuid.uuid4().hex[:8]
+    email = f"existing-user-{tag}@example.test"
+    owner_sub = f"owner-sub-{tag}"
+    canary_sub = f"canary-sub-{tag}"
+    owner_user_id = None
+    try:
+        settings = _supabase_settings()
+        async with factory() as session:
+            service = AuthService(session=session, settings=settings)
+            _device, owner_user = await service.resolve_supabase_user(
+                VerifiedIdentity(sub=owner_sub, email=email, email_verified=True)
+            )
+            owner_user_id = owner_user.id
+            await session.commit()
+
+        async with factory() as session:
+            service = AuthService(session=session, settings=settings)
+            with pytest.raises(UnauthorizedError) as exc_info:
+                await service.resolve_supabase_user(
+                    VerifiedIdentity(sub=canary_sub, email=email, email_verified=False)
+                )
+            assert exc_info.value.code == "EMAIL_NOT_VERIFIED"
+
+            canary_device = (
+                await session.execute(
+                    select(DeviceModel).where(DeviceModel.name == f"supabase:{canary_sub}")
+                )
+            ).scalars().first()
+            assert canary_device is None
+    finally:
+        if owner_user_id is not None:
+            async with factory() as session:
+                await session.execute(
+                    delete(DeviceModel).where(DeviceModel.user_id == owner_user_id)
+                )
+                await session.execute(delete(UserModel).where(UserModel.id == owner_user_id))
+                await session.commit()
+        await engine.dispose()

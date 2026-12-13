@@ -15,6 +15,11 @@ from src.config.exceptions import UnauthorizedError
 from src.config.settings import Settings
 
 
+def _is_nonempty_timestamp(value: object) -> bool:
+    """Return True only for a non-empty, non-whitespace string timestamp."""
+    return isinstance(value, str) and bool(value.strip())
+
+
 @dataclass(frozen=True)
 class VerifiedIdentity:
     """Identity confirmed by Supabase Auth for one access token."""
@@ -83,10 +88,10 @@ class SupabaseAuthVerifier:
             )
         raw_email = data.get("email")
         email = str(raw_email).strip() or None if raw_email is not None else None
-        email_verified = bool(
-            data.get("email_confirmed_at")
-            or data.get("confirmed_at")
-            or data.get("email_verified")
+        email_verified = (
+            _is_nonempty_timestamp(data.get("email_confirmed_at"))
+            or _is_nonempty_timestamp(data.get("confirmed_at"))
+            or data.get("email_verified") is True
         )
         return VerifiedIdentity(sub=sub, email=email, email_verified=email_verified)
 
