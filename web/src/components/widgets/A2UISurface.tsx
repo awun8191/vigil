@@ -21,6 +21,7 @@ import {
   Zap,
 } from 'lucide-react';
 import type { ComponentType, ReactNode } from 'react';
+import { FormField } from '@/components/ui/FormField';
 
 export type A2UITone = 'neutral' | 'accent' | 'positive' | 'warning' | 'danger';
 export type A2UIEmphasis = 'hero' | 'primary' | 'secondary' | 'muted' | 'mono';
@@ -655,39 +656,43 @@ export function A2UISurface({
         const currentValue = String(resolveBinding(props['value'], dataModel, ''));
 
         return (
-          <div key={node.id} className="space-y-1.5">
-            {label ? (
-              <label className="block text-[12.5px] font-medium text-[var(--text)]">
-                {label}
-              </label>
-            ) : null}
-            <div className="relative flex items-center">
-              <input
-                type="text"
-                value={currentValue}
-                disabled={disabled}
-                placeholder={placeholder}
-                onChange={(e) => {
-                  if (pointerPath) {
-                    onUpdateDataModel?.(pointerPath, e.target.value);
-                  }
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault();
-                    onEventAction?.('submit_answers');
-                  }
-                }}
-                className="w-full rounded-[14px] border border-[var(--border)] bg-[var(--panel-inset-strong)] py-2.5 pl-4 pr-9 text-[13px] text-[var(--text)] placeholder:text-[var(--text-muted)] focus:border-[var(--border-strong)] focus:outline-none disabled:opacity-60"
-              />
-              <Pencil
-                size={13}
-                strokeWidth={1.6}
-                aria-hidden="true"
-                className="pointer-events-none absolute right-3.5 text-[var(--text-muted)]"
-              />
-            </div>
-          </div>
+          <FormField
+            key={node.id}
+            label={label || placeholder || 'Text input'}
+            hideLabel={!label}
+            className="space-y-1.5"
+            labelClassName="block text-[12.5px] font-medium text-[var(--text)]"
+          >
+            {(fieldProps) => (
+              <div className="relative flex items-center">
+                <input
+                  {...fieldProps}
+                  type="text"
+                  value={currentValue}
+                  disabled={disabled}
+                  placeholder={placeholder}
+                  onChange={(e) => {
+                    if (pointerPath) {
+                      onUpdateDataModel?.(pointerPath, e.target.value);
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      onEventAction?.('submit_answers');
+                    }
+                  }}
+                  className="w-full rounded-[14px] border border-[var(--border)] bg-[var(--panel-inset-strong)] py-2.5 pl-4 pr-9 text-[13px] text-[var(--text)] placeholder:text-[var(--text-muted)] focus:border-[var(--border-strong)] focus:outline-none disabled:opacity-60"
+                />
+                <Pencil
+                  size={13}
+                  strokeWidth={1.6}
+                  aria-hidden="true"
+                  className="pointer-events-none absolute right-3.5 text-[var(--text-muted)]"
+                />
+              </div>
+            )}
+          </FormField>
         );
       }
 

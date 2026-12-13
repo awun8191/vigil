@@ -108,6 +108,7 @@ export function ModelPicker({
             <Search size={14} className="shrink-0 text-[var(--text-muted)]" />
             <input
               type="text"
+              aria-label="Search models"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search models..."

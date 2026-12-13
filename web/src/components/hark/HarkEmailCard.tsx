@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import {
   Bold,
   Check,
@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { MarkdownContent } from '@/components/chat/MarkdownContent';
+import { FormField } from '@/components/ui/FormField';
 import { useApproval, useDecideApproval } from '@/queries/approvals';
 import type { Approval } from '@/types';
 
@@ -60,6 +61,9 @@ export function HarkEmailCard({
   onSend,
 }: Props) {
   const effectiveId = approvalId || (initialData?.approval_id ? String(initialData.approval_id) : '');
+  const toInputId = useId();
+  const ccInputId = useId();
+  const subjectInputId = useId();
   const approvalQuery = useApproval(mode === 'approval' && effectiveId ? effectiveId : null);
   const approval = initialApproval ?? approvalQuery.data;
   const decideMutation = useDecideApproval();
@@ -203,17 +207,25 @@ export function HarkEmailCard({
         <div className="rounded-[16px] bg-[var(--panel-inset-strong)] p-4">
           <div className="space-y-1.5 text-[12.5px]">
             <div className="flex items-center gap-2">
-              <span className="w-12 shrink-0 text-[var(--text-muted)]">To</span>
               {isReadOnly || !editing ? (
-                <span className="min-w-0 flex-1 truncate font-medium text-[var(--text)]">{toInput || '-'}</span>
+                <>
+                  <span className="w-12 shrink-0 text-[var(--text-muted)]">To</span>
+                  <span className="min-w-0 flex-1 truncate font-medium text-[var(--text)]">{toInput || '-'}</span>
+                </>
               ) : (
-                <input
-                  type="text"
-                  value={toInput}
-                  onChange={(e) => setToInput(e.target.value)}
-                  placeholder="recipient@example.com"
-                  className="min-w-0 flex-1 rounded-[9px] border border-[var(--border)] bg-[var(--surface-solid)] px-2.5 py-1 text-[12.5px] text-[var(--text)] outline-none focus:border-[var(--text)]"
-                />
+                <>
+                  <label htmlFor={toInputId} className="w-12 shrink-0 text-[var(--text-muted)]">
+                    To
+                  </label>
+                  <input
+                    id={toInputId}
+                    type="text"
+                    value={toInput}
+                    onChange={(e) => setToInput(e.target.value)}
+                    placeholder="recipient@example.com"
+                    className="min-w-0 flex-1 rounded-[9px] border border-[var(--border)] bg-[var(--surface-solid)] px-2.5 py-1 text-[12.5px] text-[var(--text)] outline-none focus:border-[var(--text)]"
+                  />
+                </>
               )}
               {!isReadOnly && editing && !showCc ? (
                 <button
@@ -228,33 +240,49 @@ export function HarkEmailCard({
 
             {showCc ? (
               <div className="flex items-center gap-2">
-                <span className="w-12 shrink-0 text-[var(--text-muted)]">Cc</span>
                 {isReadOnly || !editing ? (
-                  <span className="min-w-0 flex-1 truncate text-[var(--text)]">{ccInput || '-'}</span>
+                  <>
+                    <span className="w-12 shrink-0 text-[var(--text-muted)]">Cc</span>
+                    <span className="min-w-0 flex-1 truncate text-[var(--text)]">{ccInput || '-'}</span>
+                  </>
                 ) : (
-                  <input
-                    type="text"
-                    value={ccInput}
-                    onChange={(e) => setCcInput(e.target.value)}
-                    placeholder="cc@example.com"
-                    className="min-w-0 flex-1 rounded-[9px] border border-[var(--border)] bg-[var(--surface-solid)] px-2.5 py-1 text-[12.5px] text-[var(--text)] outline-none focus:border-[var(--text)]"
-                  />
+                  <>
+                    <label htmlFor={ccInputId} className="w-12 shrink-0 text-[var(--text-muted)]">
+                      Cc
+                    </label>
+                    <input
+                      id={ccInputId}
+                      type="text"
+                      value={ccInput}
+                      onChange={(e) => setCcInput(e.target.value)}
+                      placeholder="cc@example.com"
+                      className="min-w-0 flex-1 rounded-[9px] border border-[var(--border)] bg-[var(--surface-solid)] px-2.5 py-1 text-[12.5px] text-[var(--text)] outline-none focus:border-[var(--text)]"
+                    />
+                  </>
                 )}
               </div>
             ) : null}
 
             <div className="flex items-center gap-2">
-              <span className="w-12 shrink-0 text-[var(--text-muted)]">Subject</span>
               {isReadOnly || !editing ? (
-                <span className="min-w-0 flex-1 font-medium text-[var(--text)]">{subjectInput || '-'}</span>
+                <>
+                  <span className="w-12 shrink-0 text-[var(--text-muted)]">Subject</span>
+                  <span className="min-w-0 flex-1 font-medium text-[var(--text)]">{subjectInput || '-'}</span>
+                </>
               ) : (
-                <input
-                  type="text"
-                  value={subjectInput}
-                  onChange={(e) => setSubjectInput(e.target.value)}
-                  placeholder="Subject line"
-                  className="min-w-0 flex-1 rounded-[9px] border border-[var(--border)] bg-[var(--surface-solid)] px-2.5 py-1 text-[12.5px] font-medium text-[var(--text)] outline-none focus:border-[var(--text)]"
-                />
+                <>
+                  <label htmlFor={subjectInputId} className="w-12 shrink-0 text-[var(--text-muted)]">
+                    Subject
+                  </label>
+                  <input
+                    id={subjectInputId}
+                    type="text"
+                    value={subjectInput}
+                    onChange={(e) => setSubjectInput(e.target.value)}
+                    placeholder="Subject line"
+                    className="min-w-0 flex-1 rounded-[9px] border border-[var(--border)] bg-[var(--surface-solid)] px-2.5 py-1 text-[12.5px] font-medium text-[var(--text)] outline-none focus:border-[var(--text)]"
+                  />
+                </>
               )}
             </div>
           </div>
@@ -284,14 +312,19 @@ export function HarkEmailCard({
                     </button>
                   ))}
                 </div>
-                <textarea
-                  ref={textareaRef}
-                  value={bodyInput}
-                  onChange={(e) => setBodyInput(e.target.value)}
-                  rows={expanded ? 12 : 7}
-                  className="scroll-soft w-full resize-y bg-transparent text-[13px] leading-relaxed text-[var(--text)] outline-none"
-                  placeholder="Write your email in rich Markdown..."
-                />
+                <FormField label="Email body">
+                  {(fieldProps) => (
+                    <textarea
+                      {...fieldProps}
+                      ref={textareaRef}
+                      value={bodyInput}
+                      onChange={(e) => setBodyInput(e.target.value)}
+                      rows={expanded ? 12 : 7}
+                      className="scroll-soft w-full resize-y bg-transparent text-[13px] leading-relaxed text-[var(--text)] outline-none"
+                      placeholder="Write your email in rich Markdown..."
+                    />
+                  )}
+                </FormField>
               </>
             ) : (
               <MarkdownContent content={bodyInput || '_Empty message body_'} className="text-[13px] text-[var(--text-secondary)]" />
@@ -304,6 +337,7 @@ export function HarkEmailCard({
           <div className="mt-3 flex items-center gap-2">
             <input
               type="text"
+              aria-label="Request changes to email draft"
               value={steeringNote}
               onChange={(e) => setSteeringNote(e.target.value)}
               placeholder="Tell Vigil what to change (e.g. 'Make it shorter and remove Cc')..."

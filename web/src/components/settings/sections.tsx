@@ -15,12 +15,13 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { ProviderLogo } from '@/components/ui/ProviderLogo';
 import { LiquidToggle } from '@/components/ui/LiquidToggle';
 import { DocumentModal } from '@/components/ui/DocumentModal';
+import { FieldGroup, FormFeedback, FormField } from '@/components/ui/FormField';
 import { userMessageOf } from '@/lib/errors';
 import { api, IS_MOCK } from '@/lib/api';
 import type {
@@ -619,8 +620,17 @@ function CredentialDialog({
   const [value, setValue] = useState('');
   const [result, setResult] = useState<VaultValidationResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const resultId = useId();
+  const errorId = useId();
   const key = target.keyName;
   const trimmed = value.trim();
+  const credentialDescribedBy = [
+    result ? resultId : null,
+    error ? errorId : null,
+  ]
+    .filter(Boolean)
+    .join(' ') || undefined;
+  const credentialInvalid = Boolean(error || (result && !result.valid));
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
@@ -688,26 +698,40 @@ function CredentialDialog({
             Saved: <span className="font-mono">{saved.masked_value}</span>. Enter a new value to replace it.
           </p>
         ) : null}
-        <input
-          type="password"
-          autoFocus
-          autoComplete="off"
-          aria-label={`${target.name} credential`}
-          placeholder="Paste secret token..."
-          value={value}
-          onChange={(e) => {
-            setValue(e.target.value);
-            setResult(null);
-          }}
-          className="w-full rounded-[12px] border border-[var(--border)] bg-[var(--panel-inset-strong)] px-3 py-2 font-mono text-xs text-[var(--text)] outline-none focus:border-[var(--border-strong)]"
-        />
+        <FormField
+          label={`${target.name} credential`}
+          hideLabel
+          invalid={credentialInvalid}
+          describedBy={credentialDescribedBy}
+        >
+          {(fieldProps) => (
+            <input
+              {...fieldProps}
+              type="password"
+              autoFocus
+              autoComplete="off"
+              placeholder="Paste secret token..."
+              value={value}
+              onChange={(e) => {
+                setValue(e.target.value);
+                setResult(null);
+              }}
+              className="w-full rounded-[12px] border border-[var(--border)] bg-[var(--panel-inset-strong)] px-3 py-2 font-mono text-xs text-[var(--text)] outline-none focus:border-[var(--border-strong)]"
+            />
+          )}
+        </FormField>
         {result ? (
-          <p className="flex items-start gap-1.5 text-[12px] text-[var(--text-muted)]">
+          <FormFeedback
+            id={resultId}
+            as="div"
+            tone={result.valid ? 'status' : 'error'}
+            className="flex items-start gap-1.5 text-[12px]"
+          >
             {result.valid ? <Check size={13} className="mt-0.5 shrink-0" /> : <X size={13} className="mt-0.5 shrink-0 text-[var(--signal-vermilion)]" />}
             <span>{result.message}</span>
-          </p>
+          </FormFeedback>
         ) : null}
-        {error ? <p role="alert" className="text-[12px] text-[var(--signal-vermilion)]">{error}</p> : null}
+        {error ? <FormFeedback id={errorId} tone="error">{error}</FormFeedback> : null}
         <div className="flex items-center justify-between gap-2 pt-1">
           {saved ? (
             <button
@@ -1290,35 +1314,38 @@ export function ConnectorsSection() {
                       className="w-full rounded-[12px] border border-[var(--border)] bg-[var(--panel-inset-strong)] px-3 py-2 text-[12.5px] text-[var(--text)] outline-none focus:border-[var(--border-strong)]"
                     />
                   </div>
-                  <div>
-                    <label className="mb-1 block text-[11.5px] font-medium text-[var(--text-muted)]">
-                      Transport
-                    </label>
-                    <div className="grid grid-cols-2 gap-1 rounded-[12px] border border-[var(--border)] bg-[var(--panel-inset-strong)] p-1">
-                      <button
-                        type="button"
-                        onClick={() => setCustomTransport('stdio')}
-                        className={`rounded-[9px] py-1 text-[12px] font-medium transition-colors ${
-                          customTransport === 'stdio'
-                            ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-ink)]'
-                            : 'text-[var(--text-muted)] hover:text-[var(--text)]'
-                        }`}
-                      >
-                        stdio
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setCustomTransport('sse')}
-                        className={`rounded-[9px] py-1 text-[12px] font-medium transition-colors ${
-                          customTransport === 'sse'
-                            ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-ink)]'
-                            : 'text-[var(--text-muted)] hover:text-[var(--text)]'
-                        }`}
-                      >
-                        sse
-                      </button>
-                    </div>
-                  </div>
+                  <FieldGroup
+                    legend="Transport"
+                    mode="radiogroup"
+                    groupClassName="grid grid-cols-2 gap-1 rounded-[12px] border border-[var(--border)] bg-[var(--panel-inset-strong)] p-1"
+                  >
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={customTransport === 'stdio'}
+                      onClick={() => setCustomTransport('stdio')}
+                      className={`rounded-[9px] py-1 text-[12px] font-medium transition-colors ${
+                        customTransport === 'stdio'
+                          ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-ink)]'
+                          : 'text-[var(--text-muted)] hover:text-[var(--text)]'
+                      }`}
+                    >
+                      stdio
+                    </button>
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={customTransport === 'sse'}
+                      onClick={() => setCustomTransport('sse')}
+                      className={`rounded-[9px] py-1 text-[12px] font-medium transition-colors ${
+                        customTransport === 'sse'
+                          ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-ink)]'
+                          : 'text-[var(--text-muted)] hover:text-[var(--text)]'
+                      }`}
+                    >
+                      sse
+                    </button>
+                  </FieldGroup>
                 </div>
 
                 <div>
@@ -1526,65 +1553,66 @@ export function ConnectorsSection() {
             </select>
           </div>
 
-          <div className="space-y-2 pt-3 border-t border-[var(--border)]">
-            <div className="text-[12px] font-medium text-[var(--text)]">
-              Enabled browser drivers
-            </div>
-            <div className="grid gap-2.5 sm:grid-cols-3">
-              {(
-                [
-                  {
-                    id: 'cdp',
-                    label: 'Local CUA / CDP',
-                    desc: 'Built-in Chromium interactive driver',
-                  },
-                  {
-                    id: 'firecrawl',
-                    label: 'Firecrawl Browser',
-                    desc: 'Cloud CUA via FIRECRAWL_API_KEY',
-                  },
-                  {
-                    id: 'mcp',
-                    label: 'MCP Browser Bridge',
-                    desc: 'Route browser_* to connected MCP',
-                  },
-                ] as const
-              ).map((driver) => {
-                const disabledList = userSettings.data?.disabled_browser_drivers ?? [];
-                const isEnabled = !disabledList.includes(driver.id);
-                return (
-                  <label
-                    key={driver.id}
-                    className="flex items-start gap-2.5 rounded-[14px] bg-[var(--panel-inset-strong)] px-3.5 py-3 cursor-pointer transition-colors hover:bg-[var(--card-hover)]"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={isEnabled}
-                      disabled={userSettings.isLoading || updateSettings.isPending}
-                      onChange={() => {
-                        const nextDisabled = isEnabled
-                          ? [...disabledList, driver.id]
-                          : disabledList.filter((d) => d !== driver.id);
-                        updateSettings.mutate({
-                          body: { disabled_browser_drivers: nextDisabled },
-                          scope: `browser-disabled-${driver.id}-${!isEnabled}`,
-                        });
-                      }}
-                      className="mt-0.5 h-4 w-4 rounded accent-[var(--btn-primary-bg)]"
-                    />
-                    <span className="space-y-0.5">
-                      <span className="block text-[12.5px] font-medium text-[var(--text)]">
-                        {driver.label}
-                      </span>
-                      <span className="block text-[11px] text-[var(--text-muted)]">
-                        {driver.desc}
-                      </span>
+          <FieldGroup
+            legend="Enabled browser drivers"
+            mode="fieldset"
+            className="space-y-2 border-t border-[var(--border)] pt-3"
+            legendClassName="text-[12px] font-medium text-[var(--text)]"
+            groupClassName="grid gap-2.5 sm:grid-cols-3"
+          >
+            {(
+              [
+                {
+                  id: 'cdp',
+                  label: 'Local CUA / CDP',
+                  desc: 'Built-in Chromium interactive driver',
+                },
+                {
+                  id: 'firecrawl',
+                  label: 'Firecrawl Browser',
+                  desc: 'Cloud CUA via FIRECRAWL_API_KEY',
+                },
+                {
+                  id: 'mcp',
+                  label: 'MCP Browser Bridge',
+                  desc: 'Route browser_* to connected MCP',
+                },
+              ] as const
+            ).map((driver) => {
+              const disabledList = userSettings.data?.disabled_browser_drivers ?? [];
+              const isEnabled = !disabledList.includes(driver.id);
+              return (
+                <label
+                  key={driver.id}
+                  className="flex items-start gap-2.5 rounded-[14px] bg-[var(--panel-inset-strong)] px-3.5 py-3 cursor-pointer transition-colors hover:bg-[var(--card-hover)]"
+                >
+                  <input
+                    type="checkbox"
+                    checked={isEnabled}
+                    disabled={userSettings.isLoading || updateSettings.isPending}
+                    onChange={() => {
+                      const nextDisabled = isEnabled
+                        ? [...disabledList, driver.id]
+                        : disabledList.filter((d) => d !== driver.id);
+                      updateSettings.mutate({
+                        body: { disabled_browser_drivers: nextDisabled },
+                        scope: `browser-disabled-${driver.id}-${!isEnabled}`,
+                      });
+                    }}
+                    className="mt-0.5 h-4 w-4 rounded accent-[var(--btn-primary-bg)]"
+                  />
+                  <span className="space-y-0.5">
+                    <span className="block text-[12.5px] font-medium text-[var(--text)]">
+                      {driver.label}
                     </span>
-                  </label>
-                );
-              })}
-            </div>
-          </div>
+                    <span className="block text-[11px] text-[var(--text-muted)]">
+                      {driver.desc}
+                    </span>
+                  </span>
+                </label>
+              );
+            })}
+          </FieldGroup>
         </div>
       </section>
       ) : null}
@@ -1632,6 +1660,8 @@ function ConfigMetricTile({
   value,
   min,
   max,
+  invalid,
+  describedBy,
   onChange,
 }: {
   label: string;
@@ -1640,10 +1670,16 @@ function ConfigMetricTile({
   value: string;
   min: number;
   max: number;
+  invalid?: boolean;
+  describedBy?: string;
   onChange: (next: string) => void;
 }) {
   return (
-    <label className="group block rounded-[18px] border border-transparent bg-[var(--panel-inset-strong)] px-4 py-3.5 transition-colors focus-within:border-[var(--border-strong)]">
+    <label
+      className={`group block rounded-[18px] border bg-[var(--panel-inset-strong)] px-4 py-3.5 transition-colors focus-within:border-[var(--border-strong)] ${
+        invalid ? 'border-[var(--signal-vermilion)]' : 'border-transparent'
+      }`}
+    >
       <div className="flex items-center justify-between gap-2">
         <span className="text-[12px] font-medium text-[var(--text-muted)]">{label}</span>
         {hint ? (
@@ -1656,6 +1692,8 @@ function ConfigMetricTile({
           min={min}
           max={max}
           value={value}
+          aria-invalid={invalid ? true : undefined}
+          aria-describedby={describedBy}
           onChange={(e) => onChange(e.target.value)}
           className="w-full min-w-0 bg-transparent text-[22px] font-normal leading-none tracking-[-0.02em] tabular text-[var(--text)] outline-none"
           style={{ fontFamily: 'var(--font-serif)' }}
@@ -2114,6 +2152,7 @@ export function AgentsSection() {
   const [bgTtlDraft, setBgTtlDraft] = useState<string | null>(null);
   const [subTtlDraft, setSubTtlDraft] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
+  const limitsFeedbackId = useId();
 
   const mainEffort: ReasoningEffortChoice = settings.data?.main_agent_reasoning_effort ?? 'medium';
   const subEffort: ReasoningEffortChoice = settings.data?.subagent_reasoning_effort ?? 'medium';
@@ -2127,6 +2166,15 @@ export function AgentsSection() {
   const subIterVal = subIterDraft ?? savedSub;
   const bgTtlVal = bgTtlDraft ?? savedBgTtl;
   const subTtlVal = subTtlDraft ?? savedSubTtl;
+
+  const parsedMain = Number.parseInt(mainIterVal, 10);
+  const parsedSub = Number.parseInt(subIterVal, 10);
+  const parsedBgTtl = Number.parseInt(bgTtlVal, 10);
+  const parsedSubTtl = Number.parseInt(subTtlVal, 10);
+  const mainInvalid = !Number.isFinite(parsedMain) || parsedMain < 1 || parsedMain > 200;
+  const subInvalid = !Number.isFinite(parsedSub) || parsedSub < 1 || parsedSub > 100;
+  const bgTtlInvalid = !Number.isFinite(parsedBgTtl) || parsedBgTtl < 30 || parsedBgTtl > 86400;
+  const subTtlInvalid = !Number.isFinite(parsedSubTtl) || parsedSubTtl < 30 || parsedSubTtl > 86400;
 
   const isDirty =
     mainIterVal !== savedMain ||
@@ -2311,17 +2359,13 @@ export function AgentsSection() {
         </div>
 
         {reasoningFeedback ? (
-          <p
-            className={`text-[12px] ${
-              reasoningFeedback.tone === 'err' ? 'text-[var(--signal-vermilion)]' : 'text-[var(--signal-emerald)]'
-            }`}
-          >
+          <FormFeedback tone={reasoningFeedback.tone === 'err' ? 'error' : 'success'}>
             {reasoningFeedback.text}
-          </p>
+          </FormFeedback>
         ) : null}
       </section>
 
-      <form onSubmit={handleSaveLimits} className="hark-card rounded-[26px] p-5 sm:p-6 space-y-5">
+      <form onSubmit={handleSaveLimits} noValidate className="hark-card rounded-[26px] p-5 sm:p-6 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h4 className="text-[15px] font-semibold tracking-[-0.01em] text-[var(--text)]">
@@ -2359,6 +2403,8 @@ export function AgentsSection() {
             min={1}
             max={200}
             value={mainIterVal}
+            invalid={mainInvalid}
+            describedBy={feedback ? limitsFeedbackId : undefined}
             onChange={setMainIterDraft}
           />
           <ConfigMetricTile
@@ -2368,6 +2414,8 @@ export function AgentsSection() {
             min={1}
             max={100}
             value={subIterVal}
+            invalid={subInvalid}
+            describedBy={feedback ? limitsFeedbackId : undefined}
             onChange={setSubIterDraft}
           />
           <ConfigMetricTile
@@ -2377,6 +2425,8 @@ export function AgentsSection() {
             min={30}
             max={86400}
             value={bgTtlVal}
+            invalid={bgTtlInvalid}
+            describedBy={feedback ? limitsFeedbackId : undefined}
             onChange={setBgTtlDraft}
           />
           <ConfigMetricTile
@@ -2386,18 +2436,16 @@ export function AgentsSection() {
             min={30}
             max={86400}
             value={subTtlVal}
+            invalid={subTtlInvalid}
+            describedBy={feedback ? limitsFeedbackId : undefined}
             onChange={setSubTtlDraft}
           />
         </div>
 
         {feedback ? (
-          <p
-            className={`text-[12px] ${
-              feedback.tone === 'err' ? 'text-[var(--signal-vermilion)]' : 'text-[var(--signal-emerald)]'
-            }`}
-          >
+          <FormFeedback id={limitsFeedbackId} tone={feedback.tone === 'err' ? 'error' : 'success'}>
             {feedback.text}
-          </p>
+          </FormFeedback>
         ) : null}
       </form>
 
@@ -2720,12 +2768,17 @@ function MemoryEntriesEditor({
             >
               {editingIdx === idx ? (
                 <div className="space-y-2.5">
-                  <textarea
-                    rows={3}
-                    value={editingText}
-                    onChange={(e) => setEditingText(e.target.value)}
-                    className="w-full rounded-[14px] border border-[var(--border)] bg-[var(--surface-solid)] p-3 font-mono text-[12.5px] text-[var(--text)] outline-none focus:border-[var(--border-strong)]"
-                  />
+                  <FormField label={`Edit ${title ?? 'memory'} entry`}>
+                    {(fieldProps) => (
+                      <textarea
+                        {...fieldProps}
+                        rows={3}
+                        value={editingText}
+                        onChange={(e) => setEditingText(e.target.value)}
+                        className="w-full rounded-[14px] border border-[var(--border)] bg-[var(--surface-solid)] p-3 font-mono text-[12.5px] text-[var(--text)] outline-none focus:border-[var(--border-strong)]"
+                      />
+                    )}
+                  </FormField>
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
@@ -2785,13 +2838,18 @@ function MemoryEntriesEditor({
 
       {/* Add new entry form */}
       <form onSubmit={handleAdd} className="flex flex-col gap-2 pt-1 sm:flex-row sm:items-center">
-        <input
-          type="text"
-          value={newEntry}
-          onChange={(e) => setNewEntry(e.target.value)}
-          placeholder={placeholder}
-          className="h-11 flex-1 rounded-full border border-[var(--border)] bg-[var(--panel-inset-strong)] px-4 text-[13px] text-[var(--text)] outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--border-strong)]"
-        />
+        <FormField label={`Add ${title ?? 'memory'} entry`} hideLabel className="flex-1">
+          {(fieldProps) => (
+            <input
+              {...fieldProps}
+              type="text"
+              value={newEntry}
+              onChange={(e) => setNewEntry(e.target.value)}
+              placeholder={placeholder}
+              className="h-11 w-full rounded-full border border-[var(--border)] bg-[var(--panel-inset-strong)] px-4 text-[13px] text-[var(--text)] outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--border-strong)]"
+            />
+          )}
+        </FormField>
         <button
           type="submit"
           disabled={isSaving || !newEntry.trim()}
@@ -3520,6 +3578,7 @@ export function SkillsSection() {
   const [repoUrl, setRepoUrl] = useState('');
   const [commitSha, setCommitSha] = useState('');
   const [installError, setInstallError] = useState<string | null>(null);
+  const installErrorId = useId();
 
   const list = skills ?? [];
   const enabledCount = list.filter((s) => s.enabled).length;
@@ -3586,29 +3645,45 @@ export function SkillsSection() {
           className="hark-card space-y-3 rounded-[24px] p-5"
         >
           <div className="grid gap-3 sm:grid-cols-2">
-            <label className="block space-y-1">
-              <span className="text-xs font-medium text-[var(--text-muted)]">Repository URL</span>
-              <input
-                type="url"
-                value={repoUrl}
-                onChange={(e) => setRepoUrl(e.target.value)}
-                placeholder="https://github.com/owner/skill-repo.git"
-                className="w-full rounded-[12px] border border-[var(--border)] bg-[var(--panel-inset-strong)] px-3 py-2 text-sm text-[var(--text)] outline-none focus:border-[var(--border-strong)]"
-              />
-            </label>
-            <label className="block space-y-1">
-              <span className="text-xs font-medium text-[var(--text-muted)]">Pinned Commit SHA</span>
-              <input
-                type="text"
-                value={commitSha}
-                onChange={(e) => setCommitSha(e.target.value)}
-                placeholder="40-character commit SHA"
-                className="w-full rounded-[12px] border border-[var(--border)] bg-[var(--panel-inset-strong)] px-3 py-2 text-sm text-[var(--text)] outline-none focus:border-[var(--border-strong)]"
-              />
-            </label>
+            <FormField
+              label="Repository URL"
+              required
+              invalid={Boolean(installError)}
+              describedBy={installError ? installErrorId : undefined}
+            >
+              {(fieldProps) => (
+                <input
+                  {...fieldProps}
+                  type="url"
+                  value={repoUrl}
+                  onChange={(e) => setRepoUrl(e.target.value)}
+                  placeholder="https://github.com/owner/skill-repo.git"
+                  className="w-full rounded-[12px] border border-[var(--border)] bg-[var(--panel-inset-strong)] px-3 py-2 text-sm text-[var(--text)] outline-none focus:border-[var(--border-strong)]"
+                />
+              )}
+            </FormField>
+            <FormField
+              label="Pinned Commit SHA"
+              required
+              invalid={Boolean(installError)}
+              describedBy={installError ? installErrorId : undefined}
+            >
+              {(fieldProps) => (
+                <input
+                  {...fieldProps}
+                  type="text"
+                  value={commitSha}
+                  onChange={(e) => setCommitSha(e.target.value)}
+                  placeholder="40-character commit SHA"
+                  className="w-full rounded-[12px] border border-[var(--border)] bg-[var(--panel-inset-strong)] px-3 py-2 text-sm text-[var(--text)] outline-none focus:border-[var(--border-strong)]"
+                />
+              )}
+            </FormField>
           </div>
           {installError ? (
-            <p className="text-xs font-medium text-[var(--signal-vermilion)]">{installError}</p>
+            <FormFeedback id={installErrorId} tone="error" className="text-xs font-medium">
+              {installError}
+            </FormFeedback>
           ) : null}
           <div className="flex justify-end">
             <button
