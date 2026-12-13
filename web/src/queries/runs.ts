@@ -388,11 +388,13 @@ export function useSteerRun() {
   });
 }
 
-export function useRunSteps(runId: string | null, sinceStep = 0) {
+export function useRunSteps(runId: string | null, sinceStep = 0, isActive = false) {
   return useQuery<RunStepEvent[]>({
     queryKey: [...runStepsKey(runId ?? 'none'), sinceStep],
     queryFn: () => api.getRunSteps(runId as string, sinceStep),
     enabled: Boolean(runId),
+    staleTime: isActive ? 0 : Infinity,
+    refetchOnWindowFocus: isActive,
   });
 }
 
@@ -405,11 +407,13 @@ export function useRunMessages(runId: string | null, active = false) {
   });
 }
 
-export function useRunArtifacts(runId: string | null) {
+export function useRunArtifacts(runId: string | null, isActive = false) {
   return useQuery<Artifact[]>({
     queryKey: runArtifactsKey(runId ?? 'none'),
     queryFn: () => api.listRunArtifacts(runId as string),
     enabled: Boolean(runId),
+    staleTime: isActive ? 0 : Infinity,
+    refetchOnWindowFocus: isActive,
   });
 }
 
