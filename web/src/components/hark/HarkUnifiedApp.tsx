@@ -246,29 +246,31 @@ export function HarkUnifiedApp() {
   }, [activeTab, activeSessionId]);
 
   useEffect(() => {
-    if (activeTab !== 'chat' || !stickRef.current) return;
-    const node = scrollRef.current;
-    if (!node) return;
-    node.scrollTo({ top: node.scrollHeight, behavior: 'auto' });
-    lastTopRef.current = node.scrollTop;
-  }, [activeTab, messagesQuery.data?.length, chat.streamedText, chat.streaming, chat.steps.length]);
-
-  useEffect(() => {
     if (activeTab !== 'chat') return;
     const node = scrollRef.current;
     const content = node?.firstElementChild;
     if (!node || !content) return;
 
-    const observer = new ResizeObserver(() => {
-      if (!stickRef.current) return;
-      node.scrollTop = node.scrollHeight;
-      lastTopRef.current = node.scrollTop;
-    });
+    let rafId = 0;
+    const scheduleScrollToBottom = () => {
+      if (!stickRef.current || rafId !== 0) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        if (!stickRef.current) return;
+        node.scrollTop = node.scrollHeight;
+        lastTopRef.current = node.scrollTop;
+      });
+    };
+
+    const observer = new ResizeObserver(scheduleScrollToBottom);
     observer.observe(content);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      if (rafId !== 0) window.cancelAnimationFrame(rafId);
+    };
   }, [activeTab]);
 
-  const cycleRail = () => {
+  const cycleRail = useCallback(() => {
     const isDesktop = window.matchMedia('(min-width: 768px)').matches;
     setLeftRailMode((previous) => {
       if (!isDesktop) return previous === 'collapsed' ? 'widgets' : 'collapsed';
@@ -276,23 +278,50 @@ export function HarkUnifiedApp() {
       if (previous === 'clock') return 'collapsed';
       return 'widgets';
     });
-  };
+  }, []);
 
-  const handleSend = async (text: string, files?: File[]) => {
-    let sid = activeSessionId;
-    if (!sid) {
-      try {
-        const primary = await api.getPrimarySession();
-        sid = primary.session_id;
-        queryClient.setQueryData(PRIMARY_SESSION_KEY, primary);
-      } catch (error) {
-        console.error('Failed to resolve primary session', error);
-        return;
+  const handleBrandClick = useCallback(() => setActiveTab('home'), []);
+  const handleSearchOpen = useCallback(() => setSearchOpen(true), []);
+  const handleSearchClose = useCallback(() => setSearchOpen(false), []);
+  const handleProfileClick = useCallback(() => navigate('/agent/settings'), [navigate]);
+
+  const handleSend = useCallback(
+    async (text: string, files?: File[]) => {
+      let sid = activeSessionId;
+      if (!sid) {
+        try {
+          const primary = await api.getPrimarySession();
+          sid = primary.session_id;
+          queryClient.setQueryData(PRIMARY_SESSION_KEY, primary);
+        } catch (error) {
+          console.error('Failed to resolve primary session', error);
+          return;
+        }
       }
-    }
-    stickRef.current = true;
-    void chat.send(text, sid ?? undefined, files);
-  };
+      stickRef.current = true;
+      void chat.send(text, sid ?? undefined, files);
+    },
+    [activeSessionId, queryClient, chat.send],
+  );
+
+  const handleSteer = useCallback(
+    (text: string) => {
+      void chat.steer(text, 'urgent');
+    },
+    [chat.steer],
+  );
+
+  const handleSearch = useCallback(
+    (query: string) => {
+      const trimmed = query.trim();
+      setSearchOpen(false);
+      if (trimmed) {
+        setActiveTab('chat');
+        void handleSend(trimmed);
+      }
+    },
+    [handleSend],
+  );
 
   const openCard = (card: Card) => {
     setActiveTab('chat');
@@ -339,9 +368,9 @@ export function HarkUnifiedApp() {
         activeTab={activeTab}
         onTabChange={setActiveTab}
         onHomeClick={cycleRail}
-        onBrandClick={() => setActiveTab('home')}
-        onSearchClick={() => setSearchOpen(true)}
-        onProfileClick={() => navigate('/agent/settings')}
+        onBrandClick={handleBrandClick}
+        onSearchClick={handleSearchOpen}
+        onProfileClick={handleProfileClick}
         leftRailMode={leftRailMode}
         showRailToggle={activeTab === 'chat'}
         activeBackgroundCount={activeBackgroundCount}
@@ -495,9 +524,9 @@ export function HarkUnifiedApp() {
             <div className="flex items-center gap-2.5">
               <InputPill
                 onSend={handleSend}
-                onSteer={(text) => void chat.steer(text, 'urgent')}
+                onSteer={handleSteer}
                 steerNotice={chat.steerQueuedNotice}
-                onStop={() => chat.stop()}
+                onStop={chat.stop}
                 streaming={chat.streaming}
                 seed={seed}
                 onSeedConsumed={handleSeedConsumed}
@@ -509,15 +538,8 @@ export function HarkUnifiedApp() {
 
       <HarkSearchModal
         open={searchOpen}
-        onClose={() => setSearchOpen(false)}
-        onSearch={(query) => {
-          const trimmed = query.trim();
-          setSearchOpen(false);
-          if (trimmed) {
-            setActiveTab('chat');
-            void handleSend(trimmed);
-          }
-        }}
+        onClose={handleSearchClose}
+        onSearch={handleSearch}
       />
     </div>
   );

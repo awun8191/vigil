@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { memo, useRef, useState } from 'react';
 import { Bot, ChevronDown, ChevronUp, Download, Eye, FileText, Send, Square, X } from 'lucide-react';
 import { MarkdownContent } from '@/components/chat/MarkdownContent';
 import { DocumentModal } from '@/components/ui/DocumentModal';
@@ -127,7 +127,11 @@ function mergeDocuments(
   return [...map.values()];
 }
 
-export function SubagentTray({ sessionId }: { sessionId: string | null }) {
+export const SubagentTray = memo(function SubagentTray({
+  sessionId,
+}: {
+  sessionId: string | null;
+}) {
   const { data: subagents = [] } = useSessionSubagents(sessionId);
   const cancelRun = useCancelRun();
   const steerRun = useSteerRun();
@@ -547,4 +551,4 @@ export function SubagentTray({ sessionId }: { sessionId: string | null }) {
       </DocumentModal>
     </>
   );
-}
+});

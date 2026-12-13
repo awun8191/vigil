@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Check, LayoutGrid, MessageSquarePlus, Plus, X, Zap } from 'lucide-react';
 
@@ -99,7 +99,7 @@ function ProactivityRow({ card, onClick }: { card: Card; onClick: () => void }) 
   );
 }
 
-export function HarkLeftRail({ mode }: Props) {
+export const HarkLeftRail = memo(function HarkLeftRail({ mode }: Props) {
   const navigate = useNavigate();
   const now = useMinuteClock();
   const connectors = useConnectors();
@@ -422,6 +422,6 @@ export function HarkLeftRail({ mode }: Props) {
       </div>
     </aside>
   );
-}
+});
 
 export default HarkLeftRail;

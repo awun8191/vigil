@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { PanelLeft, Search, UserRound } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { useSession } from '@/store/useSession';
@@ -41,7 +42,7 @@ export function initialsFor(name: string | null | undefined): string {
   return cleaned.slice(0, 2).toUpperCase();
 }
 
-export function HarkTopChrome({
+export const HarkTopChrome = memo(function HarkTopChrome({
   activeTab,
   onTabChange,
   onHomeClick,
@@ -158,6 +159,6 @@ export function HarkTopChrome({
       </div>
     </header>
   );
-}
+});
 
 export default HarkTopChrome;

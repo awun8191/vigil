@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { memo, useEffect, useRef } from 'react';
 import { Search, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'framer-motion';
 
@@ -8,7 +8,7 @@ interface Props {
   onSearch?: (query: string) => void;
 }
 
-export function HarkSearchModal({ open, onClose, onSearch }: Props) {
+export const HarkSearchModal = memo(function HarkSearchModal({ open, onClose, onSearch }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -87,6 +87,6 @@ export function HarkSearchModal({ open, onClose, onSearch }: Props) {
       ) : null}
     </AnimatePresence>
   );
-}
+});
 
 export default HarkSearchModal;
